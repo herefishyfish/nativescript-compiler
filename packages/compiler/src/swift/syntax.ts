@@ -386,14 +386,14 @@ export const SWIFT_SYNTAX: Omit<AsyncSyntax, 'unwrap'> = {
 	voidType: 'Void',
 	untypedType: 'Any?',
 	fnType: (params, ret) => (params.length === 0 && ret === 'Void' ? '@MainActor () -> Void' : `(${params.map((p) => (p === '@MainActor () -> Void' ? `@escaping ${p}` : p)).join(', ')}) -> ${ret}`),
-	constant: (name, type, value) => `let ${name}${type && type !== '@MainActor () -> Void' ? `: ${type}` : ''} = ${value}`,
+	constant: (name, type, value) => `${name === '__value' ? 'nonisolated(unsafe) ' : ''}let ${name}${type && type !== '@MainActor () -> Void' ? `: ${type}` : ''} = ${value}`,
 	closure: (params, body, onError, i) => {
 		const list = `(${params.map(([n, t]) => `${n}: ${t === '@MainActor () -> Void' ? '@escaping ' : ''}${t}`).join(', ')})`;
 		if (!throwsOutside(body.join('\n'))) return `{ ${list} -> Void in\n${body.join('\n')}\n${i}}`;
 		const deeper = body.map((l) => '    ' + l);
 		return `{ ${list} -> Void in\n${i}    do {\n${deeper.join('\n')}\n${i}    } catch {\n${i}        ${onError}(${RT.jsCaught}(error))\n${i}    }\n${i}}`;
 	},
-	inline: (statement, param) => (param ? `{ (${param[0]}: ${param[1]}) -> Void in ${statement} }` : `{ ${statement} }`),
+	inline: (statement, param) => (param ? `{ (__sent: ${param[1]}) -> Void in nonisolated(unsafe) let ${param[0]} = __sent; ${statement} }` : `{ ${statement} }`),
 	ifOpen: (cond) => `if ${cond} {`,
 	elseOpen: '} else {',
 	ifLine: (cond, statements) => `if ${cond} { ${statements} }`,

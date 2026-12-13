@@ -93,9 +93,14 @@ export const componentMethods = {
 				const name = (m.name as ts.Identifier).text;
 				if (this.states.nullishHeld(m) && !this.states.nullishProp(m, plainFields, this.props)) {
 					const held = nullishType(this.typeOf(m.name));
-					this.indent = '        ';
-					lines.push(`    ${this.accessorJvmNames(cls, name, true, '')}var ${ident(name)}: ${held} = ${m.initializer ? this.stored(m.initializer, m, held) : 'JSNullish.Undefined'}`);
-					this.indent = '    ';
+					// Declare JSNullish fields at the top of the class body so they hold JSNullish.Undefined (not JVM null)
+					// if an earlier field initializer invokes a getter/method that reads this field; run any initializer in source order.
+					lines.unshift(`    ${this.accessorJvmNames(cls, name, true, '')}var ${ident(name)}: ${held} = JSNullish.Undefined`);
+					if (m.initializer) {
+						this.indent = '        ';
+						lines.push('    init {', `        this.${ident(name)} = ${this.stored(m.initializer, m, held)}`, '    }');
+						this.indent = '    ';
+					}
 					continue;
 				}
 				const callee = m.initializer ? this.calleeName(m.initializer) : '';
@@ -180,6 +185,10 @@ export const componentMethods = {
 				} else if (set) {
 					const t = get ? this.returnTypeOf(get) : this.typeOf(set.parameters[0].name);
 					const p = set.parameters[0].name as ts.Identifier;
+					if (isNullable(t) && !isNullable(this.typeOf(p))) {
+						const pSym = this.checker.getSymbolAtLocation(p);
+						if (pSym) this.nullableDecls.add(pSym);
+					}
 					const getLine = get ? `        get() ${this.functionBody(get, t, '        ')}` : `        get() = ${isNullable(t) || isUntyped(spelledType(t)) ? 'null' : (this.zero(t) ?? 'null')}`;
 					const setLine = `        set(${ident(p.text)}) ${this.functionBody(set, 'Unit', '        ')}`;
 					lines.push(`    ${this.accessorJvmNames(cls, aName, true, '')}var ${ident(aName)}: ${t}`, getLine, setLine);

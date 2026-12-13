@@ -430,24 +430,25 @@ export function diagnoseVerifyResults(
 		});
 	}
 
-	// 5. Visual layout-cluster advisories when isolated card/region diffs occur.
+	// 5. Visual layout-cluster and native layout/a11y advisories.
 	for (const shot of shots) {
-		if (!shot.differ || !shot.regions.length) continue;
-		const top = shot.regions[0];
-		if (shot.maxChannelDelta < 20 && shot.diffPercent < 15) {
-			out.push({
-				kind: 'user-advisory',
-				severity: 'low',
-				title: `Low-contrast gradient/shimmer delta on ${shot.screen}/${shot.shot} (maxΔ=${shot.maxChannelDelta}, ${shot.diffPercent}% pixels)`,
-				detail: `Subtle pixel delta (${top.width}x${top.height}px at (${top.x}, ${top.y})) typically comes from an ambient animation or shader phase offset rather than a layout bug. Use --channel-tolerance ${Math.min(255, shot.maxChannelDelta)} if expected.`,
-			});
-		} else if (shot.regions.length >= 2 && shot.diffPercent < 15) {
-			out.push({
-				kind: 'compiler-config',
-				severity: 'medium',
-				title: `Localized layout/style mismatch on ${shot.screen}/${shot.shot} (${shot.regions.length} regions, ${shot.diffPercent}% pixels)`,
-				detail: `Largest differing box at (${top.x}, ${top.y}) ${top.width}x${top.height}px (${top.percent}%). Inspect ${shot.compareImage ?? shot.diffImage ?? 'verify output'} — localized horizontal/vertical bands often indicate margin/padding/className application order differences.`,
-			});
+		if (shot.differ && shot.regions.length) {
+			const top = shot.regions[0];
+			if (shot.maxChannelDelta < 20 && shot.diffPercent < 15) {
+				out.push({
+					kind: 'user-advisory',
+					severity: 'low',
+					title: `Low-contrast gradient/shimmer delta on ${shot.screen}/${shot.shot} (maxΔ=${shot.maxChannelDelta}, ${shot.diffPercent}% pixels)`,
+					detail: `Subtle pixel delta (${top.width}x${top.height}px at (${top.x}, ${top.y})) typically comes from an ambient animation or shader phase offset rather than a layout bug. Use --channel-tolerance ${Math.min(255, shot.maxChannelDelta)} if expected.`,
+				});
+			} else if (shot.regions.length >= 2 && shot.diffPercent < 15) {
+				out.push({
+					kind: 'compiler-config',
+					severity: 'medium',
+					title: `Localized layout/style mismatch on ${shot.screen}/${shot.shot} (${shot.regions.length} regions, ${shot.diffPercent}% pixels)`,
+					detail: `Largest differing box at (${top.x}, ${top.y}) ${top.width}x${top.height}px (${top.percent}%). Inspect ${shot.compareImage ?? shot.diffImage ?? 'verify output'} — localized horizontal/vertical bands often indicate margin/padding/className application order differences.`,
+				});
+			}
 		}
 		if (shot.layout && (shot.layout.shifted || shot.layout.resized || shot.layout.missing || shot.layout.extra || (shot.layout.a11yMismatches ?? 0) > 0)) {
 			const l = shot.layout;

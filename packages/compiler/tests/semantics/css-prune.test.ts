@@ -135,3 +135,19 @@ test('collectDefines preserves Vite/webpack boolean, number, null, undefined, an
 		'__CFG__.name': '"demo"',
 	});
 });
+
+test('kitAst preserves :is(.ns-ios, .ns-android) and :where(...) when at least one branch matches target platform', () => {
+	const input = [
+		sheet([
+			{
+				type: 'rule',
+				selectors: [':is(.ns-ios, .ns-android) .btn', ':where(.ns-ios-18, .ns-ios-26) .ios-only', ':is(.ns-android-35, .ns-android) .android-only'],
+				declarations: [{ type: 'declaration', property: 'color', value: 'blue' }],
+			},
+		]),
+	];
+	const ios = JSON.parse(kitAst(input, 'ios'));
+	assert.deepEqual(ios.stylesheet.rules[0].selectors, [':is(.ns-ios, .ns-android) .btn', ':where(.ns-ios-18, .ns-ios-26) .ios-only']);
+	const android = JSON.parse(kitAst(input, 'android'));
+	assert.deepEqual(android.stylesheet.rules[0].selectors, [':is(.ns-ios, .ns-android) .btn', ':is(.ns-android-35, .ns-android) .android-only']);
+});

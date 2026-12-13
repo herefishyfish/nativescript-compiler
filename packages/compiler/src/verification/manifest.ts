@@ -133,11 +133,15 @@ export function collectProvenance(opts: CollectProvenanceOptions): VerificationP
 	let framework: string | undefined;
 	let frameworkVersion: string | undefined;
 	const frameworkCandidates: Array<[string, string]> = [
+		['angular', '@nativescript/angular'],
 		['angular', '@angular/core'],
 		['vue', 'nativescript-vue'],
 		['react', 'react-nativescript'],
+		['solid', '@nativescript-community/solid-js'],
 		['solid', 'solid-js'],
+		['svelte', '@nativescript-community/svelte-native'],
 		['svelte', 'svelte-native'],
+		['octane', '@nstudio/nativescript-compiler-octane'],
 		['effect-ui', '@nstudio/nativescript-effect-ui'],
 	];
 	for (const [name, dep] of frameworkCandidates) {

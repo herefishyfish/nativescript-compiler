@@ -49,12 +49,19 @@ private func jsWeakKey(_ key: Any?) -> AnyObject? {
 public final class JSWeakMap<Key, Value>: JSDynamic, JSWeakCollection {
     nonisolated deinit {}
     private var table: [ObjectIdentifier: JSWeakEntry<Value>] = [:]
+    private var pruneThreshold = 32
 
     public init() {}
 
     public convenience init<S: Sequence, K, V>(_ entries: S) throws where S.Element == (K, V) {
         self.init()
-        for (k, v) in entries { try set(k as! Key, v as! Value) }
+        for (k, v) in entries {
+            guard let key = (k as? Key) ?? jsConverted(k, to: Key.self),
+                  let val = (v as? Value) ?? jsConverted(v, to: Value.self) else {
+                throw JSException(JSTypeError("Invalid entry used in WeakMap constructor"))
+            }
+            try set(key, val)
+        }
     }
 
     private func live(_ key: Key) -> (ObjectIdentifier, JSWeakEntry<Value>)? {
@@ -70,7 +77,10 @@ public final class JSWeakMap<Key, Value>: JSDynamic, JSWeakCollection {
     @discardableResult
     public func set(_ key: Key, _ value: Value) throws -> JSWeakMap<Key, Value> {
         guard let object = jsWeakKey(key) else { throw JSException(JSTypeError("Invalid value used as weak map key")) }
-        if table.count >= 32 && table.count.isMultiple(of: 32) { table = table.filter { $0.value.key != nil } }
+        if table.count >= pruneThreshold {
+            table = table.filter { $0.value.key != nil }
+            pruneThreshold = max(32, table.count * 2)
+        }
         table[ObjectIdentifier(object)] = JSWeakEntry(key: object, value: value)
         return self
     }
@@ -99,7 +109,12 @@ public final class JSWeakSet<Element>: JSDynamic, JSWeakCollection {
 
     public convenience init<S: Sequence>(_ values: S) throws {
         self.init()
-        for v in values { try add(v as! Element) }
+        for v in values {
+            guard let element = (v as? Element) ?? jsConverted(v, to: Element.self) else {
+                throw JSException(JSTypeError("Invalid value used in weak set"))
+            }
+            try add(element)
+        }
     }
 
     @discardableResult

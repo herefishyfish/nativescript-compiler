@@ -115,30 +115,41 @@ public enum JSPrototypes {
         return p
     }
 
-    /// Custom prototypes assigned via `Object.setPrototypeOf(obj, proto)`.
-    private static var customPrototypes: [ObjectIdentifier: Any?] = [:]
+    private struct CustomPrototypeEntry {
+        weak var object: AnyObject?
+        var proto: Any?
+    }
+
+    /// Custom prototypes assigned via `Object.setPrototypeOf(obj, proto)`, keyed weakly so freed objects do not leak or collide on address reuse.
+    private static var customPrototypes: [ObjectIdentifier: CustomPrototypeEntry] = [:]
+    private static var customPrototypePruneThreshold = 64
 
     /// `Object.setPrototypeOf(target, proto)`.
     static func setPrototype(object o: AnyObject, to proto: Any?) {
         tableLock.lock()
-        customPrototypes[ObjectIdentifier(o)] = proto
+        if customPrototypes.count >= customPrototypePruneThreshold {
+            customPrototypes = customPrototypes.filter { $0.value.object != nil }
+            customPrototypePruneThreshold = max(64, customPrototypes.count * 2)
+        }
+        customPrototypes[ObjectIdentifier(o)] = CustomPrototypeEntry(object: o, proto: proto)
         tableLock.unlock()
     }
 
     static func customPrototype(of o: AnyObject) -> Any? {
         tableLock.lock()
-        let p = customPrototypes[ObjectIdentifier(o)]
+        let entry = customPrototypes[ObjectIdentifier(o)]
         tableLock.unlock()
-        return p ?? nil
+        guard let entry, entry.object === o else { return nil }
+        return entry.proto
     }
 
     /// `Object.getPrototypeOf` of a plain object: a class's prototype leads to its superclass's.
     static func prototypeOf(object o: JSObject) -> Any? {
         if o === objectPrototype { return jsNull }
         tableLock.lock()
-        if let custom = customPrototypes[ObjectIdentifier(o)] {
+        if let entry = customPrototypes[ObjectIdentifier(o)], entry.object === o {
             tableLock.unlock()
-            return custom
+            return entry.proto
         }
         let cls: AnyClass? = owners[ObjectIdentifier(o)]
         tableLock.unlock()
@@ -149,9 +160,9 @@ public enum JSPrototypes {
     /// `Object.getPrototypeOf` of a class constructor: its superclass, else `Function.prototype`.
     static func prototypeOf(class cls: AnyClass) -> Any? {
         tableLock.lock()
-        if let custom = customPrototypes[ObjectIdentifier(cls)] {
+        if let entry = customPrototypes[ObjectIdentifier(cls)], entry.object === cls {
             tableLock.unlock()
-            return custom
+            return entry.proto
         }
         tableLock.unlock()
         if let superclass = class_getSuperclass(cls), !isRoot(superclass) { return superclass }

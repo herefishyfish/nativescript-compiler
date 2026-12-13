@@ -629,6 +629,7 @@ public func jsConstructor(_ value: Any?) -> Any? {
     case is String: return jsStringConstructor
     case is Double: return jsNumberConstructor
     case is Bool: return jsBooleanConstructor
+    case is JSArrayProtocol: return jsArrayBuiltin
     default: return type(of: object) as Any
     }
 }

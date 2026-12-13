@@ -433,7 +433,7 @@ export class CoreAPI extends KitTypes {
 		while (ts.isParenthesizedExpression(outer)) outer = outer.parent;
 		const untyped = (ts.isAsExpression(outer) || ts.isTypeAssertionExpression(outer)) && outer.type.kind === ts.SyntaxKind.AnyKeyword;
 		const read = isUntyped(spelledType(m.type.trim())) && untyped && ['String', 'Double', 'Bool'].includes(t.typeOf(e)) ? 'Any?' : t.typeOf(e);
-		const optional = !inChain && /[?!]$/.test(m.type.trim()) && !isUntyped(spelledType(read)) && !read.endsWith('?') && (t.readOptional(e) || (!t.lenient && t.states.nilKept(e)));
+		const optional = (inChain || /[?!]$/.test(m.type.trim())) && !isUntyped(spelledType(read)) && !read.endsWith('?') && (t.readOptional(e) || (!t.lenient && t.states.nilKept(e)));
 		return this.fromKit(this.t.marks.memberOf(recv, '.', name), inChain ? m.type.replace(/[?!]?$/, '?') : m.type, optional ? optionalType(read) : read);
 	}
 

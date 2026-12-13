@@ -13,6 +13,7 @@ import { compareWorkerTraces, type WorkerComparison } from './probes/workers.ts'
 export interface BehavioralDivergenceSummary {
 	channel: 'network' | 'storage' | 'sqlite' | 'lifecycle' | 'events' | 'workers' | 'state' | 'parse';
 	kind: string;
+	target?: string;
 	detail: string;
 }
 
@@ -55,13 +56,13 @@ export function compareBehavioralTraces(
 	for (const pe of compiledTrace.parseErrors) {
 		divergences.push({ channel: 'parse', kind: 'compiled-trace-parse-error', detail: `Compiled trace line ${pe.lineNumber}: ${pe.reason}` });
 	}
-	for (const d of network.divergences) divergences.push({ channel: 'network', kind: d.kind, detail: d.detail });
-	for (const d of storage.divergences) divergences.push({ channel: 'storage', kind: d.kind, detail: d.detail });
-	for (const d of sqlite.divergences) divergences.push({ channel: 'sqlite', kind: d.kind, detail: d.detail });
-	for (const d of lifecycle.divergences) divergences.push({ channel: 'lifecycle', kind: d.kind, detail: d.detail });
+	for (const d of network.divergences) divergences.push({ channel: 'network', kind: d.kind, target: d.endpoint, detail: d.detail });
+	for (const d of storage.divergences) divergences.push({ channel: 'storage', kind: d.kind, target: d.key, detail: d.detail });
+	for (const d of sqlite.divergences) divergences.push({ channel: 'sqlite', kind: d.kind, target: d.db, detail: d.detail });
+	for (const d of lifecycle.divergences) divergences.push({ channel: 'lifecycle', kind: d.kind, target: d.screen, detail: d.detail });
 	for (const d of events.divergences) divergences.push({ channel: 'events', kind: d.kind, detail: d.detail });
 	for (const d of workers.divergences) divergences.push({ channel: 'workers', kind: d.kind, detail: d.detail });
-	for (const d of state.divergences) divergences.push({ channel: 'state', kind: d.kind, detail: d.detail });
+	for (const d of state.divergences) divergences.push({ channel: 'state', kind: d.kind, target: d.name, detail: d.detail });
 
 	return {
 		jsTotalEvents: jsTrace.events.length,

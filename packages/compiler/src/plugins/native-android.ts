@@ -7,6 +7,7 @@ import { archiveClasses, newer } from '../kotlin/native/classfiles.ts';
 import type { PluginSource } from './source.ts';
 import { cacheDir, gradleWrapper, KIT_ANDROID } from '../driver/paths.ts';
 import { byName, compareText } from '../program/order.ts';
+import { appResourcesDir } from '../targets/resources.ts';
 
 /**
  * The Android code plugins ship in `platforms/android`, built as the
@@ -63,8 +64,8 @@ const DEFAULT_CACHE = cacheDir('android-plugins');
 const GRADLE_CACHE = join(homedir(), '.gradle', 'caches', 'modules-2', 'files-2.1');
 const kit = KIT_ANDROID;
 
-/** Read by the NativeScript runtime's metadata generator, IDE metadata, and the CLI's livesync, not by a build. */
-const IGNORED = /^(native-api-usage\.json|sync|\.DS_Store|.*\.md|.*\.iml)$/i;
+/** Read by the NativeScript runtime's metadata generator, IDE metadata, ProGuard/R8, license docs, and the CLI's livesync. */
+const IGNORED = /^(native-api-usage\.json|sync|\.DS_Store|proguard-rules\.pro|consumer-rules\.pro|LICENSE(?:\.txt)?|NOTICE(?:\.txt)?|.*\.md|.*\.iml)$/i;
 
 interface Library {
 	source: PluginSource;
@@ -90,7 +91,7 @@ function withTransitiveNativeAndroid(sources: PluginSource[], app?: string): Plu
 	// Direct NativeScript Android plugins referenced from native Kotlin/Java in App_Resources/Android/src/main/java
 	// (e.g. `@nativescript/widgets` for `import org.nativescript.widgets.AppWidgetProvider`) even when not imported in TS.
 	if (app) {
-		const appJava = join(app, 'App_Resources', 'Android', 'src', 'main', 'java');
+		const appJava = join(appResourcesDir(app), 'Android', 'src', 'main', 'java');
 		const appPkgPath = join(app, 'package.json');
 		if (existsSync(appPkgPath)) {
 			const imported = new Set<string>();

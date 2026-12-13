@@ -27,8 +27,9 @@ export default function adapter(core: CoreApi): FrameworkAdapter {
       const components = fns.map(({ file, fn }) => solidComponent(file, fn, routes, names));
       const overrides = new Map<string, string>();
       for (const f of app.sources) { const store = solidStore(texts.get(f)!); if (store) overrides.set(f, store); }
-      const start = routes.find((r) => r.name === initial)!;
-      components.push({ name: 'StackRouter', file: join(dirname(routerFile!), 'StackRouter.solid.ts'), source: `import ${start.component} from './components/${start.component}.solid';\nexport default class StackRouter {}\n`, props: [], template: [{ kind: 'element', tag: 'Frame', attrs: [], events: [], children: [{ kind: 'component', name: start.component, props: [], events: [] }] }] });
+      const start = routes.find((r) => r.name === initial) ?? routes[0];
+      if (!routerFile || !start) throw new Error(`${routerFile ?? app.entry}: no <StackRouter> with <Route> found`);
+      components.push({ name: 'StackRouter', file: join(dirname(routerFile), 'StackRouter.solid.ts'), source: `import ${start.component} from './components/${start.component}.solid';\nexport default class StackRouter {}\n`, props: [], template: [{ kind: 'element', tag: 'Frame', attrs: [], events: [], children: [{ kind: 'component', name: start.component, props: [], events: [] }] }] });
       return { components, modules: app.sources, overrides, root: 'StackRouter' };
     },
   };

@@ -50,6 +50,7 @@ export const typeFactsMethods = {
 		let t = this.type(evolved ?? this.checker.getTypeOfSymbolAtLocation(sym, decl), decl);
 		if (!this.library && ts.isGetAccessorDeclaration(decl)) t = this.heldElements(decl, t);
 		if (this.isLenientDecl(decl) || ts.isGetAccessorDeclaration(decl)) t = this.lenientRef(t);
+		if (!this.library && ts.isGetAccessorDeclaration(decl) && !decl.getSourceFile().isDeclarationFile && decl.body && !isNullable(t) && !isUntyped(spelledType(t)) && isNullable(this.returnTypeOf(decl))) t = optionalType(t);
 		// Library mode: a getter declared `string | undefined` is read as it returns, missing or not.
 		if (this.library && ts.isGetAccessorDeclaration(decl) && this.nullablePrimitiveReturn(decl)) t = optionalType(t);
 		// Library mode: a member core's declarations describe (`Frame.currentPage` of `index.d.ts`) is its compiled class's, lenient as all of core.

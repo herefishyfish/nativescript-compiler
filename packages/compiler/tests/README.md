@@ -1,42 +1,40 @@
 # The compiler's tests
 
-Run every command from `packages/compiler`, after `npm ci` there and `npm ci --prefix tests` (what the cases are typed
-against). The Swift harnesses need macOS with Xcode; the Kotlin ones need a JDK and `kotlinc` (`$KOTLINC`, on `PATH`, or
-the one Gradle cached for kit-android).
+Install dependencies once from the repository root (`npm install` and `npm ci --prefix packages/compiler/tests`). Run commands below from `packages/compiler` (or prefix with `packages/compiler/` from the repo root). The Swift harnesses need macOS with Xcode; the Kotlin ones need a JDK and `kotlinc` (`$KOTLINC`, on `PATH`, or the one Gradle cached for `kit-android`).
 
 ## What runs where
 
-CI jobs are those of `.github/workflows/ci.yml` (every push and pull request) unless named
-otherwise; `nightly` is `.github/workflows/compiler-nightly.yml`, which runs on a nightly schedule, via manual
-`workflow_dispatch`, and on pull requests labelled `nightly`, `test262`, `fuzz`, or `decision-parity`.
+CI jobs are those of `.github/workflows/ci.yml` (every push and pull request) unless named otherwise; `nightly` is `.github/workflows/compiler-nightly.yml`, which runs on a nightly schedule, via manual `workflow_dispatch`, and on pull requests labelled `nightly`, `test262`, or `decision-parity`.
 
 | Harness | Command | CI | Cost |
 |---|---|---|---|
-| The harnesses type-checked (Node strips their types unchecked) | `node_modules/.bin/tsc -p tsconfig.tests.json` | `host` | seconds |
-| `src/`'s layers: the shared front imports no backend, driver or target, neither backend the other, no value-import cycle; the front names a backend only through `semantics/ledger.ts`; the front and the backends keep no module-level state (a translation's is its translator's) but weak caches and the entries `MODULE_STATE` names | `node tests/checks/layers.ts` (also `nx run compiler:test`) | `host` | seconds |
-| What both backends still define twice (same-name functions, identical bodies, decision-only twins, shared lines), held to `checks/twins.json`: a count may only fall, and is lowered there when it does | `node tests/checks/twins.ts [--write] [--list]` (also `nx run compiler:test`) | `host` | seconds |
-| Runtime operations: every runtime function the backends call is an operation of `src/semantics/runtime.ts` its kit's index declares, and no string or template text in `src/` spells a call of one | `node tests/checks/runtime-ops.ts` (also `nx run compiler:test`) | `host` | seconds |
-| Front unit tests: the shared front's API tables (`src/semantics/apis/`) against Node's answers (`semantics/js-answers.json`, recorded by `node tests/semantics/record-js-answers.ts`), and the template plan (`src/template/plan.ts`): its order under each behaviour, and one plan for both backends but where the ledger names a difference | `node --test tests/semantics/` (also `nx run compiler:test`) | `host` | seconds |
-| Every diff case on both backends, or its `@swift`/`@kotlin` line naming a ledger entry the backends differ in or the refusal the other gives; each API table (methods, global functions, statics) spelled whole by both | `node tests/checks/both-backends.ts` (also `nx run compiler:test`) | `host` | seconds |
-| Differential cases: each case under Node and as a native program, output and exit status compared | `node tests/diff/run.ts [case…] [--swift \| --kotlin]` | `host` (Kotlin), `ios` (Swift); with `--osize` on a push, or a pull request labelled `osize` | minutes per backend; unchanged cases reuse their stored outcome, stored from any checkout or build folder (`build-cache.ts`) |
-| Decision parity: diff cases on both backends translated with `NS_DECISION_TRACE` (`src/semantics/decision-trace.ts`), each front answer (ProgramFacts, the front methods, ValueStates, `plan()`) and each native type a value is held as compared question by question; an answer keyed by the ledger is left out, and one that read a backend's own facts (binding, kit, which types it holds optional) is counted apart where the backends answered those differently (`--verbose` lists them). `--set merge` (the default) runs the cases `checks/decision-parity-cases.json` lists, which together ask every question and read every ledger field and backend input the full set does; `--set nightly` runs every case and fails when the merge set no longer covers it (`--update-set` chooses it again) | `node tests/checks/decision-parity.ts [case…] [--set merge \| nightly] [--update-set] [--verbose]` (also `nx run compiler:test`) | `ios`: the per-merge set; `nightly`: every case | about a minute on a 16-core Mac; every case, five minutes there and tens of minutes on a CI runner |
-| Determinism: every diff case translated alone (a fresh worker) and inside the suite, the outputs byte-identical | `node tests/checks/determinism.ts [case…] [--swift \| --kotlin]` | `host` (Kotlin), `ios` (Swift) | minutes per backend |
-| wtfjs coverage table (`diff/WTFJS.md`) | `node tests/diff/wtfjs.ts [--check]` | `host` (`--check`) | seconds |
-| The docs: generated tables current (refusals, ledger, the diff suite below), links and named paths resolve, every kit runtime file in `docs/KIT.md`'s ECMA-262 table | `node tests/checks/docs.ts [--write]` (also `nx run compiler:test`) | `host` | seconds |
-| Type-violation fuzzing: a typed value replaced by a wrong one, Node the referee | `node tests/fuzz/run.ts [case…] [--swift \| --kotlin] [--set merge \| nightly]` | `host`, `ios`: the per-merge set; `nightly`: the full set | minutes per backend; the full set, hours |
-| test262, the selection in `test262/tests.txt` | `node tests/test262/run.ts [--swift \| --kotlin]` | `nightly` | about 45 minutes per backend on a 16-core Mac |
-| Release checks: preflight, version ranges, source mapping, Kotlin diagnostics | `node tests/release-checks/run.ts` | `host`, release | a minute |
-| The adapter API, with a framework that exists only here | `node tests/adapters/run.ts` | `host` | seconds |
-| kit-android's Worker, and worker scripts' shared state | `node tests/worker/run.ts`, `node tests/worker-state/run.ts` | `host` | a minute |
-| The harness's own module resolution (platform files) | `node tests/native-build-check.ts [--swift \| --kotlin]` | `host` (Kotlin), `ios` (Swift) | seconds |
-| XML apps (`xml-ts/`, `apps/automated`, `apps/toolbox`): page plans, compiled bindings against core's evaluator, binding contexts, pages | `node tests/xml-plan-check.ts`, `xml-bindings-check.ts`, `xml-contexts-check.ts`, `xml-pages-check.ts` | `kit` | a minute |
-| Core classes the generated kits name apart, from an app's code | `node tests/kit-class-names-check.ts`, after `nx run compiler:kit` and `compiler:kit-android` | `kit` | seconds |
-| Traps (`!`, `!!`, `fatalError`) in the kits against `no-trap-allow.txt` | `node tests/no-trap-check.ts --kotlin` (Swift: inside `kit-build.sh`) | `kit` | seconds |
-| The generated iOS kit built whole in a fixture app (`app/`), with `kit-index-check.ts`, `kit-manifest-check.ts`, `kit-warnings.ts` | `tests/kit-build.sh <built core>` | `ios`, release | tens of minutes |
-| The fixture app launched on a simulator or emulator | `tests/launch-check.sh`, `tests/launch-check-android.sh` | `ios`, `android`, release | minutes |
-| The packed compiler building an app from the tarball alone | `tests/pack-check.sh <android \| ios> <built core>` | `android`, release | tens of minutes |
+| The harnesses type-checked (Node strips their types unchecked) | `npm run typecheck` (from repo root) | `checks`, `windows-smoke`, `publish` | seconds |
+| `src/`'s layers: the shared front imports no backend, driver or target, neither backend the other, no value-import cycle; the front names a backend only through `semantics/ledger.ts`; the front and the backends keep no module-level state (including `buildCache(...)`) not listed in `MODULE_STATE` | `node tests/checks/layers.ts` | `checks`, `windows-smoke`, `publish` | seconds |
+| What both backends still define twice (same-name functions, identical bodies, decision-only twins, shared lines), held to `checks/twins.json`: a count may only fall, and is lowered there when it does | `node tests/checks/twins.ts [--write] [--list]` | `checks` | seconds |
+| Runtime operations: every runtime function the backends call is an operation of `src/semantics/runtime.ts` its kit's index declares, and no string or template text in `src/` spells a call of one | `node tests/checks/runtime-ops.ts` | `checks` | seconds |
+| Front, verification, qualification & regression unit tests: API tables (`semantics/`), behavioral equivalence (`verification/`), mutation self-test (`mutation/`), iOS/Android qualification, and issue regressions (`issues-*.test.ts`) | `node --test tests/semantics/*.test.ts tests/verification/*.test.ts tests/mutation/*.test.ts tests/*-qualification.test.ts tests/issues-*.test.ts` | `checks` | seconds |
+| Every diff case on both backends, or its `@swift`/`@kotlin` line naming a ledger entry the backends differ in or the refusal the other gives; each API table (methods, global functions, statics) spelled whole by both | `node tests/checks/both-backends.ts` | `checks` | seconds |
+| Differential cases: each case under Node and as a native program, output and exit status compared | `node tests/diff/run.ts [case…] [--swift \| --kotlin] [--set smoke]` | `diff-smoke-kotlin`, `diff-smoke-swift` (`--set smoke`); `nightly` (full sharded + Swift `--osize --set smoke`) | seconds (`smoke`) to minutes (full); unchanged cases reuse `build-cache.ts` |
+| Decision parity: diff cases on both backends translated with `NS_DECISION_TRACE` (`src/semantics/decision-trace.ts`), comparing front answers question by question (`--set merge` vs `--set nightly`) | `node tests/checks/decision-parity.ts [case…] [--set merge \| nightly] [--update-set] [--verbose]` | `decision-parity` (`--set merge`); `nightly` (`--set nightly`) | ~1 min (`merge`); ~5 min (`nightly`) |
+| Determinism: every diff case translated alone (a fresh worker) and inside the suite, the outputs byte-identical | `node tests/checks/determinism.ts [case…] [--swift \| --kotlin]` | manual | minutes per backend |
+| wtfjs coverage table (`diff/WTFJS.md`) | `node tests/diff/wtfjs.ts [--check]` | `checks` (`--check`) | seconds |
+| The docs: generated tables current (refusals, ledger, the diff suite below), links and named paths resolve, every kit runtime file in `docs/KIT.md`'s ECMA-262 table | `node tests/checks/docs.ts [--write]` | `checks` | seconds |
+| Public API strict consumer check (`adapter-api`, `binding-api`, `verification`) | `node tests/checks/api-consumer.ts` | `checks` | seconds |
+| Type-violation fuzzing: a typed value replaced by a wrong one, Node the referee | `node tests/fuzz/run.ts [case…] [--swift \| --kotlin] [--set merge \| nightly]` | manual | minutes (`merge`) to hours (`nightly`) |
+| test262, the selection in `test262/tests.txt` and PR canary (`test262/canary.txt`) | `node tests/test262/run.ts [--swift \| --kotlin] [--canary]` | `diff-smoke-*` (`--canary`); `nightly` (full sharded + ratchet) | seconds (`--canary`); ~45 min (full) |
+| Real-world library corpus (`corpus/`) | `node tests/corpus/run.ts [--swift \| --kotlin]` | `nightly` | ~1 min |
+| Release checks: preflight, version ranges, source mapping, Kotlin diagnostics, iOS/Android retrace | `node tests/release-checks/run.ts` | `nightly` | ~2–3 minutes |
+| The adapter & binding APIs (`adapters/`, `bindings/`) | `node tests/adapters/run.ts`, `node tests/bindings/run.ts` | `checks` | seconds |
+| Framework adapter unit tests (`effect-ui`, `vue`, `octane`, `react`, `solid`) | `node --test packages/{effect-ui,vue,octane,react,solid}/tests/*.test.ts` | `checks` | seconds |
+| Worker concurrency & shared-state checks (`worker/`, `worker-state/`) | `node tests/worker/run.ts`, `node tests/worker-state/run.ts` | `checks` (`worker-state`); `nightly` (`worker`) | seconds to ~1 minute |
+| The harness's own module resolution (platform files) | `node tests/native-build-check.ts [--swift \| --kotlin]` | `nightly` | seconds |
+| XML apps (`xml-ts/`, `apps/automated`, `apps/toolbox`): compiled bindings against core's evaluator, binding contexts, plans, pages | `node tests/xml-bindings-check.ts`, `xml-contexts-check.ts`, `xml-plan-check.ts`, `xml-pages-check.ts` | `checks` (`xml-bindings`, `xml-contexts`) | ~30 seconds |
+| Core classes the generated kits name apart, from an app's code | `node tests/kit-class-names-check.ts`, after `npm run kit` and `npm run kit:android` | `publish` | seconds |
+| Traps (`!`, `!!`, `fatalError`) in the kits against `no-trap-allow.txt` | `node tests/no-trap-check.ts --kotlin` (Swift: inside `kit-build.sh`) | `checks`, `publish` (`--kotlin`) | seconds |
+| The generated iOS kit built whole in a fixture app (`app/`), with `kit-index-check.ts`, `kit-manifest-check.ts`, `kit-warnings.ts` | `tests/kit-build.sh <built core>` | `publish` (`kit-index-check`) | tens of minutes |
+| The fixture app launched on a simulator or emulator | `tests/launch-check.sh`, `tests/launch-check-android.sh` | manual | minutes |
 | Both kits present before packing | `node tests/kits-present.ts` | `npm pack` | seconds |
-| A framework's `ns create` template app, translated and built | `node tests/template-app.ts <fixture> <out>` | the framework adapters' own runner, for their template fixtures | minutes |
+| A framework's `ns create` template app, translated and built | `node tests/template-app.ts <fixture> <out>` | adapter suites / `e2e.yml` | minutes |
 | The kits' color-mix() against core's | `node tests/color-mix/run.ts [count] [--swift \| --kotlin]` | none | seconds |
 | CPU workloads, native against Node | `node tests/perf/run.ts [workload…]` | none | minutes |
 

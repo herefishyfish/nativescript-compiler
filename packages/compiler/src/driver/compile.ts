@@ -494,12 +494,16 @@ export async function compile(o: CompileOptions, build: BuildContext = new Build
 		for (const f of unsupported) build.refusals.noteFinding(f.id, `${f.file}:${f.line}:${f.column}`, f.code);
 		if (!o.keepGoing) throw new Error(`${unsupported.length} construct${unsupported.length > 1 ? 's' : ''} a compiled release does not support (docs: Supported subset and known differences)`);
 	}
+	const ownPkgMeta = (() => {
+		const raw = JSON.parse(readFileSync(join(PACKAGE, 'package.json'), 'utf8')) as { name?: string; version?: string };
+		return { name: raw.name ?? '@nstudio/nativescript-compiler', version: raw.version ?? '0.0.0', root: resolve(PACKAGE) };
+	})();
 	/**
 	 * A source file as generated code names it, never by a path of this machine: the app's by its path in the app, a package's
 	 * as `<package>/<path>`, or with `version`, `<package>@<version> <path>`.
 	 */
 	function sourceName(file: string, version = false): string {
-		const own = { name: '@nativescript/compiler', version: JSON.parse(readFileSync(join(PACKAGE, 'package.json'), 'utf8')).version, root: resolve(PACKAGE) };
+		const own = ownPkgMeta;
 		const runtime = build.adapter.runtimePackageOf(file);
 		const pkg = [...plugins.all(), own, ...(runtime ? [runtime] : [])].filter((p) => file.startsWith(p.root + '/')).sort((a, b) => b.root.length - a.root.length)[0];
 		const [name, path] = pkg ? [version ? `${pkg.name}@${pkg.version}` : pkg.name, relative(packageDir(pkg.root, pkg.name, file), file)] : (/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/(.*)$/.exec(file)?.slice(1) ?? [null, file]);

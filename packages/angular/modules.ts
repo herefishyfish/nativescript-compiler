@@ -94,7 +94,9 @@ const SHIMS: Record<string, string> = {
       readonly url: string | null;
       readonly ok: boolean;
       readonly type: number;
-      constructor(init?: { body?: T | null; headers?: HttpHeaders; status?: number; statusText?: string; url?: string });
+      readonly loaded?: number;
+      readonly total?: number;
+      constructor(init?: { body?: T | null; headers?: HttpHeaders; status?: number; statusText?: string; url?: string; loaded?: number; total?: number });
       clone(update?: any): HttpResponse<any>;
     }
     export declare class HttpErrorResponse extends Error {

@@ -501,6 +501,36 @@ function declaredType(checker: ts.TypeChecker, cls: ts.ClassDeclaration): ts.Typ
 }
 
 /**
+ * `fn.name` / `Cls.name` read of a function, arrow, generator, or class expression declared in the program,
+ * following ES SetFunctionName for named declarations and anonymous functions/classes bound to an identifier.
+ */
+export function declaredCallableName(e: ts.PropertyAccessExpression, checker: ts.TypeChecker): string | null {
+	if (e.name.text !== 'name' || isWriteTarget(e)) return null;
+	const target = ts.skipOuterExpressions(e.expression);
+	if (ts.isFunctionExpression(target) || ts.isClassExpression(target)) {
+		if (ts.isClassExpression(target) && staticName(target, checker)) return null;
+		return target.name?.text ?? '';
+	}
+	if (ts.isArrowFunction(target)) return '';
+	if (!ts.isIdentifier(target)) return null;
+	let sym = checker.getSymbolAtLocation(target);
+	if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
+	const v = sym?.valueDeclaration;
+	if (!v || v.getSourceFile().isDeclarationFile) return null;
+	if (ts.isFunctionDeclaration(v)) return v.name?.text ?? 'default';
+	if ((ts.isVariableDeclaration(v) || ts.isBindingElement(v) || ts.isParameter(v)) && v.initializer && ts.isIdentifier(v.name)) {
+		const init = ts.skipOuterExpressions(v.initializer);
+		if (ts.isFunctionExpression(init)) return init.name?.text || v.name.text;
+		if (ts.isArrowFunction(init)) return v.name.text;
+		if (ts.isClassExpression(init)) {
+			if (staticName(init, checker)) return null;
+			return init.name?.text || v.name.text;
+		}
+	}
+	return null;
+}
+
+/**
  * `Cls.name` read of a class the program declares, named by itself or by a `const` holding it: the name it is declared
  * with, which JavaScript gives every function; an anonymous default-exported class's is `default`.
  */

@@ -186,9 +186,12 @@ export const callsMethods = {
 		}
 		// `callback?.(x)` of a parameter or property declared present: Swift has it as non-optional, and the call is a plain one.
 		if (e.questionDotToken && !this.isPresentCallable(callee) && !isKitInstanceMethod(this.core, callee) && !declaredMethod && !declaredFunction(callee)) {
-			// A field narrowed to a function already reads unwrapped.
+			// A field narrowed to a function already reads unwrapped. When the callee is an open optional chain (`a?.fn`),
+			// parenthesize it before `?(...)` so Swift lifts a non-optional member closure to Optional rather than applying
+			// optional chaining directly to the non-optional member.
 			const fn = this.expr(callee);
-			const code = fn.endsWith('!') ? `${fn}(${this.args(e).join(', ')})` : `${fn}?(${this.args(e).join(', ')})`;
+			const optFn = openSwiftChain(fn) ? this.marks.parens(fn) : fn;
+			const code = fn.endsWith('!') ? `${fn}(${this.args(e).join(', ')})` : `${optFn}?(${this.args(e).join(', ')})`;
 			const rt = this.typeOf(e);
 			return !fn.endsWith('!') && !rt.endsWith('?') && !isUntyped(spelledType(rt)) && rt !== 'Void' && !ts.isExpressionStatement(e.parent) && !this.rawOptional.has(e) ? this.undefinedAs(this.marks.parens(code), rt) : code;
 		}

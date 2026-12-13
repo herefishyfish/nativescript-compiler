@@ -458,3 +458,102 @@ test('buildCompileArgs maps verifyTrace and compileVerifyCommand accepts selftes
 	} as any);
 	assert.equal(okSelftest, true);
 });
+
+test('DAG trace encoding, duplicate OSLog/stderr dedupe, Android APK engine-free ZIP check, and zero-pixel a11y diagnostics', () => {
+	// 1. Shared non-circular DAG objects are NOT marked circular, while real cycles still are.
+	const shared = { id: 1, tag: 'ok' };
+	const dag = { a: shared, b: shared, list: [shared, shared] };
+	const lines: string[] = [];
+	Verification.reset();
+	Verification.setSink((line) => lines.push(line));
+	Verification.setEnabled(true);
+	try {
+		Verification.checkpoint('dag', dag);
+		const cyclic: Record<string, unknown> = { name: 'loop' };
+		cyclic.self = cyclic;
+		Verification.checkpoint('cycle', cyclic);
+	} finally {
+		Verification.setSink(undefined);
+		Verification.setEnabled(undefined);
+	}
+	assert.ok(!lines[0].includes('__NS_VERIFY_CIRCULAR__'), `shared DAG should not be marked circular: ${lines[0]}`);
+	assert.ok(lines[1].includes('__NS_VERIFY_CIRCULAR__'), `true cycle should be marked circular: ${lines[1]}`);
+
+	// 2. Duplicate sequenced NS_VERIFY_EVENT lines (OSLog + stderr mirror) are deduplicated.
+	const duplicated = [lines[0], `2026-12-12 12:00:00 app[1:1] ${lines[0]}`].join('\n');
+	const parsed = parseTraceLogs(duplicated, { build: 'compiled', platform: 'ios' });
+	assert.equal(parsed.events.length, 1);
+
+	// 3. Android engine-free APK inspection fails closed on invalid APK and inspects real ZIP central directory.
+	const dir = mkdtempSync(join(tmpdir(), 'ns-verify-apk-'));
+	try {
+		const bogusApk = join(dir, 'corrupt.apk');
+		writeFileSync(bogusApk, 'not-a-zip');
+		const corruptRes = checkEngineFreeArtifact(bogusApk, 'android');
+		assert.equal(corruptRes.checked, false);
+		assert.equal(corruptRes.ok, false);
+
+		// Build a minimal valid ZIP archive containing a central directory with given entry names.
+		const makeZip = (names: string[]): Buffer => {
+			const cdParts: Buffer[] = [];
+			for (const name of names) {
+				const nameBuf = Buffer.from(name, 'utf8');
+				const cd = Buffer.alloc(46 + nameBuf.length);
+				cd.writeUInt32LE(0x02014b50, 0);
+				cd.writeUInt16LE(nameBuf.length, 28);
+				nameBuf.copy(cd, 46);
+				cdParts.push(cd);
+			}
+			const cdBuf = Buffer.concat(cdParts);
+			const eocd = Buffer.alloc(22);
+			eocd.writeUInt32LE(0x06054b50, 0);
+			eocd.writeUInt16LE(names.length, 8);
+			eocd.writeUInt16LE(names.length, 10);
+			eocd.writeUInt32LE(cdBuf.length, 12);
+			eocd.writeUInt32LE(0, 16);
+			return Buffer.concat([cdBuf, eocd]);
+		};
+
+		const cleanApk = join(dir, 'clean.apk');
+		writeFileSync(cleanApk, makeZip(['AndroidManifest.xml', 'lib/arm64-v8a/libmyapp.so']));
+		const cleanRes = checkEngineFreeArtifact(cleanApk, 'android');
+		assert.equal(cleanRes.checked, true);
+		assert.equal(cleanRes.ok, true);
+
+		const dirtyApk = join(dir, 'dirty.apk');
+		writeFileSync(dirtyApk, makeZip(['AndroidManifest.xml', 'lib/arm64-v8a/libNativeScript.so']));
+		const dirtyRes = checkEngineFreeArtifact(dirtyApk, 'android');
+		assert.equal(dirtyRes.checked, true);
+		assert.equal(dirtyRes.ok, false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+
+	// 4. Layout/a11y diagnostics still surface when pixel diff is 0 (shot.differ === 0).
+	const a11yShot: ShotReport = {
+		screen: 'home',
+		shot: 'initial',
+		width: 400,
+		height: 800,
+		differ: 0,
+		diffPercent: 0,
+		maxChannelDelta: 0,
+		bbox: null,
+		regions: [],
+		layout: {
+			jsNodes: 1,
+			compiledNodes: 1,
+			matched: 1,
+			shifted: 0,
+			resized: 0,
+			missing: 0,
+			extra: 0,
+			maxShift: 0,
+			maxResize: 0,
+			a11yMismatches: 1,
+			deltas: [],
+		},
+	};
+	const diags = diagnoseVerifyResults(undefined, [a11yShot]);
+	assert.ok(diags.some((d) => d.title.includes('a11y=1')), 'expected layout/a11y diagnostic even with 0 pixel diff');
+});

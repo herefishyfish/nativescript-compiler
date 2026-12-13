@@ -2,8 +2,8 @@
 // Enforces a strict 3-way verdict: 'pass' | 'fail' | 'incomplete'.
 // Missing required evidence (missing screenshots, missing/unparseable layouts, missing perf metrics,
 // malformed behavioral traces, or missing required artifacts) NEVER passes.
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { PerfComparison, RuntimeFault, ShotReport, StuckTransition } from '../tools/verify-diagnostics.ts';
 import { evaluateLayoutParity, type LayoutGateThresholds } from '../tools/verify-layout.ts';
 import type { BehavioralComparison } from './comparator.ts';
@@ -104,9 +104,44 @@ export interface ReleaseCertificationReport {
 	layers: CertificationLayerEntry[];
 }
 
-const JS_ENGINE_ARTIFACT_MARKERS = ['NativeScript.framework', 'libNativeScript.so', 'libv8.so', 'libv8_libplatform.so', 'JavaScriptCore.framework'];
+const JS_ENGINE_ARTIFACT_MARKERS = ['NativeScript.framework', 'libNativeScript.so', 'libv8.so', 'libv8_libplatform.so', 'libv8_libbase.so', 'libhermes.so', 'libjsi.so', 'JavaScriptCore.framework'];
 
-/** Inspects a built .app directory (best-effort) to verify no embedded JS runtime engine binary is bundled. */
+/** Reads entry names from a ZIP/APK central directory without shelling out. Returns null if not a valid ZIP archive. */
+function listZipEntryNames(archivePath: string): string[] | null {
+	let buf: Buffer;
+	try {
+		buf = readFileSync(archivePath);
+	} catch {
+		return null;
+	}
+	// Locate End of Central Directory record (0x06054b50) within last 64 KiB + 22 bytes.
+	const minPos = Math.max(0, buf.length - 65557);
+	let eocd = -1;
+	for (let i = buf.length - 22; i >= minPos; i--) {
+		if (buf.readUInt32LE(i) === 0x06054b50) {
+			eocd = i;
+			break;
+		}
+	}
+	if (eocd < 0) return null;
+	const cdSize = buf.readUInt32LE(eocd + 12);
+	const cdOffset = buf.readUInt32LE(eocd + 16);
+	if (cdOffset + cdSize > buf.length) return null;
+	const names: string[] = [];
+	let pos = cdOffset;
+	const end = cdOffset + cdSize;
+	while (pos + 46 <= end && buf.readUInt32LE(pos) === 0x02014b50) {
+		const nameLen = buf.readUInt16LE(pos + 28);
+		const extraLen = buf.readUInt16LE(pos + 30);
+		const commentLen = buf.readUInt16LE(pos + 32);
+		if (pos + 46 + nameLen > end) break;
+		names.push(buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8'));
+		pos += 46 + nameLen + extraLen + commentLen;
+	}
+	return names;
+}
+
+/** Inspects a built .app directory or Android APK/exploded directory to verify no embedded JS runtime engine binary is bundled. */
 export function checkEngineFreeArtifact(artifactPath: string, platform: 'ios' | 'android'): { checked: boolean; ok: boolean; detail: string } {
 	if (!existsSync(artifactPath)) {
 		return { checked: false, ok: false, detail: `Artifact not found: ${artifactPath}` };
@@ -123,8 +158,36 @@ export function checkEngineFreeArtifact(artifactPath: string, platform: 'ios' | 
 		}
 		return { checked: true, ok: true, detail: `Verified engine-free .app (${entries.length} native framework(s), 0 JS engine frameworks)` };
 	}
-	// For Android APK, we avoid shelling out to unzip in pure gate evaluation unless inspected externally; mark unchecked if not a directory.
-	return { checked: false, ok: true, detail: 'Android APK binary engine inspection deferred to release build check' };
+	// Android: inspect APK ZIP central directory (or exploded directory's lib/ tree) directly without spawning unzip.
+	const st = statSync(artifactPath);
+	if (st.isDirectory()) {
+		const libDir = join(artifactPath, 'lib');
+		if (!existsSync(libDir)) {
+			return { checked: true, ok: true, detail: 'Verified engine-free Android artifact directory (no lib/ directory)' };
+		}
+		const libs: string[] = [];
+		for (const abi of readdirSync(libDir)) {
+			const abiDir = join(libDir, abi);
+			if (statSync(abiDir).isDirectory()) {
+				for (const f of readdirSync(abiDir)) if (f.endsWith('.so')) libs.push(f);
+			}
+		}
+		const forbidden = [...new Set(libs.filter((f) => JS_ENGINE_ARTIFACT_MARKERS.includes(f)))];
+		if (forbidden.length) {
+			return { checked: true, ok: false, detail: `Embedded JS engine native lib(s) found: ${forbidden.join(', ')}` };
+		}
+		return { checked: true, ok: true, detail: `Verified engine-free Android directory (${libs.length} native .so lib(s), 0 JS engine libs)` };
+	}
+	const entries = listZipEntryNames(artifactPath);
+	if (!entries) {
+		return { checked: false, ok: false, detail: `Could not read APK archive entries for engine-free verification: ${artifactPath}` };
+	}
+	const nativeLibs = entries.filter((e) => e.endsWith('.so')).map((e) => basename(e));
+	const forbidden = [...new Set(nativeLibs.filter((f) => JS_ENGINE_ARTIFACT_MARKERS.includes(f)))];
+	if (forbidden.length) {
+		return { checked: true, ok: false, detail: `Embedded JS engine native lib(s) found in APK: ${forbidden.join(', ')}` };
+	}
+	return { checked: true, ok: true, detail: `Verified engine-free APK (${nativeLibs.length} native .so lib(s), 0 JS engine libs)` };
 }
 
 /**
@@ -342,7 +405,9 @@ export function evaluateVerificationGate(input: VerificationGateInput, policy: V
 	if (input.behavioral) {
 		for (const d of input.behavioral.divergences) {
 			if (d.channel === 'parse') continue; // tracked as incomplete evidence above
-			const waiver = findAcceptedDivergence(policy.acceptedDivergences, 'behavioral', `${d.channel}:${d.kind}`, nowMs);
+			const waiver =
+				findAcceptedDivergence(policy.acceptedDivergences, 'behavioral', `${d.channel}:${d.kind}`, nowMs) ??
+				(d.target ? findAcceptedDivergence(policy.acceptedDivergences, 'behavioral', `${d.channel}:${d.target}`, nowMs) : undefined);
 			if (waiver) {
 				waived.push({ gate: `behavioral:${d.channel}:${d.kind}`, divergenceId: waiver.id, reason: waiver.reason });
 			} else {
@@ -404,14 +469,14 @@ export function evaluateVerificationGate(input: VerificationGateInput, policy: V
 		});
 	}
 
-	// 8. Optional engine-free artifact check.
+	// 8. Optional engine-free artifact check (fail-closed: unchecked artifact => 'incomplete', never 'pass').
 	if (input.compiledArtifactPath) {
 		const ef = checkEngineFreeArtifact(input.compiledArtifactPath, input.platform);
 		if (ef.checked && !ef.ok) failures.push(ef.detail);
 		gates.push({
 			layer: 'engine-free',
 			name: 'Engine-free artifact',
-			outcome: ef.checked ? (ef.ok ? 'pass' : 'fail') : 'pass',
+			outcome: ef.checked ? (ef.ok ? 'pass' : 'fail') : 'incomplete',
 			detail: ef.detail,
 		});
 	}

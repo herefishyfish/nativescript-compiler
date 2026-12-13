@@ -160,6 +160,35 @@ export const byNameCallsMethods = {
 				if ((obj === 'Object' && (fn === 'assign' || fn === 'defineProperty' || fn === 'defineProperties')) || (obj === 'Reflect' && (fn === 'set' || fn === 'defineProperty'))) classOf(n.arguments[0]);
 			}
 			if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && n.arguments?.length) calls.push(n);
+			if (ts.isObjectLiteralExpression(n)) {
+				const provideProp = n.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === 'provide');
+				if (provideProp) {
+					const tokenType = c.getNonNullableType(c.getTypeAtLocation(provideProp.initializer));
+					const tokenDecl = tokenType.getSymbol()?.valueDeclaration;
+					const pureAbstractToken =
+						!!tokenDecl &&
+						ts.isClassDeclaration(tokenDecl) &&
+						!!ts.getModifiers(tokenDecl)?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword) &&
+						!tokenDecl.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword) &&
+						tokenDecl.members.length > 0 &&
+						tokenDecl.members.every((m) => ts.isConstructorDeclaration(m) || (ts.canHaveModifiers(m) && !!ts.getModifiers(m)?.some((mod) => mod.kind === ts.SyntaxKind.AbstractKeyword)));
+					if (pureAbstractToken) {
+						for (const prop of n.properties) {
+							if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) continue;
+							if (prop.name.text === 'useValue') classOf(prop.initializer);
+							else if (prop.name.text === 'useClass') {
+								for (const sig of c.getNonNullableType(c.getTypeAtLocation(prop.initializer)).getConstructSignatures()) {
+									for (const d of c.getNonNullableType(sig.getReturnType()).getSymbol()?.declarations ?? []) if (ts.isClassLike(d) && !declarationFile(d)) found.add(d);
+								}
+							} else if (prop.name.text === 'useFactory') {
+								for (const sig of c.getNonNullableType(c.getTypeAtLocation(prop.initializer)).getCallSignatures()) {
+									for (const d of c.getNonNullableType(sig.getReturnType()).getSymbol()?.declarations ?? []) if (ts.isClassLike(d) && !declarationFile(d)) found.add(d);
+								}
+							}
+						}
+					}
+				}
+			}
 			ts.forEachChild(n, visit);
 		};
 		for (const f of this.files) if (!f.isDeclarationFile) visit(f);

@@ -30,7 +30,7 @@
     "compilerAdapter": {
       "apiVersion": 1,
       "detect": {
-        "priority": 50,
+        "priority": 55,
         "dependencies": [
           "@effect/ui",
           "@nstudio/nativescript-effect-ui"

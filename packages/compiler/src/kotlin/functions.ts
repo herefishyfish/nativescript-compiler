@@ -10,6 +10,7 @@ import { methodValues, thisArgBound } from '../semantics/lang.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
 import { literalCallback } from '../semantics/conversion.ts';
 import { hasUntypedOverrideParam, programBase } from '../semantics/classes.ts';
+import { getterReturnsUnsetField } from '../semantics/nullish.ts';
 
 export const functionsMethods = {
 	enumDecl(this: Translator, e: ts.EnumDeclaration, merged: string[] = []): string {
@@ -290,6 +291,23 @@ export const functionsMethods = {
 		}
 		if (this.library && this.nullablePrimitiveReturn(fn) && ['String', 'Double', 'Boolean'].includes(t)) return optionalType(t);
 		if (!this.library && !isAsync(fn) && !isNullable(t) && !['Unit', 'Nothing'].includes(t) && (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isGetAccessorDeclaration(fn)) && !fn.getSourceFile().isDeclarationFile && fn.body && returnsNull(fn.body)) return optionalType(t);
+		if (
+			!this.library &&
+			this.lenientApp &&
+			ts.isGetAccessorDeclaration(fn) &&
+			!isNullable(t) &&
+			!['Unit', 'Nothing'].includes(t) &&
+			this.isObjectType(t) &&
+			!isFunctionType(t) &&
+			!fn.getSourceFile().isDeclarationFile &&
+			fn.body &&
+			ts.isClassLike(fn.parent) &&
+			!(fn.parent.name && this.extended.has(fn.parent.name.text)) &&
+			!this.extendedDecls.has(fn.parent) &&
+			(!fn.parent.heritageClauses?.length || !this.overridden(fn.parent).has(fn.name.getText())) &&
+			getterReturnsUnsetField(fn, this.checker, (fd) => ts.isClassLike(fd.parent) && this.facts.definiteFields(fd.parent).has(fd))
+		)
+			return optionalType(t);
 		if (this.states.looseDeclaration(fn) || this.widenedResultType(fn, t) !== t || ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && this.unset.returnsElement(fn))) return optionalType(t);
 		if (this.states.lenientAsync(fn)) return t.replace(/^JSPromise<(String|Double|Boolean)>$/, 'JSPromise<$1?>');
 		return fn.getSourceFile().isDeclarationFile || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) ? t : this.lenientRef(t);

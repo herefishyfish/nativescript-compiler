@@ -123,31 +123,62 @@ export function importedStylesheets(entry: string, appDir: string, components: r
 /** Web-only pseudo-elements that NativeScript's selector engine never matches (e.g. Tailwind's `::before`/`::after`/`::backdrop` preflight rules). */
 const WEB_ONLY_PSEUDO = /::(?:before|after|backdrop|placeholder|marker|selection|first-line|first-letter|-webkit-[\w-]+|-moz-[\w-]+)/i;
 
-/** Removes `:not(...)` functional pseudo-classes so positive platform-class checks never misread negations. */
-function stripNegations(selector: string): string {
-	let out = '';
-	for (let i = 0; i < selector.length; ) {
-		if (selector.slice(i, i + 5).toLowerCase() === ':not(') {
-			let depth = 1;
-			i += 5;
-			while (i < selector.length && depth > 0) {
-				if (selector[i] === '(') depth++;
-				else if (selector[i] === ')') depth--;
-				i++;
-			}
-		} else {
-			out += selector[i++];
+/** Splits a comma-separated selector list at top-level parentheses/brackets. */
+function splitSelectorList(input: string): string[] {
+	const parts: string[] = [];
+	let depth = 0,
+		start = 0;
+	for (let i = 0; i < input.length; i++) {
+		const ch = input[i];
+		if (ch === '(' || ch === '[') depth++;
+		else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+		else if (ch === ',' && depth === 0) {
+			parts.push(input.slice(start, i).trim());
+			start = i + 1;
 		}
 	}
-	return out;
+	parts.push(input.slice(start).trim());
+	return parts.filter(Boolean);
+}
+
+/**
+ * Strips `:not(...)` and inspects `:is(...)` / `:where(...)` functional pseudo-classes:
+ * - `:not(...)` is removed so positive platform-class checks never misread negations.
+ * - `:is(a, b)` / `:where(a, b)` is dead ONLY when every alternative inside it is dead for `platform`.
+ */
+function hasDeadPlatformSelector(selector: string, platform: 'ios' | 'android'): boolean {
+	const deadRe = platform === 'ios' ? /\.ns-android(?:-\d+)?(?![\w-])/ : /\.ns-(?:ios|visionos)(?:-\d+)?(?![\w-])/;
+	let outside = '';
+	for (let i = 0; i < selector.length; ) {
+		const rest = selector.slice(i);
+		const m = /^:(not|is|where)\(/i.exec(rest);
+		if (m) {
+			const fn = m[1].toLowerCase();
+			let depth = 1;
+			let j = i + m[0].length;
+			const innerStart = j;
+			while (j < selector.length && depth > 0) {
+				if (selector[j] === '(') depth++;
+				else if (selector[j] === ')') depth--;
+				j++;
+			}
+			const inner = selector.slice(innerStart, depth === 0 ? j - 1 : j);
+			if (fn === 'is' || fn === 'where') {
+				const alts = splitSelectorList(inner);
+				if (alts.length > 0 && alts.every((alt) => hasDeadPlatformSelector(alt, platform))) return true;
+			}
+			i = j;
+		} else {
+			outside += selector[i++];
+		}
+	}
+	return deadRe.test(outside);
 }
 
 function isDeadSelector(selector: string, platform?: 'ios' | 'android'): boolean {
 	if (WEB_ONLY_PSEUDO.test(selector)) return true;
 	if (!platform) return false;
-	const positive = stripNegations(selector);
-	if (platform === 'ios') return /\.ns-android(?:-\d+)?(?![\w-])/.test(positive);
-	return /\.ns-(?:ios|visionos)(?:-\d+)?(?![\w-])/.test(positive);
+	return hasDeadPlatformSelector(selector, platform);
 }
 
 function cleanDeclarations(declarations: CssDeclaration[] | undefined): CssDeclaration[] {

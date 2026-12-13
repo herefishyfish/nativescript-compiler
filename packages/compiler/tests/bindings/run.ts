@@ -38,8 +38,8 @@ function app(name: string, deps: Record<string, string>, manifests: Record<strin
   for (const [dep, version] of Object.entries(deps)) json(join(dir, 'node_modules', dep, 'package.json'), manifests[dep] ?? { name: dep, version, nativescript: {} });
   return dir;
 }
-/** A plugin whose iOS code is written against V8's headers. */
-const engineBound = (dir: string) => write(join(dir, 'node_modules', 'fake-engine-plugin', 'platforms', 'ios', 'src', 'Module.mm'), '#include "v8.h"\nvoid install(v8::Isolate *isolate) {}\n');
+/** A plugin whose native code for `platform` is written against V8's headers. */
+const engineBound = (dir: string, platform: 'ios' | 'android' = 'ios') => write(join(dir, 'node_modules', 'fake-engine-plugin', 'platforms', platform, 'src', platform === 'ios' ? 'Module.mm' : 'Module.cpp'), '#include "v8.h"\nvoid install(v8::Isolate *isolate) {}\n');
 
 // ---- Discovery ----
 const adapters = join(work, 'adapters');
@@ -64,11 +64,11 @@ check(message(() => appBindings(app('api', { 'fake-engine-plugin': '2.0.0', 'fak
 
 // ---- A plugin binding the engine ----
 const unbound = app('unbound', { 'fake-engine-plugin': '2.0.0' });
-engineBound(unbound);
+engineBound(unbound, 'android');
 const errors = unboundEnginePlugins(unbound, 'android', appBindings(unbound, 'android'));
 check(errors.length === 1 && errors[0].startsWith('fake-engine-plugin installs objects into the JavaScript engine') && errors[0].includes('a binding of fake-engine-plugin for android, a package whose package.json declares nativescript.compilerBinding'),
   'a plugin binding the engine with no binding stops the build, naming the plugin and what it needs');
-engineBound(installed);
+engineBound(installed, 'ios');
 check(unboundEnginePlugins(installed, 'ios', appBindings(installed, 'ios')).length === 0, 'a plugin binding the engine builds over its binding');
 
 finish('binding API checks');

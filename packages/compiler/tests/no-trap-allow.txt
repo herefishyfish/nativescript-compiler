@@ -132,12 +132,8 @@ Runtime/Native.swift | ! | let send = dlsym(UnsafeMutableRawPointer(bitPattern: 
 Runtime/Promise.swift | ! | let job = queue[head]! | the queue holds a job at every index between head and its end
 Runtime/Promise.swift | as! | let fulfilled = reaction as! (T) -> Void | reactions of a JSPromise<T> are stored as (T) -> Void
 Runtime/Promise.swift | ! | let value = result! | a fulfilled promise holds its result
-Runtime/Promise.swift | ! | jsPromiseAllCore(promises.map { $0 }) { values in JSArray(values.map { jsConverted($0, to: T.self)!  | Promise.all settles with every slot filled, each a value of the promise's own type
 Runtime/Promise.swift | ! | case .fulfilled: return (.fulfilled, jsBox(result!)) | a fulfilled promise holds its result
 Runtime/Promise.swift | ! | if remaining == 0 { resolvers.resolve(JSArray(values.map { $0! })) } | Promise.all settles with every slot filled, each a value of the promise's own type
-Runtime/Promise.swift | ! | jsPromiseAllCore([a, b]) { v in (jsConverted(v[0], to: A.self)!, jsConverted(v[1], to: B.self)!) } | Promise.all settles with every slot filled, each a value of the promise's own type
-Runtime/Promise.swift | ! | jsPromiseAllCore([a, b, c]) { v in (jsConverted(v[0], to: A.self)!, jsConverted(v[1], to: B.self)!,  | Promise.all settles with every slot filled, each a value of the promise's own type
-Runtime/Promise.swift | ! | (jsConverted(v[0], to: A.self)!, jsConverted(v[1], to: B.self)!, jsConverted(v[2], to: C.self)!, jsC | Promise.all settles with every slot filled, each a value of the promise's own type
 Runtime/Prototypes.swift | ! | object.jsExpando![key] = value | created on the line before
 Runtime/RegExp.swift | try! | let never = JSRegExpProgram(regex: try! NSRegularExpression(pattern: ""), groupNames: []) | a constant pattern, valid
 Runtime/RegExp.swift | try! | private static let namedGroup = try! NSRegularExpression(pattern: "") | a constant pattern, valid
@@ -156,9 +152,19 @@ Runtime/Values.swift | ! | if let same = x.withContiguousStorageIfAvailable({ p 
 Runtime/Values.swift | ! | if result == nil || !jsIsObject(result!) || result is JSNull || result is JSSymbol || result is JSBi | nil returned by the first clause of the condition
 Runtime/Values.swift | ! | let own = expando.jsExpando! | an expando object has its storage
 Runtime/Values.swift | ! | let name = String(describing: type(of: v!)) | nil is a case of the switch above
-Runtime/Weak.swift | as! | for (k, v) in entries { try set(k as! Key, v as! Value) } | entries of a typed WeakMap/WeakSet constructor, typed by its caller
-Runtime/Weak.swift | as! | for v in values { try add(v as! Element) } | entries of a typed WeakMap/WeakSet constructor, typed by its caller
+Signals.kt | !! | return cached!!.getOrThrow() | cached is computed by refresh() right above
+runtime/Array.kt | !! | return _storage!! | dense backing is materialized into _storage right above
+runtime/Array.kt | !! | var d = doubles!! | doubles != null checked before entering the dense fast path
+runtime/Array.kt | !! | val v = _storage!![i] | dense backing is null on this branch so _storage is non-null
+runtime/Array.kt | !! | get() { track(); return if (doubles != null) dSize else _storage!!.size } | _storage is non-null whenever doubles is null
+runtime/Array.kt | !! | get() { track(); return (if (doubles != null) dSize else _storage!!.size).toDouble() } | _storage is non-null whenever doubles is null
+runtime/Array.kt | !! | val list = _storage!! | dense backing is materialized into _storage before reading
+runtime/Array.kt | !! | jsTracker!!.track() | readTracked is only called when jsTracker != null
+runtime/Array.kt | !! | return if (jsTracker == null) _storage!![i] else readTracked(i) | _storage is non-null whenever doubles is null
+runtime/Array.kt | !! | return i < _storage!!.size | _storage is non-null whenever doubles is null
 runtime/Array.kt | !! | stableSort(order, defined) { a, b -> texts[a as Int]!! < texts[b as Int]!! } | texts holds a string for every defined index being sorted
+runtime/Collections.kt | !! | val x = jsIdentity(a)!! | nullish values returned before reaching identity comparison
+runtime/Collections.kt | !! | val y = jsIdentity(b)!! | nullish values returned before reaching identity comparison
 runtime/Dynamic.kt | !! | "" -> Boolean::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
 runtime/Dynamic.kt | !! | "" -> Byte::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
 runtime/Dynamic.kt | !! | "" -> Char::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
@@ -171,6 +177,10 @@ runtime/Dynamic.kt | !! | type.isEnum && value >= 0 && value.toInt() < type.enum
 runtime/Dynamic.kt | !! | value is Double && type.isEnum -> type.enumConstants!![value.toInt()] | type.isEnum checked before
 runtime/Dynamic.kt | !! | val element = type.componentType!! | an array class has a component type
 runtime/Dynamic.kt | !! | JavaArray.set(target, index.toInt(), toJavaValue(value, target.javaClass.componentType!!)) | an array class has a component type
+runtime/Intl.kt | !! | private val usage: String = stringOption(options, "", listOf("", ""), "")!! | an option read with a default is never null
+runtime/Intl.kt | !! | private val sensitivity: String = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
+runtime/Intl.kt | !! | private val caseFirst: String = stringOption(options, "", listOf("", "", ""), "")!! | an option read with a default is never null
+runtime/Intl.kt | !! | private val granularity: String = stringOption(options, "", listOf("", "", ""), "")!! | an option read with a default is never null
 runtime/Intl.kt | !! | private val style: String = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
 runtime/Intl.kt | !! | private val currencyDisplay = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
 runtime/Intl.kt | !! | private val currencySign = stringOption(options, "", listOf("", ""), "")!! | an option read with a default is never null
@@ -183,12 +193,19 @@ runtime/Intl.kt | !! | return datePattern ?: timePattern!! | set by the branch b
 runtime/Iterators.kt | !! | open fun jsIterator(): JSIterator<T> = make!!() | set by the initializer that made this iterator kind
 runtime/Iterators.kt | !! | val b = body!! | set by the initializer that made this iterator kind
 runtime/Iterators.kt | !! | open fun jsAsyncIterator(): JSAsyncIterator<T> = make!!() | set by the initializer that made this iterator kind
+runtime/Language.kt | !! | return target!! | jsIsNullish(target) threw on the line above
 runtime/Language.kt | !! | is Function<*>, is JSFunction -> jsFunctionProperties(v, true)!!.defineProperty(key, d) | create = true always gives the properties
 runtime/Lowering.kt | !! | if (remaining == 0) resolvers.resolve(finish(values.map { it!! })) | Promise.all settles with every slot filled
+runtime/Promise.kt | !! | val read = viewRead!! | viewed and viewRead are always set together on a viewed promise
 runtime/Promise.kt | !! | if (remaining == 0) resolvers.resolve(JSArray(values.map { it!! })) | Promise.all settles with every slot filled
 runtime/Realm.kt | !! | return result!!.getOrThrow() | the realm sets the result before the latch it waits on opens
 runtime/RegExp.kt | !! | fun search(s: String, from: Int, sticky: Boolean): IntArray? = regexMachines.get()!!.search(this, s, | a ThreadLocal with an initial value
 runtime/RegExp.kt | !! | val p = program!! | compiled before any match
+runtime/Values.kt | !! | val x = jsIdentity(p)!! | nullish values returned before reaching identity comparison
+runtime/Values.kt | !! | val y = jsIdentity(q)!! | nullish values returned before reaching identity comparison
+runtime/Values.kt | !! | if (jsIsNullish(value) || value is JSArray<*> || value!!.javaClass.isArray) return jsArrayFrom(value, element) | jsIsNullish(value) short-circuits null before value!!
+runtime/Values.kt | !! | jsFunctionProperties(it, true)!!.put("", "") | create = true always gives the properties
+runtime/Values.kt | !! | jsFunctionProperties(it, true)!!.apply { | create = true always gives the properties
 runtime/Values.kt | !! | else jsFunctionProperties(target, true)!!.put(key, value) | create = true always gives the properties
 runtime/Values.kt | !! | x!!; y!! | nullish returned on the line above
 runtime/Values.kt | !! | internal val jsJoinGuard: ArrayList<Any> get() = joinGuards.get()!! | a ThreadLocal with an initial value

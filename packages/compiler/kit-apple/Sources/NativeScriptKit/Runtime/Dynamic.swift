@@ -183,7 +183,7 @@ private func callMethod(_ object: Any?, _ key: String, _ arguments: [Any?]) thro
     // `cls.new()` of a native class object: an instance of its plain initializer, as `[cls new]`.
     if key == "new", arguments.isEmpty, let cls = jsFlat(object) as? NSObject.Type { return cls.init() }
     if key == "toString", let cls = jsFlat(object) as? Any.Type { return jsClassString(cls) }
-    if let host = jsFlat(object) as? JSHostObject, let result = try host.jsInvoke(key, arguments) { return result }
+    if !(flat is Any.Type), let host = flat as? JSHostObject, let result = try host.jsInvoke(key, arguments) { return result }
     if let native = jsFlat(object).flatMap(jsAsNSObject) {
         if let result = try JSNativeDispatch.call?(native, key, arguments) { return result }
         if key == "alloc", arguments.isEmpty, let cls = native as? NSObject.Type { return JSNativeAllocation(cls) }
@@ -334,6 +334,7 @@ public func jsOwnPropertyNames(_ value: Any?) -> JSArray<String> {
 }
 
 private var jsRestricted: [ObjectIdentifier: JSRestriction] = [:]
+private var jsRestrictedPruneThreshold = 64
 private let jsRestrictedLock = JSUnfairLock()
 
 /// How far `Object.preventExtensions`, `seal` or `freeze` closed an object other than a plain one.
@@ -358,6 +359,10 @@ private func jsRestrict(object v: Any?, level: Int) {
     case let v? where jsIsObject(v) && !(v is JSNull):
         let object = v as AnyObject
         jsRestrictedLock.lock()
+        if jsRestricted.count >= jsRestrictedPruneThreshold {
+            jsRestricted = jsRestricted.filter { $0.value.object != nil }
+            jsRestrictedPruneThreshold = max(64, jsRestricted.count * 2)
+        }
         let current = (jsRestricted[ObjectIdentifier(object)].flatMap { $0.object === object ? $0.level : nil }) ?? 0
         jsRestricted[ObjectIdentifier(object)] = JSRestriction(object, max(level, current))
         jsRestrictedLock.unlock()
@@ -483,11 +488,20 @@ public func jsIn(_ key: String, _ object: Any?) -> Bool {
     }
 }
 
+private struct JSTemplateRawEntry {
+    weak var strings: JSArray<String>?
+    let raw: JSArray<String>
+}
+
 /// A tagged template's strings array; translated code makes one per call site.
 public func jsTemplateObject(_ cooked: [String], raw: [String]) -> JSArray<String> {
     let strings = JSArray(cooked)
     jsTemplateRawsLock.lock()
-    jsTemplateRaws[ObjectIdentifier(strings)] = JSArray(raw)
+    if jsTemplateRaws.count >= jsTemplateRawsPruneThreshold {
+        jsTemplateRaws = jsTemplateRaws.filter { $0.value.strings != nil }
+        jsTemplateRawsPruneThreshold = max(64, jsTemplateRaws.count * 2)
+    }
+    jsTemplateRaws[ObjectIdentifier(strings)] = JSTemplateRawEntry(strings: strings, raw: JSArray(raw))
     jsTemplateRawsLock.unlock()
     return strings
 }
@@ -496,9 +510,11 @@ public func jsTemplateObject(_ cooked: [String], raw: [String]) -> JSArray<Strin
 public func jsTemplateRaw(_ strings: JSArray<String>) -> JSArray<String> {
     jsTemplateRawsLock.lock()
     defer { jsTemplateRawsLock.unlock() }
-    return jsTemplateRaws[ObjectIdentifier(strings)] ?? strings
+    guard let entry = jsTemplateRaws[ObjectIdentifier(strings)], entry.strings === strings else { return strings }
+    return entry.raw
 }
-private var jsTemplateRaws: [ObjectIdentifier: JSArray<String>] = [:]
+private var jsTemplateRaws: [ObjectIdentifier: JSTemplateRawEntry] = [:]
+private var jsTemplateRawsPruneThreshold = 64
 private let jsTemplateRawsLock = JSUnfairLock()
 
 /// The key order of an object literal with spreads (`{ ...a, b: 1 }`): each spread source's keys as it holds

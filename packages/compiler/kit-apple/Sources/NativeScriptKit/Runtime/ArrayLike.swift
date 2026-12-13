@@ -829,7 +829,7 @@ private func objectToPrimitive(_ object: Any, _ hint: String) throws -> Any? {
 private func userPrimitive(_ value: Any, _ hint: String) throws -> Any?? {
     if let object = value as? JSObject { return .some(try objectToPrimitive(object, hint)) }
     // An object literal's class converts by its own `valueOf` and `toString`, but its `jsToPrimitive` stops at the first.
-    if let literal = value as? JSDynamic, literal[jsKey: JSSymbol.toPrimitive.key] == nil, literal.jsKeys.contains(where: { $0 == "valueOf" || $0 == "toString" }) {
+    if !(value is Any.Type), let literal = value as? JSDynamic, literal[jsKey: JSSymbol.toPrimitive.key] == nil, literal.jsKeys.contains(where: { $0 == "valueOf" || $0 == "toString" }) {
         return .some(try objectToPrimitive(literal, hint))
     }
     if hint != "string", let convertible = value as? JSValueOfConvertible {

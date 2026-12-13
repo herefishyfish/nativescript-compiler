@@ -68,6 +68,16 @@ const MODULE_STATE: Readonly<Record<string, string>> = {
 	'semantics/losses:taken': "NS_HELD_LOSS's record of the losses backends reported, which tests/checks/held-loss.ts reads; no translation reads it",
 	'semantics/types:SPELLED': "spelledType's answers by text, each a function of the text alone",
 	'swift/native/sdk-tables:sdkInfo': "the iOS SDK's path and version, read once from xcrun",
+	'swift/native/sdk-tables:tables': 'buildCache cleared per compile(): parsed iOS SDK tables by module',
+	'swift/native/sdk-tables:tableKeys': 'buildCache cleared per compile(): iOS SDK table cache keys',
+	'swift/native/sdk-tables:declarationModules': 'buildCache cleared per compile(): declaration file to module map',
+	'swift/native/sdk-tables:declarationSymbolModules': 'buildCache cleared per compile(): declaration symbol to module map',
+	'swift/native/sdk:cachedModules': 'buildCache cleared per compile(): discovered iOS SDK module list',
+	'swift/native/sdk:overlays': 'buildCache cleared per compile(): Swift SDK overlay function tables',
+	'swift/native/sdk:unavailableTables': 'buildCache cleared per compile(): iOS SDK unavailable symbol tables',
+	'swift/library:kitFunctions': 'buildCache cleared per compile(): Swift kit function-arity index',
+	'kotlin/app-modules:packageNames': 'buildCache cleared per compile(): package.json name cache by directory',
+	'kotlin/core-index:runtimeIndexes': 'buildCache cleared per compile(): Kotlin runtime kit index cache',
 };
 const MUTATORS = new Set(['set', 'add', 'delete', 'clear', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 const seenState = new Set<string>();
@@ -84,7 +94,8 @@ for (const file of files) {
 			if (!ts.isIdentifier(d.name)) continue;
 			const init = d.initializer && ts.skipOuterExpressions(d.initializer);
 			const weak = !!init && ts.isNewExpression(init) && /^Weak(Map|Set)$/.test(init.expression.getText(sf));
-			if (!constant) held.set(d.name.text, d);
+			const isBuildCache = !!init && ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'buildCache';
+			if (!constant || isBuildCache) held.set(d.name.text, d);
 			else if (init && !weak && ((ts.isNewExpression(init) && /^(Map|Set|Array)$/.test(init.expression.getText(sf))) || ts.isArrayLiteralExpression(init) || ts.isObjectLiteralExpression(init))) {
 				const mutated = (n: ts.Node): boolean => {
 					const target = (x: ts.Expression): boolean => ts.isIdentifier(x) && x.text === d.name.getText(sf);

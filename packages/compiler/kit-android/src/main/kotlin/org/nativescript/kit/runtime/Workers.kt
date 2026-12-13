@@ -98,7 +98,7 @@ class JSWorker private constructor(private val scope: JSObject?) : JSDynamic {
     var onerror: ((JSErrorEvent) -> Any?)? = null
 
     private val owner = JSRealm.current()
-    private val realm = JSRealm()
+    private val realm = if (scope != null) owner else JSRealm()
     private var key: String = ""
     private val inbox = LinkedBlockingQueue<() -> Unit>()
     /** `terminate()`: nothing more runs in the worker, and nothing more reaches the creator. */
@@ -133,6 +133,8 @@ class JSWorker private constructor(private val scope: JSObject?) : JSDynamic {
         realm.post = { job -> inbox.put(job) }
         realm.loop.host = { delay -> wake = if (delay == null) null else System.nanoTime() + (Math.ceil(delay) * 1_000_000).toLong() }
         realm.microtasks.onEnqueue = { inbox.put { realm.microtasks.checkpoint() } }
+        realm.microtasks.onUnhandledRejection = { error -> toOwner(error) }
+        activeWorkers.incrementAndGet()
         val before = previous?.thread
         thread = Thread({ run(entry, before) }, "JSWorker $script").apply { isDaemon = true }
         thread.start()
@@ -159,6 +161,8 @@ class JSWorker private constructor(private val scope: JSObject?) : JSDynamic {
         } finally {
             inbox.clear()
             running.remove(key, this)
+            activeWorkers.decrementAndGet()
+            owner.loop.jobs.offer {}
         }
     }
 
@@ -276,6 +280,10 @@ class JSWorker private constructor(private val scope: JSObject?) : JSDynamic {
     companion object {
         private val scripts = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
         private val running = java.util.concurrent.ConcurrentHashMap<String, JSWorker>()
+        private val activeWorkers = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** Whether any worker thread is currently active (used by `JSEventLoop.runUntilIdle`). */
+        val hasActiveWorkers: Boolean get() = activeWorkers.get() > 0
 
         /** A worker script the app compiled, by its path in the app: its module's top level, run on the worker's thread. */
         fun register(script: String, entry: () -> Unit) { scripts[script] = entry }

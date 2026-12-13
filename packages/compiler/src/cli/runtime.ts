@@ -191,6 +191,10 @@ export function buildCompileArgs(platform: 'ios' | 'android', projectData: CliPr
 	if (options.skipToolchainCheck) args.push('--skip-toolchain-check');
 	if (options.profileStartup) args.push('--profile-startup');
 	if (options.verifyTrace) args.push('--verify-trace');
+	if ((options as Record<string, unknown>).keepGoing) args.push('--keep-going');
+	if ((options as Record<string, unknown>).allowPluginMismatch) args.push('--allow-plugin-mismatch');
+	if ((options as Record<string, unknown>).noSourceLines) args.push('--no-source-lines');
+	if ((options as Record<string, unknown>).xmlStrict) args.push('--xml-strict');
 	return args;
 }
 

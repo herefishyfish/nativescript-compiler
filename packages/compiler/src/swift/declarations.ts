@@ -309,7 +309,8 @@ export const declarationsMethods = {
 				const tuple = isTuple ? this.checker.getTypeArguments(nonNullSource as ts.TypeReference).length : 0;
 				const array = (_type || this.typeOf(name)).replace(/[?!]$/, ''),
 					restType = ts.isIdentifier(el.name) ? this.typeOf(el.name) : array;
-				const sliced = arrayValue && restType !== array && isKit(spelledType(restType), 'JSArray') ? this.fromAny(`${value}.slice(${k})`, restType) : `${value}.slice(${k})`;
+				const sliceExpr = arrayValue ? `${value}.slice(${k})` : this.marks.ownTried(`JSArray(try ${RT.jsIteratorOf}(${value}).jsCollect()).slice(${k})`);
+				const sliced = restType !== array && isKit(spelledType(restType), 'JSArray') ? this.fromAny(sliceExpr, restType) : sliceExpr;
 				const rest = tuple ? `(${Array.from({ length: Math.max(0, tuple - k) }, (_, n) => `${value}.${k + n}`).join(', ')})` : sliced;
 				lines.push(this.bindTo(el.name, rest, '', mutable));
 				return;
@@ -331,7 +332,13 @@ export const declarationsMethods = {
 			// Past the end is undefined.
 			else if (this.isAny(name)) read = this.marks.ownTried(`${RT.jsGet}(${value}, "${k}")`);
 			else if (arrayValue && /^JSArray<Any\?>[?!]?$/.test(_type) && ts.isIdentifier(el.name)) read = this.marks.orNil(this.marks.elementOf(value, k));
-			else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && isOptional(this.partType(name, el, k, source, _type) ?? '') ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
+			else if (arrayValue && !ts.isIdentifier(el.name) && !el.initializer) {
+				const firstEl = ts.isObjectBindingPattern(el.name) ? el.name.elements.find((x) => !x.dotDotDotToken) : undefined;
+				const firstProp = firstEl ? (firstEl.propertyName ?? firstEl.name) : undefined;
+				const firstKey = firstProp && (ts.isIdentifier(firstProp) || ts.isStringLiteral(firstProp)) ? swiftString(firstProp.text) : 'nil';
+				const rawEl = /^JSArray<Any\?>[?!]?$/.test(_type) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k);
+				read = this.marks.ownTried(`${RT.jsDestructured}(${rawEl}, ${firstKey})`);
+			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && isOptional(this.partType(name, el, k, source, _type) ?? '') ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
 			if (el.initializer && meets !== 'never') {
 				const target = meets === 'keyed' ? 'Any?' : ts.isIdentifier(el.name) ? this.typeOf(el.name) : (this.partType(name, el, k, source, _type) ?? this.typeOf(el.name));
 				const fallback = this.coerce(el.initializer, target);

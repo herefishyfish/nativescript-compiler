@@ -156,6 +156,10 @@ export const classAccessorsMethods = {
 			return;
 		}
 		const p = set.parameters[0].name;
+		if (hasGet && isNullable(t) && ts.isIdentifier(p) && !isNullable(this.typeOf(p))) {
+			const pSym = this.checker.getSymbolAtLocation(p);
+			if (pSym) this.nullableDecls.add(pSym);
+		}
 		const name = ts.isIdentifier(p) ? ident(p.text) : '__p0';
 		const body = this.functionBody(set, 'Unit', pad + '    ');
 		const shadow = new RegExp(`^\\{\\n${pad}        var ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:: [^=]+)? = ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`);

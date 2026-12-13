@@ -57,12 +57,20 @@ object _NSVerifyTrace {
     private fun escapeJson(s: String): String {
         val sb = StringBuilder(s.length)
         for (ch in s) {
-            when (ch) {
-                '\\' -> sb.append("\\\\")
-                '"' -> sb.append("\\\"")
-                '\n' -> sb.append("\\n")
-                '\r' -> sb.append("\\r")
-                '\t' -> sb.append("\\t")
+            when {
+                ch == '\\' -> sb.append("\\\\")
+                ch == '"' -> sb.append("\\\"")
+                ch == '\n' -> sb.append("\\n")
+                ch == '\r' -> sb.append("\\r")
+                ch == '\t' -> sb.append("\\t")
+                ch == '\b' -> sb.append("\\b")
+                ch == '\u000C' -> sb.append("\\f")
+                ch.code < 0x20 -> {
+                    val hex = ch.code.toString(16)
+                    sb.append("\\u")
+                    repeat(4 - hex.length) { sb.append('0') }
+                    sb.append(hex)
+                }
                 else -> sb.append(ch)
             }
         }

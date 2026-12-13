@@ -59,15 +59,19 @@ function encodeValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unk
 	if (typeof value !== 'object') return String(value);
 	if (seen.has(value)) return '__NS_VERIFY_CIRCULAR__';
 	seen.add(value);
-	if (Array.isArray(value)) return value.map((item) => encodeValue(item, seen));
-	const out: Record<string, unknown> = {};
-	const obj = value as Record<string, unknown>;
-	const keys = Object.keys(obj).sort();
-	for (let i = 0; i < keys.length; i++) {
-		const k = keys[i];
-		out[k] = encodeValue(obj[k], seen);
+	try {
+		if (Array.isArray(value)) return value.map((item) => encodeValue(item, seen));
+		const out: Record<string, unknown> = {};
+		const obj = value as Record<string, unknown>;
+		const keys = Object.keys(obj).sort();
+		for (let i = 0; i < keys.length; i++) {
+			const k = keys[i];
+			out[k] = encodeValue(obj[k], seen);
+		}
+		return out;
+	} finally {
+		seen.delete(value);
 	}
-	return out;
 }
 
 function emit(record: VerificationRecord): void {

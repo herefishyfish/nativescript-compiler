@@ -20,7 +20,7 @@ import { tested } from './native/bridging.ts';
 import { rethrowUnlessRefused } from '../semantics/refusals.ts';
 import { byKey, symbolField } from '../semantics/spelled.ts';
 import { definedField } from '../semantics/shapes.ts';
-import { baseMethod, declaredClassName, heldClassName, prototypeClassSymbol } from '../semantics/classes.ts';
+import { baseMethod, declaredCallableName, declaredClassName, heldClassName, prototypeClassSymbol } from '../semantics/classes.ts';
 import { MODELLED_BUFFER_PROTOTYPES } from '../semantics/refuse-receivers.ts';
 
 export const accessMethods = {
@@ -114,9 +114,15 @@ export const accessMethods = {
 		if (declaredName !== null) return swiftString(declaredName);
 		const fnProp = functionProperty(e, this.checker);
 		if (fnProp) return fnProp.kind === 'length' ? `Double(${fnProp.value})` : swiftString(fnProp.value);
+		const callableName = declaredCallableName(e, this.checker);
+		if (callableName !== null) return swiftString(callableName);
 		if (name === 'length' && !isWriteTarget(e)) {
 			const fnType = functionParts(this.typeOf(target).replace(/^\((.*)\)[?!]$/, '$1')) ?? functionParts(this.typeOf(target));
 			if (fnType) return `Double(${fnType.params.length})`;
+		}
+		if (name === 'name' && !isWriteTarget(e) && !e.questionDotToken) {
+			const targetT = this.typeOf(target);
+			if (functionParts(targetT.replace(/^\((.*)\)[?!]$/, '$1')) ?? functionParts(targetT)) return '""';
 		}
 		if (!this.library && !e.questionDotToken && heldClassName(e, this.checker)) return this.readConverts(e, (c) => this.fromAnyCode(c, this.typeOf(e), true), `${RT.jsField}(${this.expr(target)}, "name")`);
 		// `this.name` in a static member and `this.constructor.name` (library mode): the class's name, of the class the code runs for.
@@ -483,6 +489,8 @@ export const accessMethods = {
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) ? this.superGet(e, superBase) : this.fromAny(this.superGet(e, superBase), rt);
 		}
+		const nativeEnum = !isWriteTarget(e) ? this.native.enumCaseByName(e) : null;
+		if (nativeEnum) return nativeEnum;
 		const target = this.expr(e.expression);
 		const key = e.argumentExpression;
 		if (ts.isIdentifier(e.expression) && e.expression.text === 'Math' && isLibGlobal(this, e.expression) && !isWriteTarget(e)) {
@@ -646,9 +654,10 @@ export const accessMethods = {
 			}
 			const recv = q === '?' && target.endsWith('!') ? target.slice(0, -1) : target;
 			const unparen = ts.skipParentheses(e.expression);
-			const paramDecl = !q && ts.isIdentifier(unparen) ? this.resolve(unparen)?.valueDeclaration : undefined;
+			const emittedNode = (ts.isAsExpression(unparen) || ts.isTypeAssertionExpression(unparen)) && (this.typeOf(unparen) === 'Never' || this.typeOf(unparen) === 'Never?') ? bare : unparen;
+			const paramDecl = !q && ts.isIdentifier(emittedNode) ? this.resolve(emittedNode)?.valueDeclaration : undefined;
 			const nonOptCast = /\bas!\s+[^?)]+\)?$/.test(recv);
-			const optRecv = !q && !nonOptCast && (this.typeOf(e.expression).endsWith('?') || (!!paramDecl && ts.isParameter(paramDecl) && !paramDecl.dotDotDotToken && !paramDecl.initializer && (isOptional(this.paramType(paramDecl)) || this.optionalWidened(paramDecl))));
+			const optRecv = !q && !nonOptCast && (this.typeOf(emittedNode).endsWith('?') || (!!paramDecl && ts.isParameter(paramDecl) && !paramDecl.dotDotDotToken && !paramDecl.initializer && (isOptional(this.paramType(paramDecl)) || this.optionalWidened(paramDecl))));
 			const code = `${optRecv ? this.marks.unwrappedCode(recv) : recv}${q}[jsKey: ${this.propertyKey(key)}]`;
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || rt === 'Never' || isWriteTarget(e) ? code : this.fromAnyCode(code, rt, true);

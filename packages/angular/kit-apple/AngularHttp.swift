@@ -372,6 +372,8 @@ public final class HttpResponse: JSDynamic, JSMemberKeyed {
     public let url: String?
     public let ok: Bool
     public let type: Double = 4
+    public let loaded: Double?
+    public let total: Double?
 
     public init(_ options: Any? = nil) {
         let flat = jsFlat(options)
@@ -382,6 +384,8 @@ public final class HttpResponse: JSDynamic, JSMemberKeyed {
         self.statusText = ((try? jsGet(flat, "statusText")) as? String) ?? "OK"
         self.url = (try? jsGet(flat, "url")) as? String
         self.ok = st >= 200 && st < 300
+        self.loaded = (try? jsGet(flat, "loaded")).flatMap { jsIsNullish($0) ? nil : jsToNumber($0) }
+        self.total = (try? jsGet(flat, "total")).flatMap { jsIsNullish($0) ? nil : jsToNumber($0) }
     }
 
     public func clone(_ update: Any? = nil) -> HttpResponse {
@@ -411,6 +415,8 @@ public final class HttpResponse: JSDynamic, JSMemberKeyed {
             case "ok": return ok
             case "type": return type
             case "body": return jsNulled(body)
+            case "loaded": return loaded
+            case "total": return total
             case "clone": return httpMethod(self) { r, a in r.clone(jsArg(a, 0)) }
             default: return nil
             }

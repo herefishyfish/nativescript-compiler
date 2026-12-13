@@ -816,3 +816,41 @@ function missingAndNull(checker: ts.TypeChecker, files: readonly ts.SourceFile[]
 		}
 	}
 }
+
+/**
+ * Whether a getter in non-strict (`strictNullChecks: false`) code returns a class field that may hold
+ * null/undefined because it has no non-null initializer and is not definitely assigned in the constructor
+ * (e.g. `private _x: Obj; get x() { return this._x; }`), or directly returns `null`/`undefined`.
+ */
+export function getterReturnsUnsetField(fn: ts.GetAccessorDeclaration, checker: ts.TypeChecker, isDefinite: (d: ts.PropertyDeclaration) => boolean = () => false): boolean {
+	if (!fn.body) return false;
+	const isNullishExpr = (e: ts.Expression): boolean => e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === 'undefined');
+	let found = false;
+	const gives = (e: ts.Expression | undefined): void => {
+		if (found) return;
+		while (e && ts.isParenthesizedExpression(e)) e = e.expression;
+		while (e && ts.isBinaryExpression(e) && (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || e.operatorToken.kind === ts.SyntaxKind.BarBarToken)) e = e.right;
+		if (e && ts.isConditionalExpression(e)) {
+			gives(e.whenTrue);
+			gives(e.whenFalse);
+			return;
+		}
+		if (!e || isNullishExpr(e)) {
+			found = true;
+			return;
+		}
+		if (ts.isPropertyAccessExpression(e)) {
+			const fd = checker.getSymbolAtLocation(e.name)?.valueDeclaration;
+			if (fd && ts.isPropertyDeclaration(fd) && !fd.getSourceFile().isDeclarationFile && ((!fd.initializer && !isDefinite(fd)) || (!!fd.initializer && isNullishExpr(fd.initializer)))) {
+				found = true;
+			}
+		}
+	};
+	const visit = (n: ts.Node): void => {
+		if (found || (n !== fn && ts.isFunctionLike(n))) return;
+		if (ts.isReturnStatement(n)) gives(n.expression);
+		ts.forEachChild(n, visit);
+	};
+	visit(fn.body);
+	return found;
+}

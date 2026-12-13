@@ -91,14 +91,18 @@ export function encodeTraceValue(value: unknown, seen = new WeakSet<object>()): 
 	if (typeof value !== 'object') return String(value);
 	if (seen.has(value)) return '__NS_VERIFY_CIRCULAR__';
 	seen.add(value);
-	if (Array.isArray(value)) {
-		return value.map((item) => encodeTraceValue(item, seen));
+	try {
+		if (Array.isArray(value)) {
+			return value.map((item) => encodeTraceValue(item, seen));
+		}
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+			out[key] = encodeTraceValue((value as Record<string, unknown>)[key], seen);
+		}
+		return out;
+	} finally {
+		seen.delete(value);
 	}
-	const out: Record<string, unknown> = {};
-	for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-		out[key] = encodeTraceValue((value as Record<string, unknown>)[key], seen);
-	}
-	return out;
 }
 
 /** Formats a single structured trace event line suitable for iOS OSLog/stdout or Android Logcat. */
@@ -143,6 +147,7 @@ export interface ParseTraceLogsOptions {
 export function parseTraceLogs(logText: string, opts: ParseTraceLogsOptions): BehavioralTrace {
 	const events: TraceEvent[] = [];
 	const parseErrors: TraceParseError[] = [];
+	const seenWire = new Set<string>();
 	const lines = logText.split(/\r?\n/);
 	let nextSeq = 1;
 
@@ -161,6 +166,12 @@ export function parseTraceLogs(logText: string, opts: ParseTraceLogsOptions): Be
 						reason: !channel ? `invalid or missing channel '${String(raw.channel ?? '')}'` : 'missing action',
 					});
 					continue;
+				}
+				// Deduplicate identical sequenced events mirrored across iOS OSLog + stderr capture.
+				if (typeof raw.seq === 'number' && Number.isFinite(raw.seq) && raw.seq > 0) {
+					const dedupeKey = `${raw.seq}|${channel}|${action}|${eventMatch[1].trim()}`;
+					if (seenWire.has(dedupeKey)) continue;
+					seenWire.add(dedupeKey);
 				}
 				const seq = typeof raw.seq === 'number' && Number.isFinite(raw.seq) && raw.seq > 0 ? raw.seq : nextSeq;
 				nextSeq = Math.max(nextSeq + 1, seq + 1);

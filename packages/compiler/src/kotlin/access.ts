@@ -16,7 +16,7 @@ import { accessedDeclaration, augmentedPropertyRead, functionProperty, wellKnown
 import { convertedRead, onlyNull } from '../semantics/states/predicates.ts';
 import { isLibDeclaration, isWriteTarget, notIterable } from '../semantics/ast.ts';
 import { isStatic } from '../semantics/throws.ts';
-import { constClassExpr, declaredClassName } from '../semantics/classes.ts';
+import { constClassExpr, declaredCallableName, declaredClassName } from '../semantics/classes.ts';
 import { isIndexableTypeParameter, isKit, isNamed, isUntyped, iterableAssertion, spelledType } from '../semantics/types.ts';
 import { definedField } from '../semantics/shapes.ts';
 import { erasedField } from '../semantics/conversion.ts';
@@ -165,9 +165,13 @@ export const accessMethods = {
 		if (name === 'name' && !isWriteTarget(e)) {
 			const declared = declaredClassName(e, this.checker);
 			if (declared !== null) return kotlinString(declared);
+			const callable = declaredCallableName(e, this.checker);
+			if (callable !== null) return kotlinString(callable);
 			if (ts.isIdentifier(target) && ERRORS[target.text] && isLibDeclaration(this.resolve(target)?.declarations?.[0])) return kotlinString(target.text);
 			const ctor = ts.isPropertyAccessExpression(target) && target.name.text === 'constructor' && !this.isAny(target.expression) && !!this.checker.getSymbolAtLocation(target.name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile);
 			if (ctor || this.typeOf(target).replace(/\?$/, '').startsWith('Class<')) return `${RT.jsConstructorName}(${this.expr(target)})`;
+			const targetT = this.typeOf(target).replace(/^\((.*)\)\?$/, '$1');
+			if (!e.questionDotToken && isFunctionType(targetT)) return '""';
 		}
 		// A match's `groups` is the runtime's plain object: read as the dictionary its type says.
 		if (name === 'groups' && !isWriteTarget(e) && isNamed(spelledType(this.typeOf(target)), 'JSMatch', false) && /^JSRecord<.*>\??$/.test(this.typeOf(e))) {

@@ -35,7 +35,7 @@ Where the two platforms answer a JavaScript question differently, the difference
 ## Pipeline
 
 ```
-app source (plain XML and TypeScript; or a framework's, through its adapter @nativescript/compiler-<framework>)
+app source (plain XML and TypeScript; or a framework's, through its adapter @nstudio/nativescript-compiler-<framework>)
   │  framework apps: the adapter's front end lowers components with the framework's own compiler
   ▼
 TypeScript classes + template trees (src/api/ir.ts); XML pages folded to TypeScript modules (src/xml/)
@@ -60,9 +60,10 @@ bundler defines, refusals), so two builds in one process share no state.
 
 | Folder of `src/` | What it holds |
 | --- | --- |
-| `api/` | The package's public contracts: the framework adapter API (`adapter-api.ts`), the plugin binding API (`binding-api.ts`), the template tree (`ir.ts`), the core elements (`elements.ts`) |
+| `api/` | The package's public contracts: the framework adapter API (`adapter-api.ts`), the plugin binding API (`binding-api.ts`), the behavioral verification checkpoint API (`verification.ts`), the template tree (`ir.ts`), the core elements (`elements.ts`) |
 | `adapters/` | Finding and loading the app's framework adapter (`load.ts`), recognising an app's framework without loading code (`framework.ts`), the compiler's own release vocabulary merged with the adapter's hooks (`hooks.ts`) |
-| `driver/` | `compile()`, the command line, the toolchain and version checks (`toolchain.ts`, `contract.ts`), preflight, the unimplemented-property check |
+| `cli/` | NativeScript CLI plugin commands (`ns compile ios`, `ns compile android`, `ns compile doctor`, `ns compile verify`, `ns compile retrace`) |
+| `driver/` | `compile()`, the command line, the toolchain and version checks (`toolchain.ts`, `contract.ts`), incremental translation cache (`translation-cache.ts`), preflight, the unimplemented-property check |
 | `program/` | The TypeScript program, reachability (`reach.ts`), module order, platform folding, core's property registry and extension patterns, core patches, source lines |
 | `xml/` | Plain XML apps: each page parsed by core's own parser and folded into a TypeScript module at build time |
 | `css/` | The app's CSS through its own bundler's pipeline, as its JavaScript build ships it |
@@ -72,7 +73,8 @@ bundler defines, refusals), so two builds in one process share no state.
 | `kit/` | The kit's index and manifest, the XML-free overlay, core as the kit generators read it |
 | `plugins/` | Plugins compiled from their source: finding and verifying the source, their native code, binding packages |
 | `targets/` | The generated projects: `ios/` (XcodeGen, plists, signing, pods and packages, retrace) and `android/` (Gradle, resources, R8 mapping) |
-| `tools/` | The `ns-compiled-retrace` and `ns-compiled-verify` tools |
+| `tools/` | The `ns-compiled-doctor`, `ns-compiled-retrace`, and `ns-compiled-verify` tools (`doctor.ts`, `retrace.ts`, `verify.ts`, `verify-image.ts`, `verify-layout.ts`, `verify-diagnostics.ts`) |
+| `verification/` | Behavioral equivalence verification: trace protocol, secret/PII normalizers, side-effect probes, fail-closed release gates, provenance manifests, state fixtures, record/replay, held-out generation, exploration graph, ddmin minimizer, and self-test suite |
 
 Each backend's per-concern modules, by family (the same file name in both does the same job): statements
 (`statements.ts`, `declarations.ts`, `loops.ts`, `control-flow.ts`, `expression-statements.ts`); expressions
@@ -184,22 +186,22 @@ on pull requests, alongside `.github/workflows/compiler-nightly.yml` (commands a
 
 | Check | What it fails on | CI job |
 | --- | --- | --- |
-| `tests/checks/layers.ts` | A layering violation (above), a backend's name tested in `semantics/` outside the ledger, module-level mutable state not listed in its `MODULE_STATE` with a reason | `host` |
-| `tests/checks/twins.ts` | A rise in what both backends still define twice (same-name functions, identical bodies, decision-only twins, shared lines), against the limits in `tests/checks/twins.json`, or a fall not yet recorded there (`--write` lowers a limit, never raises one); `--list` names them. The decision-twin count is a lower bound: a function returning code is not counted as a decision | `host` |
-| `tests/checks/both-backends.ts` | A diff case on one backend that does not name the ledger entry or refusal keeping it off the other; a one-backend refusal `ONE_BACKEND_REFUSALS` does not list; an API table entry a backend does not spell | `host` |
-| `tests/checks/decision-parity.ts` | Two different answers from the front to the same question about the same node, on the two backends, not explained by a ledger field (traced with `NS_DECISION_TRACE`, `semantics/decision-trace.ts`) | `ios` (a per-merge set of cases); every case in `compiler-nightly.yml` |
-| `tests/checks/runtime-ops.ts` | A runtime operation its kit does not declare, or a runtime call spelled by hand | `host` |
-| `tests/semantics/` (`node --test`) | An API table entry that disagrees with Node; the class and template plans | `host` |
-| `tests/checks/determinism.ts` | A case that translates differently alone than inside the suite | `host` (Kotlin), `ios` (Swift) |
-| `tests/checks/api-consumer.ts` | Public declarations a strict consumer cannot compile against, or an import of the package's internals that resolves | `host` |
-| `tests/checks/docs.ts` | A stale generated table in the docs, a broken link or path, a kit runtime file missing from [KIT.md](KIT.md#the-runtime-and-ecma-262) | `host` |
+| `tests/checks/layers.ts` | A layering violation (above), a backend's name tested in `semantics/` outside the ledger, module-level mutable state or `buildCache(...)` not listed in its `MODULE_STATE` with a reason | `checks` |
+| `tests/checks/twins.ts` | A rise in what both backends still define twice (same-name functions, identical bodies, decision-only twins, shared lines), against the limits in `tests/checks/twins.json`, or a fall not yet recorded there (`--write` lowers a limit, never raises one); `--list` names them. The decision-twin count is a lower bound: a function returning code is not counted as a decision | `checks` |
+| `tests/checks/both-backends.ts` | A diff case on one backend that does not name the ledger entry or refusal keeping it off the other; a one-backend refusal `ONE_BACKEND_REFUSALS` does not list; an API table entry a backend does not spell | `checks` |
+| `tests/checks/decision-parity.ts` | Two different answers from the front to the same question about the same node, on the two backends, not explained by a ledger field (traced with `NS_DECISION_TRACE`, `semantics/decision-trace.ts`) | `decision-parity` (merge set); every case (`--set nightly`) in `compiler-nightly.yml` |
+| `tests/checks/runtime-ops.ts` | A runtime operation its kit does not declare, or a runtime call spelled by hand | `checks` |
+| `tests/semantics/` (`node --test`) | An API table entry that disagrees with Node; the class and template plans; verification, qualification, and issue regression suites | `checks` |
+| `tests/checks/determinism.ts` | A case that translates differently alone than inside the suite | manual |
+| `tests/checks/api-consumer.ts` | Public declarations (`adapter-api`, `binding-api`, `verification`) a strict consumer cannot compile against, or an import of the package's internals that resolves | `checks` |
+| `tests/checks/docs.ts` | A stale generated table in the docs, a broken link or path, a kit runtime file missing from [KIT.md](KIT.md#the-runtime-and-ecma-262) | `checks` |
 
 ## The adapter API
 
 `src/api/adapter-api.ts` is the whole contract between the compiler and a framework, versioned by
 `ADAPTER_API_VERSION`. An adapter's entry exports `adapter(core: CoreApi): FrameworkAdapter`. It imports only types from
-the compiler: the package's only API entries are `@nativescript/compiler/adapter-api` and
-`@nativescript/compiler/binding-api` (beside its `package.json`), as declarations built from `src/api/` (`bin/build-dist.mjs`). At run time an adapter gets everything it
+the compiler: the package's public API entries are `@nstudio/nativescript-compiler/adapter-api`,
+`@nstudio/nativescript-compiler/binding-api`, and `@nstudio/nativescript-compiler/verification` (beside `./config` and `package.json`), as declarations built from `src/api/` (`bin/build-dist.mjs`). At run time an adapter gets everything it
 calls, TypeScript included, from the `CoreApi` it is given, so it works on the compiler's own syntax trees and checker.
 An adapter gives:
 
@@ -227,16 +229,14 @@ An adapter gives:
 `nativescript.compilerAdapter`, the API version it is written for, how an app of its framework is recognised without
 loading its code (`detect`), and the framework versions it is tested with (`testedVersions`, which
 `src/driver/contract.ts` checks). Adapters are found first in the subfolders of `$NS_COMPILER_ADAPTERS` (adapter sources
-in development), then among the `@nativescript/compiler-*` packages the app's `package.json` lists. Only the app's
+in development), then among the `@nstudio/nativescript-compiler-*` packages the app's `package.json` lists. Only the app's
 framework's adapter is loaded, after its API version, compiler range and TypeScript version are checked; a plain XML app
 loads none. A framework app without its adapter stops with the package to install and the command.
 
-The adapters for Angular, Vue, Svelte, React, Solid and Octane are separate packages
-(`@nativescript/compiler-<framework>`, published on npm at this package's version), not part of this one. Their source is
-in the nstudio/compiled-frameworks repository, which is not public yet, with their own tests run on this package's
-harness (`tests/suite.ts`, `$NS_TEST_SUITE`). The API
-was shaped by those adapters, so it is experimental until one is reviewed with it. This package's own tests use an
-adapter of a framework that exists only in the tests (`tests/adapters/`), which exercises the API without them.
+The adapters for Angular, Vue, Svelte, React, Solid, Octane, and Effect UI are separate workspace packages under `packages/`
+(`@nstudio/nativescript-compiler-<framework>`, published on npm at this package's version), with their own tests run on this package's
+harness (`tests/suite.ts`, `$NS_TEST_SUITE`). The compiler's own tests also use an
+adapter of a framework that exists only in the tests (`tests/adapters/`), which exercises the API independently.
 
 ## The kit
 

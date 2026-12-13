@@ -28,7 +28,18 @@ export default function adapter(core: CoreApi): FrameworkAdapter {
     swift: swiftHooks,
     kotlin: kotlinHooks,
     modules,
-    frontEnd: async (app) => (Number(JSON.parse(readFileSync(join(app.nodeModules, 'svelte', 'package.json'), 'utf8')).version.split('.')[0]) >= 5 ? svelte5(app) : svelte4(app)),
+    frontEnd: async (app) => {
+      const sveltePkg = (() => {
+        const direct = join(app.nodeModules, 'svelte', 'package.json');
+        if (existsSync(direct)) return direct;
+        try {
+          return createRequire(join(app.root, 'package.json')).resolve('svelte/package.json');
+        } catch {
+          return direct;
+        }
+      })();
+      return Number(JSON.parse(readFileSync(sveltePkg, 'utf8')).version.split('.')[0]) >= 5 ? svelte5(app) : svelte4(app);
+    },
   };
 }
 

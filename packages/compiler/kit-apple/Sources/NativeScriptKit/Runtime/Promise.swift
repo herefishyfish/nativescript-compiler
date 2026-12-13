@@ -14,6 +14,8 @@ final class JSMicrotasks {
     private var turned = false
     /// Notifies a worker host when work enters an idle queue so its loop can wake and drain.
     var onEnqueue: (() -> Void)?
+    /// Per-realm override for unhandled promise rejections (used by workers to forward to `worker.onerror`).
+    var onUnhandledRejection: ((Any?) -> Void)?
 
     func enqueue(_ job: @escaping () -> Void) {
         let wasEmpty = head >= queue.count
@@ -52,8 +54,9 @@ final class JSMicrotasks {
             }
             let pending = pendingRejections
             pendingRejections = []
+            let reportRejection = onUnhandledRejection ?? Microtasks.onUnhandledRejection
             for rejection in pending where !rejection.handled {
-                Microtasks.onUnhandledRejection(rejection.reason)
+                reportRejection(rejection.reason)
             }
         }
     }
@@ -261,7 +264,7 @@ public final class JSPromise<T>: JSThenable, CustomStringConvertible {
             }
             return
         }
-        if let object = resolution as? JSDynamic, !(object is JSError), let then = jsThenFunction(object) {
+        if !(resolution is Any.Type), let object = resolution as? JSDynamic, !(object is JSError), let then = jsThenFunction(object) {
             Microtasks.enqueue { [self] in
                 let resolvers = JSResolvers(self)
                 let resolve: JSFunction = { arguments in
@@ -512,7 +515,7 @@ public final class JSPromise<T>: JSThenable, CustomStringConvertible {
 
     /// `Promise.all(promises)`.
     public static func all<S: Sequence>(_ promises: S) -> JSPromise<JSArray<T>> where S.Element == JSPromise<T> {
-        jsPromiseAllCore(promises.map { $0 }) { values in JSArray(values.map { jsConverted($0, to: T.self)! }) }
+        jsPromiseAllCore(promises.map { $0 }) { values in JSArray(try values.map { try jsConvertedOrThrow($0, to: T.self) }) }
     }
 
     /// `Promise.allSettled(promises)`: `{ status: 'fulfilled', value }` / `{ status: 'rejected', reason }` objects.
@@ -608,11 +611,25 @@ func jsPromiseResolveAny(_ value: Any?) -> JSThenable {
     return JSPromise<Any?>.resolve(value)
 }
 
+/// Converts a boxed Promise result to `T`, throwing `TypeError` instead of trapping on mismatch.
+@inline(__always)
+private func jsConvertedOrThrow<T>(_ value: Any?, to type: T.Type) throws -> T {
+    if let converted = jsConverted(value, to: type) { return converted }
+    throw JSException(JSTypeError("Promise result could not be converted to \(type)"))
+}
+
 /// PerformPromiseAll over native promises, the results boxed until `finish` types them.
-func jsPromiseAllCore<R>(_ thenables: [JSThenable], _ finish: @escaping ([Any?]) -> R) -> JSPromise<R> {
+func jsPromiseAllCore<R>(_ thenables: [JSThenable], _ finish: @escaping ([Any?]) throws -> R) -> JSPromise<R> {
     let (result, resolvers) = JSPromise<R>.pending()
     var values = [Any?](repeating: nil, count: thenables.count)
     var remaining = 1
+    func finishAll() {
+        do {
+            resolvers.resolve(try finish(values))
+        } catch {
+            resolvers.reject(jsCaught(error))
+        }
+    }
     for (index, thenable) in thenables.enumerated() {
         remaining += 1
         var called = false
@@ -621,11 +638,11 @@ func jsPromiseAllCore<R>(_ thenables: [JSThenable], _ finish: @escaping ([Any?])
             called = true
             values[index] = value
             remaining -= 1
-            if remaining == 0 { resolvers.resolve(finish(values)) }
+            if remaining == 0 { finishAll() }
         }, { resolvers.reject($0) })
     }
     remaining -= 1
-    if remaining == 0 { resolvers.resolve(finish(values)) }
+    if remaining == 0 { finishAll() }
     return result
 }
 
@@ -658,18 +675,18 @@ func jsPromiseAllSettledCore(_ thenables: [JSThenable]) -> JSPromise<JSArray<JSO
 
 /// `Promise.all([a, b])` over promises of different types.
 public func jsPromiseAll<A, B>(_ a: JSPromise<A>, _ b: JSPromise<B>) -> JSPromise<(A, B)> {
-    jsPromiseAllCore([a, b]) { v in (jsConverted(v[0], to: A.self)!, jsConverted(v[1], to: B.self)!) }
+    jsPromiseAllCore([a, b]) { v in (try jsConvertedOrThrow(v[0], to: A.self), try jsConvertedOrThrow(v[1], to: B.self)) }
 }
 
 /// `Promise.all([a, b, c])` over promises of different types.
 public func jsPromiseAll<A, B, C>(_ a: JSPromise<A>, _ b: JSPromise<B>, _ c: JSPromise<C>) -> JSPromise<(A, B, C)> {
-    jsPromiseAllCore([a, b, c]) { v in (jsConverted(v[0], to: A.self)!, jsConverted(v[1], to: B.self)!, jsConverted(v[2], to: C.self)!) }
+    jsPromiseAllCore([a, b, c]) { v in (try jsConvertedOrThrow(v[0], to: A.self), try jsConvertedOrThrow(v[1], to: B.self), try jsConvertedOrThrow(v[2], to: C.self)) }
 }
 
 /// `Promise.all([a, b, c, d])` over promises of different types.
 public func jsPromiseAll<A, B, C, D>(_ a: JSPromise<A>, _ b: JSPromise<B>, _ c: JSPromise<C>, _ d: JSPromise<D>) -> JSPromise<(A, B, C, D)> {
     jsPromiseAllCore([a, b, c, d]) { v in
-        (jsConverted(v[0], to: A.self)!, jsConverted(v[1], to: B.self)!, jsConverted(v[2], to: C.self)!, jsConverted(v[3], to: D.self)!)
+        (try jsConvertedOrThrow(v[0], to: A.self), try jsConvertedOrThrow(v[1], to: B.self), try jsConvertedOrThrow(v[2], to: C.self), try jsConvertedOrThrow(v[3], to: D.self))
     }
 }
 

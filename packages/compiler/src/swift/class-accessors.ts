@@ -1,6 +1,7 @@
 // A class declaration's accessors as Swift: each get/set pair as one property, its setter, and its entry by name.
 import ts from 'typescript';
-import { ident, isOptional, metatype, optionalType, swiftString, throwingGetter, throwingSetter, RT } from './syntax.ts';
+import { ident, isFunctionType, isOptional, metatype, optionalType, swiftString, throwingGetter, throwingSetter, RT } from './syntax.ts';
+import { getterReturnsUnsetField } from '../semantics/nullish.ts';
 import type { Translator } from './translator.ts';
 import type { ClassParts } from './class-declaration.ts';
 import type { AccessorPair } from '../semantics/class-plan.ts';
@@ -34,7 +35,15 @@ export const classAccessorsMethods = {
 		const overBaseOpt = !isStatic((a.get ?? a.set)!) && !!this.baseOptionalMember(cls, n);
 		// Library mode: a class's static accessors are `class` ones, which a subclass's can override.
 		const mods = `${a.get && isStatic(a.get) ? (this.library ? 'class ' : 'static ') : ''}${inherited.has(n) || overKit || errorProp || overBaseOpt ? 'override ' : ''}`;
-		const declared = a.get && this.inNativeClass(a.get) ? t : this.lenientRef(t);
+		const unsetGetter =
+			!!a.get &&
+			!inherited.has(n) &&
+			!overKit &&
+			!errorProp &&
+			!overBaseOpt &&
+			!k.required.has(n) &&
+			this.lenientUnsetGetter(a.get, t);
+		const declared = a.get && this.inNativeClass(a.get) ? t : unsetGetter ? `${t}!` : this.lenientRef(t);
 		if (!(a.get ?? a.set)!.body) {
 			// An abstract accessor is no property in JavaScript: it reads undefined, and a write sets nothing a subclass reads.
 			lines.push(`    ${mods}var ${ident(n)}: ${declared} { get { ${this.undefinedValue(declared) ?? `${RT.jsNativeZero}(${metatype(declared)})`} }${a.set ? ' set {}' : ''} }`);
@@ -73,7 +82,7 @@ export const classAccessorsMethods = {
 				parts.push(`        get { ${RT.jsReported} { try self.${method}() } ?? ${or} }`);
 			} else parts.push(`        get { ${RT.jsReported} { () throws -> ${got} in${this.functionBody(a.get, got, '        ').slice(1)} ?? ${or} }`);
 		} else if (a.get) {
-			const gBody = this.functionBody(a.get, t, '        ');
+			const gBody = this.functionBody(a.get, unsetGetter ? declared : t, '        ');
 			const bodyHasTry = (!!a.set || ignoredSet) && !this.throwsInfo.fn(a.get) && /\btry\s/.test(gBody);
 			if (bodyHasTry) {
 				const got = declared.endsWith('!') ? declared.replace(/!$/, '?') : isOptional(declared) ? declared : t;
@@ -156,5 +165,18 @@ export const classAccessorsMethods = {
 			lines.push(`    override func ${setMethod}(_ newValue: Any?) { self.${ident(n)} = ${declared.endsWith('!') ? this.fromAny('newValue', declared.replace(/!$/, '?')) : this.fromAnyCode('newValue', declared, true)} }`);
 			this.declare(setMethod, { kind: 'func', mods: 'override ', params: '_ newValue: Any?', type: 'Void' });
 		}
+	},
+
+	/**
+	 * A non-strict app's non-overridden getter returning an uninitialized/null-initialized object field
+	 * (e.g. `private _x: Obj; get x() { return this._x; }`): hold implicitly unwrapped (`T!`) so returning
+	 * `nil` and truth-testing (`if (this.x)`) do not trap on forced unwrap in Swift.
+	 */
+	lenientUnsetGetter(this: Translator, get: ts.GetAccessorDeclaration, t: string): boolean {
+		if (this.library || this.lenient || !this.lenientApp || !get.body || this.inNativeClass(get)) return false;
+		if (isOptional(t) || t.endsWith('!') || isFunctionType(t) || isKit(spelledType(t), 'JSNullish') || this.nullableRef(t) === t) return false;
+		const cls = get.parent;
+		if (!ts.isClassLike(cls) || this.extendedDecls.has(cls) || (cls.name && this.extended.has(cls.name.text))) return false;
+		return getterReturnsUnsetField(get, this.checker, (fd) => ts.isClassLike(fd.parent) && this.facts.definiteFields(fd.parent).has(fd));
 	},
 };

@@ -311,6 +311,8 @@ class HttpResponse(options: Any? = null) : JSDynamic {
     val url: String?
     val ok: Boolean
     val type: Double = 4.0
+    val loaded: Double?
+    val total: Double?
 
     init {
         val flat = jsBox(options)
@@ -322,6 +324,8 @@ class HttpResponse(options: Any? = null) : JSDynamic {
         statusText = (jsGetOptional(flat, "statusText") as? String) ?: "OK"
         url = jsGetOptional(flat, "url") as? String
         ok = st >= 200.0 && st < 300.0
+        loaded = jsGetOptional(flat, "loaded").let { if (jsIsNullish(it)) null else jsToNumber(it) }
+        total = jsGetOptional(flat, "total").let { if (jsIsNullish(it)) null else jsToNumber(it) }
     }
 
     fun clone(update: Any? = null): HttpResponse {
@@ -349,6 +353,8 @@ class HttpResponse(options: Any? = null) : JSDynamic {
         "ok" -> ok
         "type" -> type
         "body" -> jsNulled(body)
+        "loaded" -> loaded
+        "total" -> total
         "clone" -> httpMethod(this) { r, a -> r.clone(a.getOrNull(0)) }
         else -> null
     }

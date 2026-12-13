@@ -36,7 +36,7 @@ private let jsViewLock = JSUnfairLock()
 /// The object `value` is in JavaScript: what a stand-in stands for, else `value` itself.
 @inline(__always)
 public func jsIdentity(_ value: Any?) -> Any? {
-    guard let v = value as? JSStandIn, let root = v.jsStandingFor else { return value }
+    guard !(value is Any.Type), let v = value as? JSStandIn, let root = v.jsStandingFor else { return value }
     return root
 }
 

@@ -398,6 +398,11 @@ export const callsMethods = {
 				return rt.endsWith('?') ? read : this.undefinedAs(read, rt);
 			}
 			if (t === 'JSDate' && method === 'toISOString') return `${this.expr(target)}${q}.toISOString()`;
+			if (t === 'JSDate' && /^set(?:UTC)?(?:Time|Milliseconds|Seconds|Minutes|Hours|Date|Month|FullYear)$/.test(method)) {
+				const maxArgs = ({ setTime: 1, setMilliseconds: 1, setUTCMilliseconds: 1, setDate: 1, setUTCDate: 1, setSeconds: 2, setUTCSeconds: 2, setMonth: 2, setUTCMonth: 2, setMinutes: 3, setUTCMinutes: 3, setFullYear: 3, setUTCFullYear: 3, setHours: 4, setUTCHours: 4 } as Record<string, number>)[method] ?? e.arguments.length;
+				const dateArgs = e.arguments.slice(0, maxArgs).map((a) => this.toNumber(a));
+				return `${this.expr(target)}${q}.${method}(${dateArgs.length ? dateArgs.join(', ') : 'Double.NaN'})`;
+			}
 			if (/^JS(Iterator|Generator)</.test(t) && ['next', 'return', 'throw'].includes(method)) {
 				return `${this.expr(target)}${q}.js${method[0].toUpperCase()}${method.slice(1)}Result(${e.arguments[0] ? this.coerce(e.arguments[0], 'Any?') : method === 'throw' ? 'null' : ''})`;
 			}

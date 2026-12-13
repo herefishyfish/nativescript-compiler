@@ -385,6 +385,27 @@ export async function writeIos(b: IosBuild): Promise<void> {
 				`        AppModules.register(["@nativescript/core/ui"]) { JSObject([${xml.elements.map((e) => `(${swiftString(e)}, JSConstructor { _ in try ${e}() } as Any?)`).join(', ')}]) }
 `,
 			].join('');
+		} else if (components.length) {
+			// XML core's Builder parses at run time in an app of another framework (e.g. a ListView's `stickyHeaderTemplate`): register the core elements it names.
+			const kit = new Set(translator.kitElements());
+			const named = new Set<string>();
+			const visit = (nodes: readonly unknown[]) => {
+				for (const raw of nodes) {
+					const n = raw as Record<string, unknown>;
+					if (n.kind === 'template' && typeof n.xml === 'string') {
+						for (const m of n.xml.matchAll(/<([A-Z][\w.]*)/g)) if (kit.has(m[1])) named.add(m[1]);
+					}
+					if (Array.isArray(n.children)) visit(n.children);
+					if (Array.isArray(n.body)) visit(n.body);
+					if (Array.isArray(n.branches)) for (const br of n.branches as { body?: unknown[] }[]) if (Array.isArray(br.body)) visit(br.body);
+					if (Array.isArray(n.fallback)) visit(n.fallback);
+					if (n.slots && typeof n.slots === 'object') for (const slotNodes of Object.values(n.slots as Record<string, unknown[]>)) if (Array.isArray(slotNodes)) visit(slotNodes);
+				}
+			};
+			for (const c of components) visit(c.template);
+			if (named.size) {
+				xmlModules = `        AppModules.register(["@nativescript/core/ui"]) { JSObject([${[...named].sort().map((e) => `(${swiftString(e)}, JSConstructor { _ in try ${e}() } as Any?)`).join(', ')}]) }\n`;
+			}
 		}
 		const frameworkEntry = entryCode?.swift?.({ components: infos, rootView, className: swiftClass, string: swiftString }) ?? {};
 		// Set before the module initializers run: they may make views.
@@ -634,7 +655,7 @@ private enum __NSStartupProfiler {
 options:
   bundleIdPrefix: org.nativescript
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "${deploymentTarget}"
 settings:
   configs:
     Release:

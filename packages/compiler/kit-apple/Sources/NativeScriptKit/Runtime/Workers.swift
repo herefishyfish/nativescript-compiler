@@ -260,7 +260,19 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
     private nonisolated(unsafe) var finished = false
     private nonisolated(unsafe) var wake: UInt64?
 
-    private nonisolated var isLive: Bool { !terminated && !closing }
+    private nonisolated var isLive: Bool {
+        condition.lock()
+        let live = !terminated && !closing
+        condition.unlock()
+        return live
+    }
+
+    private nonisolated var isTerminated: Bool {
+        condition.lock()
+        let done = terminated
+        condition.unlock()
+        return done
+    }
 
     /// Scope-backed worker wrapper (`globalThis as unknown as Worker` inside a worker script).
     private init(scope: JSObject) {
@@ -296,33 +308,38 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
         workerRegistry.activeCount += 1
         workerRegistry.lock.unlock()
 
-        let selfRef = self
-        realm.global["postMessage"] = { _, a in
-            try selfRef.fromWorker(jsArg(a, 0), jsArg(a, 1))
+        realm.global["postMessage"] = { [weak self] _, a in
+            try self?.fromWorker(jsArg(a, 0), jsArg(a, 1))
             return nil
         } as JSMethod
-        realm.global["close"] = { _, _ in
-            selfRef.markClosing()
+        realm.global["close"] = { [weak self] _, _ in
+            self?.markClosing()
             return nil
         } as JSMethod
         realm.global["self"] = realm.global
         realm.global["global"] = realm.global
-        realm.uncaught = { error in selfRef.toOwner(error) }
-        realm.post = { job in selfRef.enqueue(job) }
-        realm.loop.host = { delay in
+        realm.uncaught = { [weak self] error in self?.toOwner(error) }
+        realm.post = { [weak self] job in self?.enqueue(job) }
+        realm.loop.host = { [weak self] delay in
+            guard let self else { return }
             if let delay {
                 let ns = UInt64(max(0.0, Foundation.ceil(delay)) * 1_000_000.0)
-                selfRef.wake = DispatchTime.now().uptimeNanoseconds &+ ns
+                self.wake = DispatchTime.now().uptimeNanoseconds &+ ns
             } else {
-                selfRef.wake = nil
+                self.wake = nil
             }
         }
-        realm.microtasks.onEnqueue = {
-            selfRef.enqueue {
-                jsRunInWorker { selfRef.realm.microtasks.checkpoint() }
+        realm.microtasks.onEnqueue = { [weak self] in
+            self?.enqueue { [weak self] in
+                guard let self else { return }
+                jsRunInWorker { self.realm.microtasks.checkpoint() }
             }
+        }
+        realm.microtasks.onUnhandledRejection = { [weak self] error in
+            self?.toOwner(error)
         }
 
+        let selfRef = self
         let prev = previous
         let thread = Thread {
             selfRef.runLoop(entry: entry, previous: prev)
@@ -371,6 +388,18 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
         previous?.join()
         JSRealm.enter(realm)
         defer {
+            // Break realm <-> worker closure & global self-reference cycles so terminated workers are freed by ARC.
+            jsRunInWorker {
+                self.realm.global.delete("postMessage")
+                self.realm.global.delete("close")
+                self.realm.global.delete("self")
+                self.realm.global.delete("global")
+                self.realm.uncaught = nil
+                self.realm.post = nil
+                self.realm.loop.host = nil
+                self.realm.microtasks.onEnqueue = nil
+                self.realm.microtasks.onUnhandledRejection = nil
+            }
             JSRealm.leave()
             condition.lock()
             inbox.removeAll()
@@ -390,7 +419,7 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
 
         while true {
             condition.lock()
-            if !isLive {
+            if terminated || closing {
                 condition.unlock()
                 break
             }
@@ -425,7 +454,7 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
             } catch {
                 self.toOwner(jsCaught(error))
             }
-            if self.terminated { return }
+            if self.isTerminated { return }
             self.realm.microtasks.taskRan()
             self.realm.microtasks.checkpoint()
         }
@@ -466,7 +495,7 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
         if let post = owner.post {
             post {
                 jsRunInWorker {
-                    if !self.terminated {
+                    if !self.isTerminated {
                         self.ownerTask { _ = try self.onmessage?(JSMessageEvent(carried.value)) }
                     }
                 }
@@ -488,7 +517,7 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
         if let post = owner.post {
             post {
                 jsRunInWorker {
-                    if !self.terminated {
+                    if !self.isTerminated {
                         self.ownerTask {
                             let handled = try self.onerror?(JSErrorEvent(message))
                             if (handled as? Bool) != true {

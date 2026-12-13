@@ -178,7 +178,12 @@ export const classFieldsMethods = {
 		if (this.states.nullishHeld(m)) {
 			const held = nullishType(t);
 			fields.push({ name: n, type: held, at: m, ...(this.madeField(cls, n) ? { made: 'unset' as const } : {}) });
-			lines.push(`    ${this.memberMods(k, n)}var ${ident(n)}: ${held} = JSNullish.Undefined`, ...this.keySetter(cls, n));
+			const declLines = [`    ${this.memberMods(k, n)}var ${ident(n)}: ${held} = JSNullish.Undefined`, ...this.keySetter(cls, n)];
+			// Declare before any side-effecting property initializers so early getter/method reads see JSNullish.Undefined instead of JVM null.
+			lines.unshift(...declLines);
+			const cur = k.fieldStarts.pop();
+			for (const fs of k.fieldStarts) fs[0] += declLines.length;
+			if (cur) k.fieldStarts.unshift([0, cur[1]]);
 			if (m.initializer) {
 				this.indent = '        ';
 				lines.push('    init {', `        this.${ident(n)} = ${this.stored(m.initializer, m, held)}`, '    }');

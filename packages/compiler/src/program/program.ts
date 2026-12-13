@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import { foldPlatform, type Platform } from './platform.ts';
@@ -14,6 +14,7 @@ import { packageOf, resolvePackageImport, runtimeFile, workspacePackageDir } fro
 import { localFilePackages } from '../targets/resources.ts';
 import { NATIVE_VIEWS_ANDROID } from '../kotlin/core-api.ts';
 import { BuildContext } from './build-context.ts';
+import { buildCache } from './build-caches.ts';
 import { compiledEnv } from './env.ts';
 import { unfoundPackages, type UnfoundImport } from './unfound-packages.ts';
 import { preparePluginJs } from './plugin-js.ts';
@@ -798,7 +799,31 @@ function nativeViewCasts(program: ts.Program, isApp: (name: string) => boolean, 
 	return out;
 }
 
-const parseTsConfig = (file: string) => ts.getParsedCommandLineOfConfigFile(file, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} });
+const tsConfigCache = buildCache(new Map<string, ts.ParsedCommandLine | undefined>());
+const parseTsConfig = (file: string) => {
+	const abs = resolve(file);
+	let key = abs;
+	try {
+		const st = statSync(abs);
+		key = `${abs}\0${st.mtimeMs}\0${st.size}`;
+	} catch {
+		return undefined;
+	}
+	if (tsConfigCache.has(key)) return tsConfigCache.get(key);
+	const parsed = ts.getParsedCommandLineOfConfigFile(abs, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} });
+	tsConfigCache.set(key, parsed);
+	return parsed;
+};
+
+/** Nearest tsconfig.json walking up from `from`, parsed once per build via `parseTsConfig`. */
+function nearestAppTsConfig(from: string | undefined): ts.ParsedCommandLine | undefined {
+	if (!from) return undefined;
+	for (let dir = dirname(from); dirname(dir) !== dir; dir = dirname(dir)) {
+		const file = resolve(dir, 'tsconfig.json');
+		if (existsSync(file)) return parseTsConfig(file);
+	}
+	return undefined;
+}
 
 /** The declaration files the app's tsconfig.json (and solution project references such as tsconfig.app.json) includes, outside node_modules. */
 export function appDeclarations(app: string): string[] {
@@ -824,38 +849,24 @@ export function appDeclarations(app: string): string[] {
 
 /** Whether the app's configuration defines class fields (`useDefineForClassFields`, on from target ES2022); undefined where it has none. */
 function appDefinesFields(from: string | undefined): boolean | undefined {
-	if (!from) return undefined;
-	for (let dir = dirname(from); dirname(dir) !== dir; dir = dirname(dir)) {
-		const file = resolve(dir, 'tsconfig.json');
-		if (!existsSync(file)) continue;
-		const o = parseTsConfig(file)?.options ?? {};
-		return o.useDefineForClassFields ?? (o.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
-	}
-	return undefined;
+	const parsed = nearestAppTsConfig(from);
+	if (!parsed) return undefined;
+	const o = parsed.options ?? {};
+	return o.useDefineForClassFields ?? (o.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
 }
 
 /** Whether the app's tsconfig.json (its `extends` followed) includes the DOM library (`"dom"`). */
 function appIncludesDomLib(from: string | undefined): boolean {
-	if (!from) return false;
-	for (let dir = dirname(from); dirname(dir) !== dir; dir = dirname(dir)) {
-		const file = resolve(dir, 'tsconfig.json');
-		if (!existsSync(file)) continue;
-		const libs = parseTsConfig(file)?.options?.lib ?? [];
-		return libs.some((l) => /^lib\.dom(\.|$)/i.test(l) || /^dom$/i.test(l));
-	}
-	return false;
+	const libs = nearestAppTsConfig(from)?.options?.lib ?? [];
+	return libs.some((l) => /^lib\.dom(\.|$)/i.test(l) || /^dom$/i.test(l));
 }
 
 /** Whether the app's tsconfig.json (its `extends` followed) leaves strict checking off. */
 function appStrictness(from: string | undefined): boolean {
-	if (!from) return false;
-	for (let dir = dirname(from); dirname(dir) !== dir; dir = dirname(dir)) {
-		const file = resolve(dir, 'tsconfig.json');
-		if (!existsSync(file)) continue;
-		const o = parseTsConfig(file)?.options ?? {};
-		return !(o.strict || o.strictNullChecks);
-	}
-	return false;
+	const parsed = nearestAppTsConfig(from);
+	if (!parsed) return false;
+	const o = parsed.options ?? {};
+	return !(o.strict || o.strictNullChecks);
 }
 
 /**

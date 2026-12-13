@@ -430,6 +430,36 @@ export const nativeMembersMethods = {
 		return rawCase;
 	},
 
+	/** A native ObjC/Swift enum case read by runtime name (`AWSRegionType[region]`, `UIViewContentMode[mode]`). */
+	enumCaseByName(this: NativeAPI, e: ts.ElementAccessExpression): string | null {
+		const sym = this.t.resolve(e.expression);
+		const ambientEnum = (!sym && ts.isIdentifier(e.expression) && this.t.pluginFiles.has(e.getSourceFile().fileName)) || (!!sym && !!(sym.flags & ts.SymbolFlags.Variable));
+		if (!ambientEnum && (!sym || !(sym.flags & ts.SymbolFlags.Enum))) return null;
+		const native = sym ? this.symbolModule(sym) : ts.isIdentifier(e.expression) ? this.globalNative(e.expression.text) : null;
+		if (!native) return null;
+		const en = lookupEnum(native.module, native.name);
+		if (!en || !en.swift || !Object.keys(en.cases).length) return null;
+		const enMod = enumModule(native.module, native.name) ?? native.module;
+		this.uses(enMod);
+		this.typeAvailable(en);
+		const enSwift = this.qualifyNative(enMod, en.swift);
+		const asRaw = !!en.raw && (ambientEnum || this.t.typeOf(e) === 'Double' || isUntyped(spelledType(this.t.typeOf(e))));
+		const seen = new Set<string>();
+		const arms: string[] = [];
+		for (const [jsName, c] of Object.entries(en.cases)) {
+			const keys = [...new Set([jsName, c.swift, ...(jsName.length ? [jsName[0].toUpperCase() + jsName.slice(1)] : [])])].filter((k) => !seen.has(k));
+			if (!keys.length) continue;
+			for (const k of keys) seen.add(k);
+			const val = asRaw ? `Double(${enSwift}.${c.swift}.rawValue)` : `${enSwift}.${c.swift}`;
+			arms.push(`case ${keys.map((k) => JSON.stringify(k)).join(', ')}: return ${val}`);
+		}
+		if (!arms.length) return null;
+		const ret = asRaw ? 'Any?' : `${enSwift}?`;
+		const lookup = `({ (__k: String) -> ${ret} in switch __k { ${arms.join('; ')}; default: return nil } }(${this.t.propertyKey(e.argumentExpression)}))`;
+		const site = this.t.typeOf(e);
+		return isUntyped(spelledType(site)) || site.endsWith('?') ? lookup : this.t.convert(lookup, ret, site);
+	},
+
 	/** Swift property name for a native receiver's JS property key (e.g. `WKWebView['inspectable']` -> `isInspectable`), or null. */
 	swiftPropertyName(this: NativeAPI, target: ts.Expression, name: string): string | null {
 		const r = this.receiver(target);

@@ -126,8 +126,10 @@ export const namesMethods = {
 		if (this.isAmbient(e)) return `${RT.jsGetIfPresent}(jsGlobalThis, ${kotlinString(name)})`;
 		// An ambient Java/native namespace root (`com`, `org`, `android`, etc.) that did not resolve to a classpath class
 		// cannot be emitted as a bare Kotlin identifier (which collides with JVM package names).
-		const nsDecls = this.resolve(e)?.declarations ?? [];
-		if (nsDecls.length && nsDecls.every((d) => ts.isModuleDeclaration(d) && (d.getSourceFile().isDeclarationFile || hasModifier(d, ts.SyntaxKind.DeclareKeyword)))) {
+		const nsSym = this.resolve(e);
+		const nsDecls = nsSym?.declarations ?? [];
+		const isKitNamespace = !this.library && !!nsSym && !!(nsSym.flags & ts.SymbolFlags.ValueModule) && isCoreDeclaration(nsDecls[0]) && !!this.core?.has(this.core.kitClass(nsSym.name));
+		if (!isKitNamespace && nsDecls.length && nsDecls.every((d) => ts.isModuleDeclaration(d) && (d.getSourceFile().isDeclarationFile || hasModifier(d, ts.SyntaxKind.DeclareKeyword)))) {
 			return `${RT.jsGetIfPresent}(jsGlobalThis, ${kotlinString(name)})`;
 		}
 		if (this.isDomGlobal(e) && !isWriteTarget(e)) {

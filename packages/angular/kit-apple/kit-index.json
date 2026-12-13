@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"core": "9.2.0-next.6",
+	"core": "9.2.0-next.9",
 	"types": {
 		"ActivatedRoute": {
 			"kind": "class",
@@ -360,14 +360,16 @@
 				"jsClassName": [{"kind":"var","type":"String?"}],
 				"jsHasMember": [{"kind":"func","type":"Bool","params":[{"label":"_","name":"key","type":"String"}]}],
 				"jsKeys": [{"kind":"var","type":"[String]"}],
+				"loaded": [{"kind":"var","type":"Double?"}],
 				"ok": [{"kind":"var","type":"Bool"}],
 				"status": [{"kind":"var","type":"Double"}],
 				"statusText": [{"kind":"var","type":"String"}],
 				"subscript": [{"kind":"subscript","type":"Any?","params":[{"label":"jsKey","name":"key","type":"String"}]}],
+				"total": [{"kind":"var","type":"Double?"}],
 				"type": [{"kind":"var","type":"Double"}],
 				"url": [{"kind":"var","type":"String?"}]
 			},
-			"names": ["body","clone","headers","ok","status","statusText","type","url"]
+			"names": ["body","clone","headers","loaded","ok","status","statusText","total","type","url"]
 		},
 		"Inject": {
 			"kind": "class",

@@ -58,20 +58,28 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache kotlinc 2.2.20
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kotlinc-2.2.20
+          key: kotlinc-2.2.20-${{ runner.os }}
+
       - name: Install kotlinc 2.2.20
         run: |
-          curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
-          unzip -q /tmp/kotlinc.zip -d /tmp/kotlinc-dist
-          echo "/tmp/kotlinc-dist/kotlinc/bin" >> "$GITHUB_PATH"
-          /tmp/kotlinc-dist/kotlinc/bin/kotlinc -version
+          if [ ! -x "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" ]; then
+            mkdir -p "$HOME/.cache/kotlinc-2.2.20"
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
+            unzip -q /tmp/kotlinc.zip -d "$HOME/.cache/kotlinc-2.2.20"
+          fi
+          echo "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" -version
 
       - name: Restore Kotlin differential cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ns-diff-cache
-          key: ns-diff-kotlin-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}-${{ github.sha }}
+          key: ns-diff-kotlin-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}
           restore-keys: |
-            ns-diff-kotlin-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}-
             ns-diff-kotlin-s${{ matrix.shard }}-
 
       - name: Install workspace dependencies
@@ -158,9 +166,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/ns-diff-cache
-          key: ns-diff-swift-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}-${{ github.sha }}
+          key: ns-diff-swift-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}
           restore-keys: |
-            ns-diff-swift-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}-
             ns-diff-swift-s${{ matrix.shard }}-
 
       - name: Install workspace dependencies
@@ -173,9 +180,9 @@ jobs:
           mkdir -p conformance-out
           node packages/compiler/tests/diff/run.ts --swift --shard ${{ matrix.shard }}/2 --json conformance-out/diff-swift-s${{ matrix.shard }}.json
 
-      - name: Run decision-parity check (merge set)
+      - name: Run decision-parity check (full nightly set)
         if: matrix.shard == 1
-        run: node packages/compiler/tests/checks/decision-parity.ts --set merge
+        run: node packages/compiler/tests/checks/decision-parity.ts --set nightly
 
       - name: Run Swift worker checks
         if: matrix.shard == 1
@@ -218,6 +225,65 @@ jobs:
           path: conformance-out/
           if-no-files-found: ignore
 
+  release-checks:
+    name: Compiler release checks, platform files & Swift -Osize smoke (macOS)
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'nightly')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '26'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Select Xcode 26.4 toolchain (if present)
+        run: |
+          if [ -d /Applications/Xcode_26.4.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.4.app
+          fi
+          xcrun swiftc --version
+
+      - name: Cache kotlinc 2.2.20
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kotlinc-2.2.20
+          key: kotlinc-2.2.20-${{ runner.os }}
+
+      - name: Install kotlinc 2.2.20
+        run: |
+          if [ ! -x "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" ]; then
+            mkdir -p "$HOME/.cache/kotlinc-2.2.20"
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
+            unzip -q /tmp/kotlinc.zip -d "$HOME/.cache/kotlinc-2.2.20"
+          fi
+          echo "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" -version
+
+      - name: Install workspace dependencies
+        run: |
+          npm install --no-audit --no-fund
+          npm ci --prefix packages/compiler/tests --no-audit --no-fund
+
+      - name: Run compiler release checks (Swift + Kotlin)
+        run: node packages/compiler/tests/release-checks/run.ts
+
+      - name: Run native platform-file resolution check
+        run: node packages/compiler/tests/native-build-check.ts
+
+      - name: Run Swift -Osize differential smoke suite
+        run: node packages/compiler/tests/diff/run.ts --swift --osize --set smoke
+
   test262-kotlin:
     name: Test262 Kotlin shard ${{ matrix.shard }}/4 (Linux)
     if: >-
@@ -245,12 +311,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache kotlinc 2.2.20
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kotlinc-2.2.20
+          key: kotlinc-2.2.20-${{ runner.os }}
+
       - name: Install kotlinc 2.2.20
         run: |
-          curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
-          unzip -q /tmp/kotlinc.zip -d /tmp/kotlinc-dist
-          echo "/tmp/kotlinc-dist/kotlinc/bin" >> "$GITHUB_PATH"
-          /tmp/kotlinc-dist/kotlinc/bin/kotlinc -version
+          if [ ! -x "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" ]; then
+            mkdir -p "$HOME/.cache/kotlinc-2.2.20"
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
+            unzip -q /tmp/kotlinc.zip -d "$HOME/.cache/kotlinc-2.2.20"
+          fi
+          echo "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" -version
 
       - name: Restore Test262 cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -267,6 +342,7 @@ jobs:
 
       - name: Run Test262 Kotlin shard ${{ matrix.shard }}/4
         env:
+          TZ: UTC
           NS_TEST262_BUILD: ${{ github.workspace }}/test262-out
           NS_TEST262_MIN_FREE_GB: '4'
         run: |
@@ -328,6 +404,7 @@ jobs:
 
       - name: Run Test262 Swift shard ${{ matrix.shard }}/4
         env:
+          TZ: UTC
           NS_TEST262_BUILD: ${{ github.workspace }}/test262-out
           NS_TEST262_MIN_FREE_GB: '4'
         run: |

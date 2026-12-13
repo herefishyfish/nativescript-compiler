@@ -32,6 +32,7 @@ writeFileSync(
 	consumer,
 	`import type { CoreApi, FrameworkAdapter, RefusalKind, TranslatorHooks, SwiftTranslatorView, KotlinTranslatorView, TemplateBehaviour } from '@nstudio/nativescript-compiler/adapter-api';
 import type { CompilerBinding, CompilerStubs } from '@nstudio/nativescript-compiler/binding-api';
+import { Verification, type VerificationChannel, type VerificationRecord, type VerificationSink } from '@nstudio/nativescript-compiler/verification';
 
 declare module '@nstudio/nativescript-compiler/adapter-api' {
 	interface AdapterRefusalIds {
@@ -65,6 +66,10 @@ export default function adapter(core: CoreApi): FrameworkAdapter {
 
 export const binding: CompilerBinding = { apiVersion: 1, package: 'consumer-plugin', versions: '^1.0.0', ios: { sources: 'ios', installer: 'ConsumerInstaller' } };
 export type Stubs = CompilerStubs;
+export const verifyChannel: VerificationChannel = 'checkpoint';
+export const verifySink: VerificationSink = (_line: string, _rec: VerificationRecord) => {};
+Verification.setSink(verifySink);
+Verification.checkpoint('ready', { ok: true });
 `,
 );
 const internal = join(work, 'internal.ts');

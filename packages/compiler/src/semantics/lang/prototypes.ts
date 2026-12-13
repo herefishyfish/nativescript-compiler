@@ -155,16 +155,18 @@ export function aliasedPrototypeMember(e: ts.Expression, checker: ts.TypeChecker
 
 /**
  * A package's abstract class whose members are all abstract (an injection token: ngrx's `abstract class ReducerObservable
- * extends Observable`) types its values as its base class: TypeScript lets any object of that base through, which a
- * native class's subclass would refuse.
+ * extends Observable`, or `@ngx-translate/core`'s `abstract class TranslateLoader`) types its values as its base class
+ * (or `'any'` when it has none): TypeScript lets any structurally matching provider/implementation through, which a
+ * native class's nominal subclass check would refuse.
  */
-export function tokenClassBase(t: ts.Type, checker: ts.TypeChecker, pluginFiles: ReadonlySet<string>): ts.ClassLikeDeclaration | undefined {
+export function tokenClassBase(t: ts.Type, checker: ts.TypeChecker, pluginFiles: ReadonlySet<string>): ts.ClassLikeDeclaration | 'any' | undefined {
 	const sym = t.getSymbol();
-	const decl = sym && sym.flags & ts.SymbolFlags.Class && !t.getConstructSignatures().length ? sym.declarations?.find(ts.isClassDeclaration) : undefined;
+	const decl = sym && sym.flags & ts.SymbolFlags.Class && !t.getConstructSignatures().length && t === checker.getDeclaredTypeOfSymbol(sym) ? sym.declarations?.find(ts.isClassDeclaration) : undefined;
 	const isAbstract = (n: ts.Node) => !!ts.getModifiers(n as ts.HasModifiers)?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword);
 	if (!decl || !pluginFiles.has(decl.getSourceFile().fileName) || !isAbstract(decl) || !decl.members.every(isAbstract)) return undefined;
 	const h = decl.heritageClauses?.find((x) => x.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
-	const base = h && checker.getTypeAtLocation(h.expression).getSymbol()?.valueDeclaration;
+	if (!h) return decl.members.length ? 'any' : undefined;
+	const base = checker.getTypeAtLocation(h.expression).getSymbol()?.valueDeclaration;
 	return base && ts.isClassLike(base) && !base.getSourceFile().isDeclarationFile && base.name ? base : undefined;
 }
 

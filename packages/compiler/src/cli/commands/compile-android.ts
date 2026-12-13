@@ -9,9 +9,13 @@ const options = {
 	prepareOnly: booleanOption({ description: 'Generate the Kotlin/Gradle project in platforms/compiled/android without running Gradle.' }),
 	out: stringOption({ hasSensitiveValue: true, description: 'Output directory (default: platforms/compiled/android).' }),
 	allErrors: booleanOption({ description: 'Report every unsupported construct instead of stopping at the first.' }),
+	keepGoing: booleanOption({ description: 'Continue writing native output even when unsupported constructs are encountered.' }),
 	allowUnimplementedProperties: booleanOption({ description: 'Warn instead of failing on core properties not applied by the kit.' }),
 	allowCoreMismatch: booleanOption({ description: 'Warn instead of failing when @nativescript/core differs from the kit version.' }),
+	allowPluginMismatch: booleanOption({ description: 'Warn instead of failing when a plugin source differs from its published package.' }),
 	allowUntestedFrameworks: booleanOption({ description: 'Warn instead of failing when framework versions are outside the adapter range.' }),
+	noSourceLines: booleanOption({ description: 'Omit original source-line comments from generated native files.' }),
+	xmlStrict: booleanOption({ description: 'Fail on unknown XML elements or attributes instead of falling back.' }),
 	skipToolchainCheck: booleanOption({ description: 'Skip JDK and Android SDK validation.' }),
 };
 

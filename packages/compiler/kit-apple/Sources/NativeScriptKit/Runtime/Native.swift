@@ -832,7 +832,7 @@ public func getClass(_ value: Any?) -> String {
     case is NSDictionary: return "NSDictionary"
     case is JSArrayProtocol: return "Array"
     case let o as NSObject: return String(describing: type(of: o))
-    default: return (v as? JSDynamic)?.jsClassName ?? "Object"
+    default: return (v is Any.Type) ? "Function" : ((v as? JSDynamic)?.jsClassName ?? "Object")
     }
 }
 

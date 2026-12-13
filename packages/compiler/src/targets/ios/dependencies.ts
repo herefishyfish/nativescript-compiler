@@ -347,7 +347,7 @@ ${packages.length ? `    dependencies:\n${productLines(packages)}` : ''}    sett
         PRODUCT_BUNDLE_IDENTIFIER: org.nativescript.dependencies
 `,
 	);
-	execFileSync('xcodegen', ['generate', '--quiet'], { cwd: dir, stdio: 'inherit' });
+	execFileSync(xcodegen(), ['generate', '--quiet'], { cwd: dir, stdio: 'inherit' });
 	if (pods) {
 		writeFileSync(join(dir, 'Podfile'), pods);
 		podInstall(dir);
@@ -462,7 +462,11 @@ export function definedObjCClasses(binaries: string[]): string[] {
 		try {
 			names = execFileSync('nm', ['-gUj', '-arch', 'arm64', f], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
 		} catch {
-			continue;
+			try {
+				names = execFileSync('nm', ['-gUj', f], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+			} catch {
+				continue;
+			}
 		}
 		for (const m of names.matchAll(/^_OBJC_CLASS_\$_(\S+)$/gm)) out.add(swiftClassName(m[1]) ?? m[1]);
 	}

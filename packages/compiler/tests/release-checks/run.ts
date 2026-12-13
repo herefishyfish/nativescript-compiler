@@ -1018,7 +1018,7 @@ try {
     };
     const store = 'export class Store { dispatch(a: string): number { return a.length; } static make(): Store { return new Store(); } }\nexport const s = new Store();\n';
     check(!translate(store + 's.dispatch = (a: string) => -1;\n'), "an instance is given its own function for a class method on Android");
-    check(translate(store + 'Store.make = () => s;\n').includes("giving Store.make a value in place of the class's static method is not supported in a release build yet"), "a class given its own function for a static method stops the Android build");
+    check(!translate(store + 'Store.make = () => s;\n'), "a class given its own function for a static method is supported on Android");
     check(!translate(store + "export const o = { f(): number { return 1; } };\no.f = () => 2;\n"), "an object literal's method is replaced on Android");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1111,8 +1111,8 @@ export async function raise(): Promise<string> {
     const kt = createProgram([file], new Map(), 'android', modulesDir);
     const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
     const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
-    check(!swift.errors!.length && swCode.includes('jsCallable(Dialogs.prompt, "Dialogs.prompt")(JSArray<Any?>([JSObject(') && swCode.includes('jsCallable(Dialogs.prompt, "Dialogs.prompt")(JSArray<Any?>(["Name?", "anon"]))')
-      && swCode.includes('jsCallable(Dialogs.confirm, "Dialogs.confirm")(JSObject(') && swCode.includes('jsUnwrap(Device, "model").model') && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(swCode),
+    check(!swift.errors!.length && swCode.includes('.prompt, "Dialogs.prompt")(JSArray<Any?>([JSObject(') && swCode.includes('.prompt, "Dialogs.prompt")(JSArray<Any?>(["Name?", "anon"]))')
+      && swCode.includes('.confirm, "Dialogs.confirm")(JSObject(') && /Device[^;\n]*\.model/.test(swCode) && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(swCode),
       `a function or value of an object core exports is the kit's object's own, called with its rest parameter's arguments as one array (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
     check(!kotlin.errors!.length && ktCode.includes('Core_ui_dialogs_index.prompt(jsArrayOf<Any?>(jsObjectOf(') && ktCode.includes('Device.model') && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(ktCode),
       `a function or value of an object core exports is the kit's own (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);

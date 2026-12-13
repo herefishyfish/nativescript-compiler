@@ -33,6 +33,7 @@ class JSMicrotasks internal constructor() {
     internal fun <T> enqueue(callback: (T) -> Unit, argument: T) = push(callback, argument)
 
     private fun push(callback: Any, argument: Any?) {
+        val wasEmpty = jobs == 0
         if (2 * jobs == ring.size) {
             val grown = arrayOfNulls<Any?>(ring.size * 2)
             for (k in 0 until 2 * jobs) grown[k] = ring[(head + k) and (ring.size - 1)]
@@ -43,7 +44,7 @@ class JSMicrotasks internal constructor() {
         ring[tail] = callback
         ring[tail + 1] = argument
         jobs++
-        if (!draining) onEnqueue?.invoke()
+        if (!draining && wasEmpty) onEnqueue?.invoke()
     }
 
     /** Takes the oldest job off the ring and runs it. */
@@ -247,7 +248,7 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
                     val resolve: (Any?) -> Any? = { resolvers.resolve(it as T); null }
                     val reject: (Any?) -> Any? = { resolvers.reject(it); null }
                     try {
-                        jsCall(then, resolve, reject)
+                        jsCallValue(then, value, false, resolve, reject)
                     } catch (e: Throwable) {
                         resolvers.reject(jsCaught(e))
                     }
@@ -386,13 +387,17 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
 
     /** `then` whose callback may return either a promise or a plain value on different branches. */
     @Suppress("UNCHECKED_CAST")
-    fun <U> thenAdoptAny(onFulfilled: (T) -> Any?, onRejected: ((Any?) -> Any?)? = null): JSPromise<U> {
+    fun <U> thenAdoptAny(
+        onFulfilled: (T) -> Any?,
+        onRejected: ((Any?) -> Any?)? = null,
+        convert: ((Any?) -> U)? = null,
+    ): JSPromise<U> {
         viaScript<U>(scriptThen, onFulfilled, onRejected)?.let { return it }
         val derived = JSPromise<U>()
         val resolvers = JSResolvers(derived)
         fun settle(res: Any?) {
             if (res is JSPromise<*>) resolvers.resolvePromiseOrUndefined(res as JSPromise<U>)
-            else resolvers.resolve(res as U)
+            else resolvers.resolve(if (convert != null) convert(res) else res as U)
         }
         performThen({ v ->
             try { settle(onFulfilled(v)) } catch (e: Throwable) { resolvers.reject(jsCaught(e)) }

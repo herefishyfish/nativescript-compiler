@@ -11,6 +11,7 @@ class Owner(parent: Owner? = current) {
     internal val effects = mutableListOf<Effect>()
     private val children = mutableListOf<Owner>()
     private val cleanups = mutableListOf<() -> Unit>()
+    private var parent: Owner? = parent
     private var disposed = false
 
     init {
@@ -35,10 +36,17 @@ class Owner(parent: Owner? = current) {
     fun dispose() {
         if (disposed) return
         disposed = true
-        for (child in children) child.dispose()
+        val kids = children.toList()
+        children.clear()
+        val p = parent
+        if (p != null) {
+            parent = null
+            p.children.remove(this)
+        }
+        for (child in kids) child.dispose()
         for (effect in effects) effect.dispose()
         for (cleanup in cleanups.asReversed()) cleanup()
-        children.clear(); effects.clear(); cleanups.clear()
+        effects.clear(); cleanups.clear()
     }
 
     companion object {
@@ -197,8 +205,11 @@ object Reactivity {
 /** Groups writes so each affected effect runs once, after the last write. */
 fun batch(body: () -> Unit) {
     batchDepth += 1
-    body()
-    batchDepth -= 1
+    try {
+        body()
+    } finally {
+        batchDepth -= 1
+    }
     if (batchDepth == 0) flush()
 }
 

@@ -274,12 +274,14 @@ export const componentMethods = {
 				const set = cls.members.find((x): x is ts.SetAccessorDeclaration => ts.isSetAccessorDeclaration(x) && x.name.getText() === aName && isStatic(x) === isStatic(m));
 				const sMod = isStatic(m) ? 'static ' : '';
 				if (get && !set) {
-					const t = this.returnTypeOf(get);
+					const rawT = this.returnTypeOf(get);
+					const t = this.lenientUnsetGetter(get, rawT) ? `${rawT}!` : rawT;
 					const throws = this.throwsInfo.fn(get);
 					const body = this.functionBody(get, t, '        ');
 					lines.push(throws ? `    ${sMod}var ${ident(aName)}: ${t} {\n        get throws ${body}\n    }` : `    ${sMod}var ${ident(aName)}: ${t} ${this.functionBody(get, t, '    ')}`);
 				} else if (set) {
-					const t = get ? this.returnTypeOf(get) : this.typeOf(set.parameters[0].name);
+					const rawT = get ? this.returnTypeOf(get) : this.typeOf(set.parameters[0].name);
+					const t = get && this.lenientUnsetGetter(get, rawT) ? `${rawT}!` : rawT;
 					const fallback = isOptional(t) || t.endsWith('!') || isUntyped(spelledType(t)) ? 'nil' : (this.zero(t) ?? `${RT.jsNativeZero}(${metatype(t)})`);
 					let getPart: string;
 					if (get && this.throwsInfo.fn(get)) {

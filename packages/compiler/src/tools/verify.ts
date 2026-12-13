@@ -828,7 +828,9 @@ async function runAndroid(
 				const durMs = Math.round(Number(args[4] ?? (op === 'drag' ? 0.5 : 0.2)) * 1000);
 				adb(serial, 'shell', 'input', 'swipe', String(args[0]), String(args[1]), String(args[2]), String(args[3]), String(durMs));
 			} else if (op === 'type') {
-				adb(serial, 'shell', 'input', 'text', String(args[0]).replace(/\s/g, '%s'));
+				const raw = String(args[0]);
+				const escaped = `'${raw.replace(/\s/g, '%s').replace(/'/g, "'\\''")}'`;
+				adb(serial, 'shell', 'input', 'text', escaped);
 			} else if (op === 'openurl') {
 				adb(serial, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', String(args[0]));
 			} else throw new Error(`${screen.name}: unknown step ${op}`);

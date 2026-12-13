@@ -293,7 +293,7 @@ export const typesMethods = {
 				.join(', ')}>`;
 		if (name && Object.hasOwn(KIT_NAMES_ANDROID, name) && isCoreDeclaration(sym?.declarations?.[0])) return KIT_NAMES_ANDROID[name];
 		const tokenBase = tokenClassBase(t, c, this.pluginFiles);
-		if (tokenBase) return this.type(c.getTypeAtLocation(tokenBase), where);
+		if (tokenBase) return tokenBase === 'any' ? 'Any?' : this.type(c.getTypeAtLocation(tokenBase), where);
 		if (isJsDocConstructorFunction(sym, this.facts.sourceFileSet())) return 'Any?';
 		const registerIfExternal = (usedName: string) => {
 			if (this.interfaces.has(usedName) || (sym && sym.flags & ts.SymbolFlags.Class)) return;

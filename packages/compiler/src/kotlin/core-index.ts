@@ -126,7 +126,7 @@ export function kotlinKitIndex(sources: string | string[]): Map<string, KitType>
 					if (type && decl![2] === 'object') (type as KitType & { object?: boolean }).object = true;
 					if (type && decl![2] === 'interface') (type as KitType & { iface?: boolean }).iface = true;
 					if (type && fNorm.includes('/generated/kotlin/')) type.core = true;
-					if (type && !existing && fNorm.includes('/kit-android/') && !fNorm.includes('/kit-android/src/')) type.adapter = true;
+					if (type && !existing && fNorm.includes('/kit-android/') && !fNorm.includes('/kit-android/src/') && !fNorm.includes('/kit-android/generated/')) type.adapter = true;
 					if (type && decl![2] === 'class' && /\b(open|abstract)\b/.test(decl![1])) type.open = true;
 					// Primary constructor `val`/`var` properties (`class HttpRequest(method: String, val url: String, ...)`).
 					if (type && ctorParams) {

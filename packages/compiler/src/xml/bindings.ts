@@ -81,6 +81,7 @@ function emit(e: Node, back: boolean, marks: Marks): string {
 				if (p.type === 'SpreadElement') out = `__nsb.assign(${out}, ${sub(p.argument)})`;
 				else if (p.type === 'Property') {
 					if (p.kind !== 'init' || p.method) throw new Refused('accessor');
+					// Intentionally matches @nativescript/core's bindable-expressions evaluator (reads p.key?.name for non-computed keys).
 					const key = p.computed ? sub(p.key) : JSON.stringify(p.key?.name);
 					out = `__nsb.assign(${out}, __nsb.prop(${key}, ${sub(p.value)}))`;
 				} else throw new Refused(p.type);

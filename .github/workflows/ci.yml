@@ -45,18 +45,34 @@ jobs:
       - name: Typecheck compiler and adapters
         run: npm run typecheck
 
-      - name: Compiler layers, CLI extension, and expression-parser parity
+      - name: Compiler layers, CLI extension, XML, and expression-parser parity
         env:
           NS_CORE_REPO: ${{ github.workspace }}/core
-        run: npm run test:compiler
+        run: |
+          npm run test:compiler
+          node packages/compiler/tests/xml-bindings-check.ts
+          node packages/compiler/tests/xml-contexts-check.ts
 
-      - name: Backend parity, twins, runtime ops, semantics & docs checks
+      - name: Backend parity, twins, runtime ops, semantics, verification & adapter tests
         run: |
           node packages/compiler/tests/checks/twins.ts
           node packages/compiler/tests/checks/runtime-ops.ts
           node packages/compiler/tests/checks/both-backends.ts
-          node --test packages/compiler/tests/semantics/*.test.ts
-          node --test packages/effect-ui/tests/*.test.ts
+          node packages/compiler/tests/no-trap-check.ts --kotlin
+          node --test packages/compiler/tests/semantics/*.test.ts \
+            packages/compiler/tests/verification/behavioral-equivalence.test.ts \
+            packages/compiler/tests/mutation/selftest.test.ts \
+            packages/compiler/tests/android-qualification.test.ts \
+            packages/compiler/tests/ios-qualification.test.ts \
+            packages/compiler/tests/issues-58-65.test.ts \
+            packages/compiler/tests/issues-76-83.test.ts
+          node --test packages/effect-ui/tests/*.test.ts \
+            packages/vue/tests/vue.test.ts \
+            packages/octane/tests/octane.test.ts \
+            packages/react/tests/react.test.ts \
+            packages/solid/tests/solid.test.ts
+          node packages/compiler/tests/bindings/run.ts
+          node packages/compiler/tests/worker-state/run.ts
           node packages/compiler/tests/checks/docs.ts
           node packages/compiler/tests/checks/api-consumer.ts
           node packages/compiler/tests/diff/wtfjs.ts --check
@@ -112,20 +128,29 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache kotlinc 2.2.20
+        id: kotlinc-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kotlinc-2.2.20
+          key: kotlinc-2.2.20-${{ runner.os }}
+
       - name: Install kotlinc 2.2.20
         run: |
-          curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
-          unzip -q /tmp/kotlinc.zip -d /tmp/kotlinc-dist
-          echo "/tmp/kotlinc-dist/kotlinc/bin" >> "$GITHUB_PATH"
-          /tmp/kotlinc-dist/kotlinc/bin/kotlinc -version
+          if [ ! -x "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" ]; then
+            mkdir -p "$HOME/.cache/kotlinc-2.2.20"
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.2.20/kotlin-compiler-2.2.20.zip -o /tmp/kotlinc.zip
+            unzip -q /tmp/kotlinc.zip -d "$HOME/.cache/kotlinc-2.2.20"
+          fi
+          echo "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin" >> "$GITHUB_PATH"
+          "$HOME/.cache/kotlinc-2.2.20/kotlinc/bin/kotlinc" -version
 
       - name: Restore Kotlin differential cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ns-diff-cache
-          key: ns-diff-smoke-kotlin-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}-${{ github.sha }}
+          key: ns-diff-smoke-kotlin-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**', 'packages/compiler/tests/diff/smoke-cases.json') }}
           restore-keys: |
-            ns-diff-smoke-kotlin-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}-
             ns-diff-smoke-kotlin-
 
       - name: Install workspace dependencies
@@ -175,9 +200,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/ns-diff-cache
-          key: ns-diff-smoke-swift-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}-${{ github.sha }}
+          key: ns-diff-smoke-swift-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**', 'packages/compiler/tests/diff/smoke-cases.json') }}
           restore-keys: |
-            ns-diff-smoke-swift-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}-
             ns-diff-smoke-swift-
 
       - name: Install workspace dependencies

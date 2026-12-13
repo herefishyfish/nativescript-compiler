@@ -580,7 +580,7 @@ export const builtinMethods = {
 		if (!e.parameters.length) return this.closure(e, `(Any?) -> ${ret ?? this.returnTypeOf(e)}`);
 		const p = e.parameters[0];
 		const r = ret ?? this.returnTypeOf(e);
-		if (this.isAny(p.name) && ts.isIdentifier(p.name)) return this.closure(e, `(Any?) -> ${r}`);
+		if (this.isAny(p.name) || !ts.isIdentifier(p.name)) return this.closure(e, `(Any?) -> ${r}`);
 		const reason = this.fresh('__reason');
 		const body = this.functionBody(e, r, this.indent);
 		const bind = this.nested(() => this.bindTo(p.name, ts.isIdentifier(p.name) ? this.fromAny(reason, this.typeOf(p.name)) : reason, '', false));
@@ -613,7 +613,9 @@ export const builtinMethods = {
 				};
 				if (!adopt && !this.library && (hasMixedPromise(f) || hasMixedPromise(g))) {
 					const onF = f && this.fn(f, `(${value}) -> Any?`);
-					return `${t}.thenAdoptAny<${result}>(${[onF, g && this.rejectionHandler(g, 'Any?')].filter(Boolean).join(', ')})`;
+					const onR = g && this.rejectionHandler(g, 'Any?');
+					const conv = !isUntyped(spelledType(result)) && result !== 'Unit' ? `convert = { __r -> ${this.fromAny('__r', result)} }` : null;
+					return `${t}.thenAdoptAny<${result}>(${[onF, onR, conv].filter(Boolean).join(', ')})`;
 				}
 				const ret = adopt ? this.adoptedResult([f, g], result) : result;
 				const onF = f && this.fn(f, `(${value}) -> ${ret}`);

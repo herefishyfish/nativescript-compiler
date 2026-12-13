@@ -146,7 +146,14 @@ class JSEventLoopState internal constructor() {
                 job()
                 continue
             }
-            val expiry = nextExpiry ?: break
+            val expiry = nextExpiry
+            if (expiry == null) {
+                if (JSWorker.hasActiveWorkers) {
+                    jobs.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS)?.invoke()
+                    continue
+                }
+                break
+            }
             val wait = expiry - (System.nanoTime() - origin) / 1_000_000.0
             if (wait > 0) {
                 jobs.poll(minOf(wait.toLong() + 1, 1000), java.util.concurrent.TimeUnit.MILLISECONDS)?.invoke()

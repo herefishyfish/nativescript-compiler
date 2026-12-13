@@ -199,6 +199,7 @@ jobs:
             while IFS= read -r f; do files+=("$f"); done < <(find "$kit" -name '*.swift' -not -path "$kit/Core/*" | sort)
             while IFS= read -r f; do files+=("$f"); done < <(find "$coreDir" -maxdepth 1 -name '*.swift' | sort)
             while IFS= read -r f; do files+=("$f"); done < <(find packages/angular/kit-apple -name '*.swift' | sort)
+            while IFS= read -r f; do files+=("$f"); done < <(find packages/octane/kit-apple -name '*.swift' | sort)
             [ "${#files[@]}" -gt 100 ] || { echo "::error::$label: only ${#files[@]} Swift files"; exit 1; }
             echo "$label: checking ${#files[@]} files through SIL"
             xcrun swiftc -emit-sil -Onone -wmo -o /dev/null \
@@ -232,9 +233,12 @@ jobs:
       - name: Verify compiler & adapter typechecks, layers, CLI extension & kit manifest
         env:
           NS_CORE_REPO: ${{ github.workspace }}/core
+          NS_COMPILER_ADAPTERS: ${{ github.workspace }}/packages
         run: |
           npm run typecheck
           npm run test:compiler
+          node packages/compiler/tests/no-trap-check.ts --kotlin
+          node --test packages/compiler/tests/verification/behavioral-equivalence.test.ts packages/compiler/tests/mutation/selftest.test.ts
           node packages/compiler/tests/kit-index-check.ts
           node packages/compiler/tests/kit-class-names-check.ts
           npm run build
@@ -368,12 +372,13 @@ jobs:
           PUBLISHED=()
           SKIPPED=()
 
+          FAILED=()
           for entry in "${TARGETS[@]}"; do
             PKG="${entry%%|*}"
             TGZ="${entry#*|}"
             if [[ ! -f "$TGZ" ]]; then
-              echo "::warning::Tarball missing for ${PKG} (${TGZ}) — skipping"
-              SKIPPED+=("\`${PKG}\` (tarball not found)")
+              echo "::error::Tarball missing for ${PKG} (${TGZ})"
+              FAILED+=("${PKG} (tarball not found)")
               continue
             fi
             if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
@@ -386,13 +391,14 @@ jobs:
               echo "✓ Published ${PKG}@${VERSION}"
               PUBLISHED+=("$PKG")
             else
-              echo "::warning::Failed to publish ${PKG}@${VERSION} — skipping and continuing"
-              SKIPPED+=("\`${PKG}\` (publish skipped/unavailable)")
+              echo "::error::Failed to publish ${PKG}@${VERSION}"
+              FAILED+=("${PKG} (publish failed)")
             fi
           done
 
           PUBLISHED_CSV=$(IFS=,; echo "${PUBLISHED[*]}")
           SKIPPED_CSV=$(IFS=,; echo "${SKIPPED[*]}")
+          FAILED_CSV=$(IFS=,; echo "${FAILED[*]}")
           echo "published=${PUBLISHED_CSV}" >> "$GITHUB_OUTPUT"
           echo "skipped=${SKIPPED_CSV}" >> "$GITHUB_OUTPUT"
 
@@ -402,7 +408,16 @@ jobs:
             echo "**Published (${#PUBLISHED[@]}):** ${PUBLISHED_CSV:-none}"
             echo ""
             echo "**Skipped (${#SKIPPED[@]}):** ${SKIPPED_CSV:-none}"
+            if [[ "${#FAILED[@]}" -gt 0 ]]; then
+              echo ""
+              echo "**Failed (${#FAILED[@]}):** ${FAILED_CSV}"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "${#FAILED[@]}" -gt 0 ]]; then
+            echo "::error::Publish failed for ${#FAILED[@]} package(s): ${FAILED_CSV}"
+            exit 1
+          fi
 
       - name: Generate changelog and publish GitHub Release with tag
         if: ${{ !inputs.dry_run && steps.npm_publish.outputs.published != '' }}

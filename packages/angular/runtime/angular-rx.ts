@@ -7,7 +7,7 @@
 // found in the LICENSE file at https://angular.dev/license
 
 import { firstValueFrom, isObservable, Observable, type OperatorFunction, ReplaySubject, type Subscription } from 'rxjs';
-import { DestroyRef, effect, inject, InjectionToken, type Signal, signal } from '@angular/core';
+import { DestroyRef, effect, importProvidersFrom, inject, InjectionToken, type Signal, signal } from '@angular/core';
 import {
   ActivatedRouteSnapshot,
   bootstrapApplication,
@@ -517,8 +517,8 @@ export const NativeScriptRouterModule = {
 };
 export function platformNativeScript(): { bootstrapModule(module: any, options?: any): Promise<any> } {
   return {
-    bootstrapModule(_module: any, _options?: any): Promise<any> {
-      return Promise.resolve();
+    bootstrapModule(module: any, _options?: any): Promise<any> {
+      return bootstrapApplication(null, { providers: [importProvidersFrom(module)] });
     },
   };
 }

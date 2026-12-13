@@ -216,13 +216,21 @@ function rehash(mapping: string): string {
 
 /** R8's retrace in the Android SDK's command-line tools, the newest there. */
 export function r8Retrace(): string | null {
-	const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? join(homedir(), 'Library', 'Android', 'sdk');
-	const tools = join(sdk, 'cmdline-tools');
-	if (!existsSync(tools)) return null;
-	const versions = readdirSync(tools).sort((a, b) => (a === 'latest' ? -1 : b === 'latest' ? 1 : compareVersions(b, a)));
-	for (const v of versions) {
-		const bin = join(tools, v, 'bin', process.platform === 'win32' ? 'retrace.bat' : 'retrace');
-		if (existsSync(bin)) return bin;
+	const candidates = [
+		process.env.ANDROID_HOME,
+		process.env.ANDROID_SDK_ROOT,
+		join(homedir(), 'Library', 'Android', 'sdk'),
+		join(homedir(), 'Android', 'Sdk'),
+		...(process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, 'Android', 'Sdk')] : []),
+	].filter((p): p is string => !!p);
+	for (const sdk of candidates) {
+		const tools = join(sdk, 'cmdline-tools');
+		if (!existsSync(tools)) continue;
+		const versions = readdirSync(tools).sort((a, b) => (a === 'latest' ? -1 : b === 'latest' ? 1 : compareVersions(b, a)));
+		for (const v of versions) {
+			const bin = join(tools, v, 'bin', process.platform === 'win32' ? 'retrace.bat' : 'retrace');
+			if (existsSync(bin)) return bin;
+		}
 	}
 	return null;
 }

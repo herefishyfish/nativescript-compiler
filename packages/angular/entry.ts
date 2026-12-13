@@ -96,6 +96,8 @@ export function angularEntryModule(
             hasCustomProviders = true;
           }
         }
+      } else if (/(^|\.)bootstrapModule$/.test(fn)) {
+        hasCustomProviders = true;
       } else if (fn === 'provideNativeScriptRouter' || fn === 'provideRouter') {
         if (n.arguments.length) {
           blankRanges.push([n.arguments[0].getStart(), n.arguments[n.arguments.length - 1].getEnd()]);
