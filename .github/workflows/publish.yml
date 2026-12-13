@@ -234,11 +234,18 @@ jobs:
         env:
           NS_CORE_REPO: ${{ github.workspace }}/core
           NS_COMPILER_ADAPTERS: ${{ github.workspace }}/packages
+          NS_REQUIRE_KOTLIN_KIT: '1'
+          NS_REQUIRE_SWIFT_KIT: '1'
         run: |
           npm run typecheck
           npm run test:compiler
           node packages/compiler/tests/no-trap-check.ts --kotlin
-          node --test packages/compiler/tests/verification/behavioral-equivalence.test.ts packages/compiler/tests/mutation/selftest.test.ts
+          node --test packages/compiler/tests/verification/behavioral-equivalence.test.ts \
+            packages/compiler/tests/mutation/selftest.test.ts \
+            packages/compiler/tests/android-qualification.test.ts \
+            packages/compiler/tests/ios-qualification.test.ts \
+            packages/compiler/tests/issues-58-65.test.ts \
+            packages/compiler/tests/issues-76-83.test.ts
           node packages/compiler/tests/kit-index-check.ts
           node packages/compiler/tests/kit-class-names-check.ts
           npm run build

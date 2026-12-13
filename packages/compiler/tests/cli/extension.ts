@@ -231,11 +231,18 @@ const doctorApp = join(work, 'doctor-app');
 mkdirSync(join(doctorApp, 'app'), { recursive: true });
 writeFileSync(join(doctorApp, 'package.json'), JSON.stringify({ name: 'doctor-app', main: 'app/app.ts', dependencies: { '@angular/core': '22.0.0' } }));
 writeFileSync(join(doctorApp, 'app', 'app.ts'), '');
-const doctorMissing = runDoctor(doctorApp, ['ios']);
-check(
-	doctorMissing.framework === 'angular' &&
-		doctorMissing.checks.some((c) => c.category === 'framework' && c.status === 'error' && c.message.includes('@nstudio/nativescript-compiler-angular')),
-	'runDoctor detects framework and names missing @nstudio/nativescript-compiler-<framework> install command',
-);
+const savedAdaptersOverride = process.env.NS_COMPILER_ADAPTERS;
+delete process.env.NS_COMPILER_ADAPTERS;
+try {
+	const doctorMissing = runDoctor(doctorApp, ['ios']);
+	check(
+		doctorMissing.framework === 'angular' &&
+			doctorMissing.checks.some((c) => c.category === 'framework' && c.status === 'error' && c.message.includes('@nstudio/nativescript-compiler-angular')),
+		'runDoctor detects framework and names missing @nstudio/nativescript-compiler-<framework> install command',
+	);
+} finally {
+	if (savedAdaptersOverride === undefined) delete process.env.NS_COMPILER_ADAPTERS;
+	else process.env.NS_COMPILER_ADAPTERS = savedAdaptersOverride;
+}
 
 finish('CLI extension checks');

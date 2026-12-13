@@ -218,6 +218,9 @@ jobs:
             ns-test262-canary-${{ runner.os }}-
             ns-test262-${{ runner.os }}-
 
+      - name: Run iOS qualification tests (macOS Apple SDK)
+        run: node --test packages/compiler/tests/ios-qualification.test.ts
+
       - name: Run Swift differential smoke suite
         run: node packages/compiler/tests/diff/run.ts --swift --set smoke
 
@@ -330,6 +333,14 @@ jobs:
           NS_CORE_REPO: ${{ github.workspace }}/core
           NS_COMPILER_ADAPTERS: ${{ github.workspace }}/packages
         run: npm run kit:android -- --gradle
+
+      - name: Run Kotlin kit qualification & regression tests
+        env:
+          NS_REQUIRE_KOTLIN_KIT: '1'
+        run: |
+          node --test packages/compiler/tests/android-qualification.test.ts \
+            packages/compiler/tests/issues-58-65.test.ts \
+            packages/compiler/tests/issues-76-83.test.ts
 
   windows-smoke:
     name: Windows typecheck, CLI extension & path/Gradle smoke (Windows)

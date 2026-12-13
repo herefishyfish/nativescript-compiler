@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { Translator } from '../src/kotlin/translator.ts';
@@ -15,6 +16,8 @@ import { createProgram, nodeModules } from '../src/program/program.ts';
 import { collectProperties } from '../src/program/properties.ts';
 
 const modulesDir = nodeModules(import.meta.dirname);
+const hasKotlinKit = existsSync(join(KIT_ANDROID, 'generated', 'kotlin'));
+const skipWithoutKotlinKit = process.env.NS_REQUIRE_KOTLIN_KIT !== '1' && !hasKotlinKit ? 'requires generated kit-android (npm run kit:android)' : false;
 
 function translateKotlin(files: Record<string, string>, opts: { lenient?: boolean; pluginFiles?: string[]; withCore?: boolean } = {}): { code: string; translator: Translator; program: ts.Program } {
 	const root = '/virtual-test-app';
@@ -72,7 +75,7 @@ test('#60 Windows: AndroidNativeAPI.isNativeDeclaration normalizes backslash plu
 	assert.equal(api.isNativeDeclaration(sf.statements[0]), true);
 });
 
-test('#60 Windows + #65.1: kotlinKitIndex keeps top-level FontWeight separate from CoreTypes.FontWeight', () => {
+test('#60 Windows + #65.1: kotlinKitIndex keeps top-level FontWeight separate from CoreTypes.FontWeight', { skip: skipWithoutKotlinKit }, () => {
 	const idx = kotlinKitIndex([join(KIT_ANDROID, 'generated/kotlin'), KIT]);
 	const fw = idx.get('FontWeight');
 	assert.ok(fw, 'top-level FontWeight exists');
@@ -148,7 +151,7 @@ export function isFlag(value: 'yes' | 'no') {
 	assert.ok(!code.includes('no value returned where the declared type needs one'), `should not throw JSTypeError, got:\n${code}`);
 });
 
-test('#65.1-7: FontWeight.parse, aliased core ValueModule, optional static kit call, bare require, narrowed never, x || null', () => {
+test('#65.1-7: FontWeight.parse, aliased core ValueModule, optional static kit call, bare require, narrowed never, x || null', { skip: skipWithoutKotlinKit }, () => {
 	const { code } = translateKotlin(
 		{
 			'cases.ts': `
@@ -179,7 +182,7 @@ export function f6(x: string): string { return x || null; }
 	assert.ok(/fun f6\([^)]*\): String\?/.test(code), `f6 x || null return type failed:\n${code}`);
 });
 
-test('#65.8-9: computed [prop.setNative] override/call alignment and plugin toJSON/valueOf kept', () => {
+test('#65.8-9: computed [prop.setNative] override/call alignment and plugin toJSON/valueOf kept', { skip: skipWithoutKotlinKit }, () => {
 	const { code } = translateKotlin(
 		{
 			'plugin.ts': `
@@ -307,11 +310,14 @@ export function fromPresent() { const xs = [1, 2]; return xs?.[0]; }
 	assert.ok(code.includes('xs.element(0)'), `expected non-optional xs.element(0):\n${code}`);
 });
 
-test('Kotlin kit index distinguishes val vs var, and dynamic any[arr[i].setNative] uses jsCallMethod', () => {
+test('Kotlin kit index distinguishes val vs var on ViewBase.android', { skip: skipWithoutKotlinKit }, () => {
 	const idx = kotlinKitIndex([join(KIT_ANDROID, 'generated/kotlin'), KIT]);
 	const androidProp = idx.get('ViewBase')?.members.get('android')?.[0];
 	assert.ok(androidProp, 'ViewBase.android exists');
 	assert.notEqual(androidProp.mutable, true, 'ViewBase.android is read-only val');
+});
+
+test('dynamic any[arr[i].setNative] uses jsCallMethod', () => {
 	const { code } = translateKotlin(
 		{
 			'dyn.ts': `

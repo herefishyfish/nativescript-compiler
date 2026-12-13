@@ -1,15 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { Translator as KotlinTranslator } from '../src/kotlin/translator.ts';
 import { CoreKotlin } from '../src/kotlin/core-api.ts';
+import { KIT_ANDROID } from '../src/driver/paths.ts';
 import { createProgram, nodeModules } from '../src/program/program.ts';
 import { collectProperties } from '../src/program/properties.ts';
 
 const modulesDir = nodeModules(import.meta.dirname);
 const repoRoot = resolve(import.meta.dirname, '../../..');
+const hasKotlinKit = existsSync(join(KIT_ANDROID, 'generated', 'kotlin'));
+const skipWithoutKotlinKit = process.env.NS_REQUIRE_KOTLIN_KIT !== '1' && !hasKotlinKit ? 'requires generated kit-android (npm run kit:android)' : false;
 
 function translateKotlin(
 	files: Record<string, string>,
@@ -42,7 +45,7 @@ function translateKotlin(
 	return { code: `${out}\n${shapes}`, translator, program: prog.program };
 }
 
-test('JSON.parse over call with null default coalesces to "null" instead of ""', () => {
+test('JSON.parse over call with null default coalesces to "null" instead of ""', { skip: skipWithoutKotlinKit }, () => {
 	const { code } = translateKotlin(
 		{
 			'settings.ts': `

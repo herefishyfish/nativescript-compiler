@@ -1,14 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { Translator } from '../src/kotlin/translator.ts';
 import { Translator as SwiftTranslator } from '../src/swift/translator.ts';
 import { CoreKotlin } from '../src/kotlin/core-api.ts';
 import { AndroidNativeAPI } from '../src/kotlin/native/api.ts';
 import { ACC_PUBLIC, ACC_STATIC, ACC_FINAL, type JavaClass, type JavaMember } from '../src/kotlin/native/classfiles.ts';
+import { KIT_ANDROID, KIT_APPLE_SOURCES } from '../src/driver/paths.ts';
 import { createProgram, nodeModules } from '../src/program/program.ts';
 import { collectProperties } from '../src/program/properties.ts';
 
 const modulesDir = nodeModules(import.meta.dirname);
+const hasKotlinKit = existsSync(join(KIT_ANDROID, 'generated', 'kotlin'));
+const hasSwiftKit = existsSync(join(KIT_APPLE_SOURCES, 'Core', 'kit-index.json'));
+const skipWithoutKotlinKit = process.env.NS_REQUIRE_KOTLIN_KIT !== '1' && !hasKotlinKit ? 'requires generated kit-android (npm run kit:android)' : false;
+const skipWithoutSwiftKit = process.env.NS_REQUIRE_SWIFT_KIT !== '1' && !hasSwiftKit ? 'requires generated kit-apple (npm run kit)' : false;
 
 function translateKotlin(files: Record<string, string>, opts: { lenient?: boolean; withCore?: boolean } = {}): string {
 	const root = '/virtual-test-app';
@@ -71,9 +78,8 @@ export function make(height: number) {
 	assert.ok(!code.includes('__s.jsKeys.map'), `must not double-copy literal into a second JSRecord:\n${code}`);
 });
 
-test('#79: @CSSType emits lowercase cssType on both Kotlin and Swift', () => {
-	const files = {
-		'box.ts': `
+const cssTypeFiles = {
+	'box.ts': `
 import { CSSType, View } from '@nativescript/core';
 
 @CSSType('MyBox')
@@ -81,21 +87,24 @@ export class MyBox extends View {}
 
 export class PlainCard extends View {}
 `,
-	};
-	const kt = translateKotlin(files);
+};
+
+test('#79: @CSSType emits lowercase cssType on Kotlin', { skip: skipWithoutKotlinKit }, () => {
+	const kt = translateKotlin(cssTypeFiles);
 	assert.ok(kt.includes('override var cssType: String\n        get() = "mybox"'), `expected lowercase "mybox" in Kotlin:\n${kt}`);
 	assert.ok(!kt.includes('override var cssType: String\n        get() = "MyBox"'), `must not emit mixed-case "MyBox" for cssType in Kotlin:\n${kt}`);
 	assert.ok(kt.includes('?.lowercase() ?: super.cssType'), `expected lowercasing fallback for undecorated View subclass in Kotlin:\n${kt}`);
+});
 
-	const sw = translateSwift(files);
+test('#79: @CSSType emits lowercase cssType on Swift', { skip: skipWithoutSwiftKit }, () => {
+	const sw = translateSwift(cssTypeFiles);
 	assert.ok(sw.includes('override var cssType: String { get { "mybox" } set {} }'), `expected lowercase "mybox" in Swift:\n${sw}`);
 	assert.ok(sw.includes('override var cssType: String { get { "plaincard" } set {} }'), `expected lowercase "plaincard" in Swift:\n${sw}`);
 	assert.ok(!sw.includes('override var cssType: String { get { "MyBox" }'), `must not emit mixed-case "MyBox" in Swift:\n${sw}`);
 });
 
-test('#80: scriptValue preserves return values on non-void inline callbacks while void callbacks return null/nil', () => {
-	const files = {
-		'lv.ts': `
+const scriptValueFiles = {
+	'lv.ts': `
 import { ListView } from '@nativescript/core';
 
 interface Item { kind: string; }
@@ -106,16 +115,20 @@ export function setup(lv: ListView) {
   lv.bindingContext = () => { const x = 1; void x; };
 }
 `,
-	};
-	const kt = translateKotlin(files);
+};
+
+test('#80: scriptValue preserves return values on non-void inline callbacks while void callbacks return null (Kotlin)', { skip: skipWithoutKotlinKit }, () => {
+	const kt = translateKotlin(scriptValueFiles);
 	const selectorLines = kt.split('\n').filter((l) => l.includes('lv.itemTemplateSelector ='));
 	assert.equal(selectorLines.length, 2, `expected two itemTemplateSelector assignments:\n${kt}`);
 	for (const line of selectorLines) {
 		assert.ok(!line.includes('; null }'), `non-void itemTemplateSelector must not discard return value:\n${line}`);
 	}
 	assert.ok(kt.includes('; null }'), `void callback in scriptValue should still return null:\n${kt}`);
+});
 
-	const sw = translateSwift(files);
+test('#80: scriptValue preserves return values on non-void inline callbacks while void callbacks return nil (Swift)', { skip: skipWithoutSwiftKit }, () => {
+	const sw = translateSwift(scriptValueFiles);
 	const swSelectorLines = sw.split('\n').filter((l) => l.includes('lv.itemTemplateSelector ='));
 	assert.equal(swSelectorLines.length, 2, `expected two itemTemplateSelector assignments in Swift:\n${sw}`);
 	for (const line of swSelectorLines) {

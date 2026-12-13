@@ -58,9 +58,14 @@ export function isDyn(x: any, ctor: any): boolean {
 		},
 		{ lenient: true },
 	);
-	assert.ok(code.includes('is NSNull'), `expected NSNull type check:\n${code}`);
-	assert.ok(code.includes('is NSArray'), `expected NSArray type check (must not be dead-code eliminated):\n${code}`);
-	assert.ok(code.includes('is NSDictionary'), `expected NSDictionary type check:\n${code}`);
+	if (process.platform === 'darwin') {
+		assert.ok(code.includes('is NSNull'), `expected NSNull type check:\n${code}`);
+		assert.ok(code.includes('is NSArray'), `expected NSArray type check (must not be dead-code eliminated):\n${code}`);
+		assert.ok(code.includes('is NSDictionary'), `expected NSDictionary type check:\n${code}`);
+	} else {
+		assert.ok(!code.includes('if true'), `instanceof on untyped native globals must not fold to constant true:\n${code}`);
+		assert.ok(code.includes('jsGlobalThis[jsKey: "NSNull"]'), `expected runtime NSNull lookup when Apple SDK is unavailable:\n${code}`);
+	}
 	assert.ok(code.includes('jsInstanceOf('), `expected dynamic jsInstanceOf for unknown ctor:\n${code}`);
 });
 
