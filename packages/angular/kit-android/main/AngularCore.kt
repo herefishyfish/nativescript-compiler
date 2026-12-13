@@ -704,8 +704,9 @@ class ViewContainerRef(val injector: Injector = Injector.current ?: Injector.sha
     }
     fun createEmbeddedView(templateRef: Any?, context: Any? = null, @Suppress("UNUSED_PARAMETER") options: Any? = null): EmbeddedViewRef {
         val tpl = jsBox(templateRef) as? TemplateRef
+        val mount = _mount
         val view = when {
-            tpl != null && _mount != null -> _mount!!.invoke(tpl, context)
+            tpl != null && mount != null -> mount.invoke(tpl, context)
             tpl != null -> tpl.createEmbeddedView(context)
             else -> EmbeddedViewRef(context)
         }

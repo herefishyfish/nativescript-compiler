@@ -65,7 +65,9 @@ class ActivatedRoute(
     val root: ActivatedRoute
         get() {
             var r = this
-            while (r.parentRoute != null) r = r.parentRoute!!
+            while (true) {
+                r = r.parentRoute ?: break
+            }
             return r
         }
     val parent: ActivatedRoute? get() = parentRoute
@@ -242,7 +244,9 @@ class Router {
                     pendingChild = PendingChild(child, nextRoute, next.steps, next.stepIndex + 1, next.params, next.queryParams, next.fragment, next.url, next.extras, next.match)
                 }
                 val innerExtras = JSObject("animated" to false, "clearHistory" to true)
-                jsReport { push(nextStep.make!!, nextRoute, frame, innerExtras, child, child.injector, next.match, nextStep) }
+                nextStep.make?.let { make ->
+                    jsReport { push(make, nextRoute, frame, innerExtras, child, child.injector, next.match, nextStep) }
+                }
             }
             return frame
         }

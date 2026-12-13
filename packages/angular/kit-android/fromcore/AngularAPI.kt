@@ -150,14 +150,14 @@ class HttpClient private constructor() {
             }
             promise
         }
-        val observable = RxObservable.ending<Any?> { next, error, complete ->
+        val observable = RxObservable.ending<Any?> { next, onError, complete ->
             val subscription = TeardownHandle()
             request().then({ value ->
                 if (!subscription.closed) {
                     next(value)
                     complete()
                 }
-            }, { err -> if (!subscription.closed) error(err) })
+            }, { err -> if (!subscription.closed) onError(err) })
             subscription
         }
         observable.first = request

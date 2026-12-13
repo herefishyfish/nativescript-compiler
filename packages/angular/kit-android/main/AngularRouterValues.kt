@@ -130,7 +130,9 @@ class ActivatedRouteSnapshot(
     val root: ActivatedRouteSnapshot
         get() {
             var r = this
-            while (r.parentSnapshot != null) r = r.parentSnapshot!!
+            while (true) {
+                r = r.parentSnapshot ?: break
+            }
             return r
         }
     val parent: ActivatedRouteSnapshot? get() = parentSnapshot

@@ -58,7 +58,7 @@ jobs:
           node packages/compiler/tests/checks/twins.ts
           node packages/compiler/tests/checks/runtime-ops.ts
           node packages/compiler/tests/checks/both-backends.ts
-          node packages/compiler/tests/no-trap-check.ts --kotlin
+          NS_COMPILER_ADAPTERS="${{ github.workspace }}/packages" node packages/compiler/tests/no-trap-check.ts --kotlin
           node --test packages/compiler/tests/semantics/*.test.ts \
             packages/compiler/tests/verification/behavioral-equivalence.test.ts \
             packages/compiler/tests/mutation/selftest.test.ts \
