@@ -72,11 +72,11 @@ val EffectOrder.Scope.view: AngularView? get() = context as? AngularView
 /** The component view it is a binding of. */
 internal val Effect.view: AngularView? get() = context as? AngularView
 
-/** A root component's host view scope: isolates each root's host hooks and `markForCheck` state from other roots. */
+/** A root component's host view scope: isolates each root's host hooks and `markForCheck` state from other roots, while linking routed child views to their enclosing outlet's [AngularView] so `markViewDirty` propagates upward. */
 fun <T> EffectOrder.root(body: () -> T): T {
     Zone.install()
     val prefix = current.next(CHILD_PHASE)
-    val host = AngularView(null, prefix, false)
+    val host = AngularView(current.view, prefix, false)
     return run(EffectOrder.Scope(prefix, null, current.ambient, host), body)
 }
 
@@ -88,6 +88,7 @@ fun <T> EffectOrder.view(injector: Injector? = null, component: Any? = null, onP
     Zone.install()
     val prefix = current.next(CHILD_PHASE)
     val view = AngularView(current.view, prefix, onPush)
+    Owner.current?.onCleanup { view.hashCode() }
     if (component != null) {
         Zone.views[component] = view
         val frame = AngularView.pending.remove(component)

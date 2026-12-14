@@ -345,6 +345,16 @@ public enum NativeScriptApplication {
         CorePackages.appCSS = css
         CorePackages.installModuleLoader()
         CoreModules.initialize()
+        if _NSVerifyTrace.enabled {
+            let onOpenUrl: JSFunction = { args in
+                let data = args.first ?? nil
+                let raw = ((try? jsGet(data, "url")) ?? nil)
+                let urlStr = (raw as? URL)?.absoluteString ?? (raw as? NSURL)?.absoluteString ?? jsToString(raw)
+                if !urlStr.isEmpty { _ = _NSVerifyTrace.handleRouteUrl(urlStr) }
+                return nil
+            }
+            _ = try? jsCallMethod(Core_application_application.Application, "on", ["openURL", onOpenUrl])
+        }
         jsReport {
             try jsUnwrap(Core_application_application.Application, "run").run(JSObject([("create", { (_: [Any?]) throws -> Any? in try root() } as JSFunction)]))
         }

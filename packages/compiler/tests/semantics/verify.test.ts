@@ -1,12 +1,15 @@
 // Unit tests for ns compile verify: PNG round-trip, perceptual diff, region clustering, heatmaps, launch/TTI telemetry, and auto-diagnostics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Verification } from '../../src/api/verification.ts';
 import { analyzeBlankScreen, compareAndRenderDiff, comparePng, decodePng, encodePng } from '../../src/tools/verify-image.ts';
 import { comparePerformance, diagnoseVerifyResults, diffRuntimeFaults, formatVerifySummary, median, parseRuntimeFaults, parseStartupLogs, writeOptimizeProfile, type ShotReport } from '../../src/tools/verify-diagnostics.ts';
-import { diffLayoutTrees, discoverExploreTargets, findNodeByLabel, normalizeLayoutNode, parseAndroidUiAutomatorXml } from '../../src/tools/verify-layout.ts';
+import { diffLayoutTrees, discoverExploreTargets, findNodeByLabel, normalizeAccessibilityString, normalizeLayoutNode, parseAndroidUiAutomatorXml } from '../../src/tools/verify-layout.ts';
+import { parsePrimaryDisplayId, selectPreferredIosSimulator } from '../../src/tools/verify.ts';
+import { buildRouteSweepScreens, discoverProjectRoutes, evaluateRouteCoverage } from '../../src/verification/routes.ts';
 import { loadDeferInits } from '../../src/driver/compile.ts';
 
 function solidImage(w: number, h: number, r: number, g: number, b: number): Uint8Array {
@@ -371,4 +374,293 @@ test('findNodeByLabel and discoverExploreTargets locate safe controls and skip d
 	assert.ok(targets.some((t) => t.label === 'Featured Collection'));
 	assert.ok(!targets.some((t) => t.label === 'Log Out'), 'unsafe destructive labels must be excluded from auto-explore');
 	assert.ok(!targets.some((t) => t.label.includes('scroll bar')), 'system scroll bar indicators must be excluded from auto-explore');
+});
+
+test('selectPreferredIosSimulator prefers single-display iPhone over iPhone Duo and parsePrimaryDisplayId selects primary display', () => {
+	const runtimes = [
+		{
+			platform: 'iOS',
+			version: '27.2',
+			isAvailable: true,
+			identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-standard',
+			supportedDeviceTypes: [
+				{ productFamily: 'iPhone', name: 'iPhone 18', identifier: 'iphone-18' },
+				{ productFamily: 'iPhone', name: 'iPhone 18 Pro', identifier: 'iphone-18-pro' },
+			],
+		},
+		{
+			platform: 'iOS',
+			version: '27.2',
+			isAvailable: true,
+			identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-duo',
+			supportedDeviceTypes: [{ productFamily: 'iPhone', name: 'iPhone Duo', identifier: 'iphone-duo' }],
+		},
+	];
+	const chosen = selectPreferredIosSimulator(runtimes);
+	assert.ok(chosen);
+	assert.equal(chosen.phone.name, 'iPhone 18 Pro');
+	assert.equal(chosen.runtime.identifier, 'com.apple.CoreSimulator.SimRuntime.iOS-27-2-standard');
+
+	// Fallback when only a Duo runtime exists
+	const duoOnly = selectPreferredIosSimulator([runtimes[1]]);
+	assert.ok(duoOnly);
+	assert.equal(duoOnly.phone.name, 'iPhone Duo');
+
+	const err = `Cannot choose between 2 displays. Specify one with --display:\n    --display=3  LCD-1 (primary-1) 2007x2853\n    --display=1  LCD (primary) 1398x2034\nInvalid argument`;
+	assert.equal(parsePrimaryDisplayId(err), '1');
+});
+
+test('normalizeLayoutNode strips ephemeral Simulator container/device UUIDs so identical asset images have 0 a11y mismatches', () => {
+	const jsTree = normalizeLayoutNode({
+		type: 'Application',
+		frame: { x: 0, y: 0, width: 402, height: 874 },
+		children: [
+			{
+				type: 'Image',
+				identifier: '/Users/dev/Library/Developer/CoreSimulator/Devices/3720AED7-9AFC-4E6F-84CD-00986262FFEC/data/Containers/Bundle/Application/7E62FD7F-8A1F-49DB-8C92-3DAB185B3EA9/app.app/app/assets/logo.png',
+				frame: { x: 24, y: 120, width: 120, height: 48 },
+			},
+		],
+	});
+	const compTree = normalizeLayoutNode({
+		type: 'Application',
+		frame: { x: 0, y: 0, width: 402, height: 874 },
+		children: [
+			{
+				type: 'Image',
+				identifier: '/Users/dev/Library/Developer/CoreSimulator/Devices/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/data/Containers/Bundle/Application/FEE0DC33-0D7F-4C29-B8CE-7D747BA4F4C4/app.app/app/assets/logo.png',
+				frame: { x: 24, y: 120, width: 120, height: 48 },
+			},
+		],
+	});
+	assert.ok(jsTree.children[0].identifier?.includes('/Containers/Bundle/Application/<UUID>/'));
+	assert.ok(jsTree.children[0].identifier?.includes('/CoreSimulator/Devices/<DEVICE>/'));
+	assert.equal(normalizeAccessibilityString('plain-id'), 'plain-id');
+	const diff = diffLayoutTrees(jsTree, compTree);
+	assert.equal(diff.missing, 0);
+	assert.equal(diff.extra, 0);
+	assert.equal(diff.a11yMismatches, 0);
+});
+
+test('discoverExploreTargets discovers icon-only TabBar buttons below standard bottom chrome margin', () => {
+	const tree = normalizeLayoutNode({
+		type: 'Application',
+		frame: { x: 0, y: 0, width: 402, height: 874 },
+		children: [
+			{
+				type: 'TabBar',
+				frame: { x: 20, y: 790, width: 362, height: 64 },
+				children: [
+					{ type: 'Button', frame: { x: 30, y: 800, width: 80, height: 50 } },
+					{ type: 'Button', frame: { x: 120, y: 800, width: 80, height: 50 } },
+					{ type: 'Button', label: 'Library', frame: { x: 210, y: 800, width: 80, height: 50 } },
+				],
+			},
+		],
+	});
+	const targets = discoverExploreTargets(tree, { maxTargets: 4 });
+	assert.equal(targets.length, 3);
+	assert.equal(targets[0].type, 'TabBarItem');
+	assert.equal(targets[0].label, 'tab_0');
+	assert.equal(targets[1].label, 'tab_1');
+	assert.equal(targets[2].label, 'Library');
+});
+
+test('parseRuntimeFaults captures Angular Global Error Handler faults', () => {
+	const faults = parseRuntimeFaults('Global Error Handler:  undefined is not a function\nGlobal Error Handler:  Cannot convert undefined or null to object', 'today');
+	assert.equal(faults.length, 2);
+	assert.equal(faults[0].category, 'js-error');
+	assert.match(faults[0].message, /undefined is not a function/);
+});
+
+test('discoverProjectRoutes, buildRouteSweepScreens, evaluateRouteCoverage, and Verification.handleRouteUrl cover Angular routes with outlets, guards, enums, and lazy loadChildren', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'ns-verify-routes-'));
+	try {
+		mkdirSync(join(dir, 'src', 'app', 'talk'), { recursive: true });
+		mkdirSync(join(dir, 'src', 'app', 'survey'), { recursive: true });
+		writeFileSync(join(dir, 'nativescript.config.ts'), `export default { appPath: 'src' };\n`);
+		writeFileSync(
+			join(dir, 'src', 'app', 'survey', 'survey.enum.ts'),
+			`export enum SurveyStep { Q1 = 'q1', Q2 = 'q2' }\n`,
+		);
+		writeFileSync(
+			join(dir, 'src', 'app', 'survey', 'survey.routes.ts'),
+			`import { SurveyStep } from './survey.enum';
+			export const surveyRoutes = [
+				{ path: '', redirectTo: SurveyStep.Q1, pathMatch: 'full' },
+				{ path: SurveyStep.Q1, loadComponent: () => import('./q1').then(m => m.Q1Component) },
+				{ path: \`\${SurveyStep.Q2}/detail\`, loadComponent: () => import('./q2').then(m => m.Q2Component) },
+			];\n`,
+		);
+		writeFileSync(
+			join(dir, 'src', 'app', 'talk', 'talk.routes.ts'),
+			`export const talkRoutes = [
+				{ path: '', component: TalkShell, children: [
+					{ path: 'today', outlet: 'todayTab', component: TodayComponent },
+					{ path: 'chat/:id', outlet: 'chatTab', component: ChatComponent },
+				] }
+			];\n`,
+		);
+		writeFileSync(
+			join(dir, 'src', 'app', 'app.routes.ts'),
+			`import { talkRoutes } from './talk/talk.routes';
+			export const routes = [
+				{ path: 'login', loadComponent: () => import('./login').then(m => m.LoginComponent) },
+				{ path: 'survey', loadChildren: () => import('~/app/survey/survey.routes').then(m => m.surveyRoutes) },
+				{ path: 'talk', children: talkRoutes, canActivate: [AuthGuard] },
+				{ path: 'account', redirectTo: 'login', pathMatch: 'full' },
+			];\n`,
+		);
+
+		const manifest = discoverProjectRoutes(dir);
+		assert.equal(manifest.framework, 'angular');
+		assert.equal(manifest.redirects.length, 2);
+		assert.deepEqual(
+			manifest.routes.map((r) => ({ url: r.url, guarded: r.guarded, param: r.parameterized, comp: r.component })),
+			[
+				{ url: '/login', guarded: false, param: false, comp: 'LoginComponent' },
+				{ url: '/survey/q1', guarded: false, param: false, comp: 'Q1Component' },
+				{ url: '/survey/q2/detail', guarded: false, param: false, comp: 'Q2Component' },
+				{ url: '/talk/(todayTab:today)', guarded: true, param: false, comp: 'TodayComponent' },
+				{ url: '/talk/(chatTab:chat/:id)', guarded: true, param: true, comp: 'ChatComponent' },
+			],
+		);
+
+		const unguardedSweep = buildRouteSweepScreens(manifest, { selection: 'unguarded' });
+		assert.equal(unguardedSweep.length, 1);
+		assert.equal(unguardedSweep[0].name, 'routes_unguarded');
+		assert.deepEqual(
+			unguardedSweep[0].steps.filter(([op]) => op === 'navigate'),
+			[
+				['navigate', '/login'],
+				['navigate', '/survey/q1'],
+				['navigate', '/survey/q2/detail'],
+			],
+		);
+
+		const allWithParams = buildRouteSweepScreens(manifest, { selection: 'all', routeParams: { id: '42' } });
+		assert.equal(allWithParams[0].steps.filter(([op]) => op === 'navigate').length, 5);
+
+		const coverage = evaluateRouteCoverage(manifest, unguardedSweep, [
+			{
+				protocolVersion: 1,
+				build: 'js',
+				events: [{ seq: 1, channel: 'navigation', action: 'verify-route', target: '/talk/(chatTab:chat/42)' }],
+				parseErrors: [],
+			},
+		]);
+		assert.equal(coverage.totalRoutes, 5);
+		assert.equal(coverage.coveredCount, 4);
+		assert.equal(coverage.unguardedCovered, 3);
+		assert.equal(coverage.guardedCovered, 1);
+		assert.equal(coverage.uncovered.length, 1);
+		assert.equal(coverage.uncovered[0].url, '/talk/(todayTab:today)');
+
+		const summary = formatVerifySummary({ platform: 'ios', shots: [], crashes: [], diagnostics: [], routeCoverage: coverage }, dir);
+		assert.match(summary, /Route Coverage \(angular\): 4\/5 \(80%\)/);
+		assert.match(summary, /\/talk\/\(todayTab:today\) \[guarded\]/);
+
+		// Verification.handleRouteUrl dispatches deep links and emits a navigation trace event
+		const emitted: string[] = [];
+		const navigated: string[] = [];
+		Verification.reset();
+		Verification.setEnabled(true);
+		Verification.setSink((line) => emitted.push(line));
+		try {
+			assert.equal(Verification.handleRouteUrl('https://example.com/other', (p) => navigated.push(p)), false);
+			assert.equal(Verification.handleRouteUrl('ns-verify://route/talk/(todayTab:today)', (p) => navigated.push(p)), true);
+			assert.deepEqual(navigated, ['/talk/(todayTab:today)']);
+			assert.equal(emitted.length, 1);
+			assert.match(emitted[0], /"channel":"navigation"/);
+			assert.match(emitted[0], /"target":"\/talk\/\(todayTab:today\)"/);
+		} finally {
+			Verification.setSink(undefined);
+			Verification.setEnabled(undefined);
+			Verification.reset();
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('Verification.instrumentRuntime emits navigation, storage, and network NS_VERIFY_EVENT traces and wires openURL deep-route dispatch', async () => {
+	const records: Array<{ channel: string; action: string; target?: string; payload?: any }> = [];
+	const navigated: string[] = [];
+	let routerCb: ((e: any) => void) | undefined;
+	let openUrlCb: ((e: any) => void) | undefined;
+	const store: Record<string, any> = {};
+	const applicationSettings = {
+		setString(k: string, v: string) {
+			store[k] = v;
+		},
+		remove(k: string) {
+			delete store[k];
+		},
+	};
+	const http = {
+		async request(_opts: any) {
+			return { statusCode: 200, content: '{}' };
+		},
+	};
+	const origSetString = applicationSettings.setString;
+	const origRequest = http.request;
+
+	Verification.reset();
+	Verification.setEnabled(true);
+	Verification.setSink((_line, rec) => records.push({ channel: rec.channel, action: rec.action, target: rec.target, payload: rec.payload }));
+	try {
+		const dispose = Verification.instrumentRuntime({
+			router: {
+				events: {
+					subscribe(cb) {
+						routerCb = cb;
+						return { unsubscribe() { routerCb = undefined; } };
+					},
+				},
+				navigateByUrl(url) {
+					navigated.push(url);
+				},
+			},
+			application: {
+				on(_name, cb) {
+					openUrlCb = cb;
+				},
+				off() {
+					openUrlCb = undefined;
+				},
+			},
+			applicationSettings,
+			http,
+		});
+
+		routerCb?.({ url: '/login', urlAfterRedirects: '/login' });
+		openUrlCb?.({ url: 'ns-verify://route/profile' });
+		applicationSettings.setString('theme', 'dark');
+		applicationSettings.remove('theme');
+		await http.request({ url: 'https://api.example.com/v1/user', method: 'post' });
+
+		assert.deepEqual(navigated, ['/profile']);
+		assert.deepEqual(
+			records.map((r) => `${r.channel}:${r.action}:${r.target}`),
+			[
+				'navigation:navigate:/login',
+				'navigation:verify-route:/profile',
+				'storage:set:theme',
+				'storage:remove:theme',
+				'network:request:https://api.example.com/v1/user',
+				'network:response:https://api.example.com/v1/user',
+			],
+		);
+		assert.equal(records[5].payload?.status, 200);
+
+		dispose();
+		assert.equal(applicationSettings.setString, origSetString);
+		assert.equal(http.request, origRequest);
+		assert.equal(routerCb, undefined);
+		assert.equal(openUrlCb, undefined);
+	} finally {
+		Verification.setSink(undefined);
+		Verification.setEnabled(undefined);
+		Verification.reset();
+	}
 });

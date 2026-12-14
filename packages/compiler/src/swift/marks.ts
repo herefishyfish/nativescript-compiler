@@ -140,10 +140,12 @@ export class SwiftMarks extends CodeMarks {
 
 	/** `(code as? T)`, `(code as! T)`, `(code as T?)`, or lenient code's `jsImplicit(code as? T)`. */
 	castCode(code: string, type: string, how: 'as?' | 'as!' | 'as', implicit = false): string {
-		const text = how === 'as' ? `${code} as ${type}?` : `${code} ${how} ${type}`;
-		const made = this.marked(implicit ? `${RT.jsImplicit}(${text})` : `(${text})`, { op: 'cast', to: parseNativeType(type), optional: how !== 'as!', implicit, of: this.valueOf(code), spelled: type, up: how === 'as' });
+		// Swift never permits an implicitly unwrapped optional (`T!`) as the target of `as`, `as?`, or `as!`.
+		const castType = type.replace(/!$/, '');
+		const text = how === 'as' ? `${code} as ${castType}?` : `${code} ${how} ${castType}`;
+		const made = this.marked(implicit ? `${RT.jsImplicit}(${text})` : `(${text})`, { op: 'cast', to: parseNativeType(castType), optional: how !== 'as!', implicit, of: this.valueOf(code), spelled: castType, up: how === 'as' });
 		const out = implicit ? made : this.leading(made, code);
-		const baseType = type.replace(/[?!]$/, '');
+		const baseType = castType.replace(/\?$/, '');
 		const presence: SwiftPresence = baseType === 'Any' ? 'any' : implicit ? 'iuo' : how === 'as!' ? 'present' : 'optional';
 		this.shapes.set(out, { presence, kind: this.shapes.get(code)?.kind ?? 'value', baseType });
 		return out;

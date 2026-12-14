@@ -134,6 +134,12 @@ class Router {
     private var navigationId = 0.0
     private var lastExtras: Any? = null
 
+    init {
+        _NSVerifyTrace.registerRouteHandler { path ->
+            navigateByUrl(path)
+        }
+    }
+
     fun getCurrentNavigation(): Any? {
         val extras = lastExtras ?: return null
         return JSObject("extras" to extras)
@@ -163,9 +169,12 @@ class Router {
     private val rendering = ArrayList<Any?>()
 
     /** [injector]: the injector of the view holding the outlet, which its routed components inject from. */
-    private class Outlet(frame: Frame, val routes: List<RouteConfig>, val injector: Injector?, val parent: Outlet? = null) {
+    private class Outlet(frame: Frame, val routes: List<RouteConfig>, val injector: Injector?, val parent: Outlet? = null, hostView: AngularView? = EffectOrder.current.view) {
         private val frameRef = java.lang.ref.WeakReference(frame)
         val frame: Frame? get() = frameRef.get()
+        private val hostViewRef = hostView?.let { java.lang.ref.WeakReference(it) }
+        /** The AngularView holding this `<page-router-outlet>`, so routed child views propagate `markDirty()` upward. */
+        val hostView: AngularView? get() = hostViewRef?.get()
         /** The pages navigated to in this outlet and not navigated back from, the shown one last. */
         val entries = ArrayList<Entry>()
         /** A nested primary `<page-router-outlet>` rendered inside this outlet's current component. */
@@ -194,8 +203,9 @@ class Router {
     private val pending = HashMap<String, List<String>>()
     /** The outlets in the order they were last navigated, for `back()`. */
     private val history = ArrayList<String>()
-    /** A flat route table's outlet: the injector of the view holding it. */
+    /** A flat route table's outlet: the injector and enclosing view of the view holding it. */
     private var flatInjector: Injector? = null
+    private var flatHostViewRef: java.lang.ref.WeakReference<AngularView>? = null
 
     /** The app ended (core's exit event): every routed component is destroyed, newest first, and the outlets forgotten. */
     fun destroy() {
@@ -221,6 +231,7 @@ class Router {
         val frame = Frame()
         if (config.isEmpty()) {
             flatInjector = Injector.current
+            flatHostViewRef = EffectOrder.current.view?.let { java.lang.ref.WeakReference(it) }
             resolveFlatRoute(initial)?.let { (route, params) -> jsReport { push(route.make, ActivatedRoute(params), frame, null, injector = flatInjector) } }
             return frame
         }
@@ -456,6 +467,9 @@ class Router {
     private fun ended(url: String) {
         navigationId += 1
         events.next(NavigationEnd(navigationId, url, this.url))
+        if (_NSVerifyTrace.enabled) {
+            _NSVerifyTrace.emit("navigation", "navigate", this.url, "{\"url\":${_NSVerifyTrace.jsonString(this.url)}}")
+        }
     }
 
     /**
@@ -660,7 +674,7 @@ class Router {
         rendering.add(null)
         val pending = Reactivity.pending()
         val view = try {
-            owner.run { EffectOrder.detached { Injector.runInContext(injector, make) } }
+            owner.run { EffectOrder.detached(outlet?.hostView ?: flatHostViewRef?.get()) { Injector.runInContext(injector, make) } }
         } catch (e: Throwable) {
             owner.dispose()
             outlet?.entries?.remove(entry)

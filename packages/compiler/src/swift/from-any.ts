@@ -205,6 +205,7 @@ export const fromAnyMethods = {
 			const made = `JSNullish<${nullish[1]}>(any: ${code}, { ${inner.code} })`;
 			return inner.mark?.op === 'try' ? this.marks.tried(made) : made;
 		}
+		if (type.endsWith('!')) type = `${type.slice(0, -1)}?`;
 		const unbox = this.unboxStep(type);
 		// Core's own code reads a class unchecked still: `checked` is the library cell's for strings, numbers and booleans there.
 		const appChecked = checked && !this.library;
@@ -215,9 +216,7 @@ export const fromAnyMethods = {
 		if (type === 'JSError' && !this.lenient) return `${RT.jsErrorOf}(${code})`;
 		// `globalThis as unknown as Worker`: wraps a worker realm's global object as a JSWorker.
 		if (type === 'JSWorker') return this.marks.ownTried(`JSWorker.fromAny(${code})`);
-		if (type === 'JSWorker?' || type === 'JSWorker!') return `JSWorker.fromAnyOrNil(${code})`;
-		// An implicitly unwrapped class (`tabView: TabView!`): the value as it, missing where it is none.
-		if (/^[A-Z][\w.]*!$/.test(type) && !this.native.isStructType(type.slice(0, -1)) && !['Double', 'String', 'Bool'].includes(type.slice(0, -1))) return this.libraryClassCast(input, type.slice(0, -1), false, checked || throwing, placed) ?? this.marks.castCode(code, type.slice(0, -1), 'as?');
+		if (type === 'JSWorker?') return `JSWorker.fromAnyOrNil(${code})`;
 		if (input.mark?.op === 'empty') {
 			// Null where code checked without strictNullChecks declares a string, number or boolean: the type's zero, falsy as null is.
 			if (type === 'String') return '""';
@@ -244,8 +243,11 @@ export const fromAnyMethods = {
 			return iterator[2] ? this.marks.tryCode(`${RT.jsUnlessNullish}(${code}, { try JSIteratorAdapter<${iterator[1]}>(${RT.jsIteratorOf}($0)) })`) : read(code);
 		}
 		// A promise held untyped (core's `animate()` gives its AnimationPromise as `any`): itself, or one adopting it.
-		const pm = unbox.composite === 'promise' ? /^JSPromise<(.*)>$/.exec(type) : null;
-		if (pm) return `${RT.jsPromiseOf}(${code}) { ${pm[1] === 'Void' ? '_ in ()' : this.presentFromAny('$0', pm[1])} }`;
+		const pm = unbox.composite === 'promise' ? /^JSPromise<(.*)>(\??)$/.exec(type) : null;
+		if (pm) {
+			const read = (x: string) => `${RT.jsPromiseOf}(${x}) { ${pm[1] === 'Void' ? '_ in ()' : this.presentFromAny('$0', pm[1])} }`;
+			return pm[2] ? `${RT.jsUnlessNullish}(${code}, { ${read('$0')} })` : read(code);
+		}
 		if (type === 'JSDate') return `${RT.jsDateOf}(${code})`;
 		if (type === 'JSDate?') return `${RT.jsDateOrNil}(${code})`;
 		const om = unbox.composite === 'array' ? /^JSArray<(.*)>\?$/.exec(type) : null;

@@ -470,7 +470,17 @@ export async function writeAndroid(b: AndroidBuild): Promise<void> {
 `
 		: '';
 	const makeRoot = b.behaviour.kit?.construct ? `${b.behaviour.kit.construct} { ${kotlinClass(b.root)}() }` : `${kotlinClass(b.root)}()`;
-	const run = `${profStart}${extract}${installs}${switches}        Reactivity.schedule = Reactivity.Schedule.${b.behaviour.schedule.toUpperCase()}\n` + (b.mounted ? `        NativeScriptApplication.prepare(cssAST = appCSS)\n${profCore}${xmlModules}${inits}${profEnd}` : `        NativeScriptApplication.prepare(cssAST = appCSS)\n${profCore}${xmlModules}${inits}${routes}        NativeScriptApplication.start { ${rootView(b.root, `${makeRoot}.${b.infos.get(b.root)!.members.render}()`)} }\n${profEnd}`);
+	const verifyRouteBridge = b.verifyTrace
+		? `        ${RT.jsCallMethod}(${RT.jsGetIfPresent}(Core_application_application.Application, "android"), "on", "activityNewIntent", ${RT.jsFunction}(1) { a ->
+            val ev = a.firstOrNull()
+            val intent = ${RT.jsGetIfPresent}(ev, "intent") as? android.content.Intent
+            val url = intent?.dataString
+            if (!url.isNullOrEmpty()) _NSVerifyTrace.handleRouteUrl(url)
+            null
+        })
+`
+		: '';
+	const run = `${profStart}${extract}${installs}${switches}        Reactivity.schedule = Reactivity.Schedule.${b.behaviour.schedule.toUpperCase()}\n` + (b.mounted ? `        NativeScriptApplication.prepare(cssAST = appCSS)\n${profCore}${verifyRouteBridge}${xmlModules}${inits}${profEnd}` : `        NativeScriptApplication.prepare(cssAST = appCSS)\n${profCore}${verifyRouteBridge}${xmlModules}${inits}${routes}        NativeScriptApplication.start { ${rootView(b.root, `${makeRoot}.${b.infos.get(b.root)!.members.render}()`)} }\n${profEnd}`);
 	writeFileSync(
 		join(stagedSources, '__Entry.kt'),
 		hideKitAndroid(`// Compiled by ns-compiled: the app's entry and its CSS.
@@ -705,7 +715,17 @@ ${overlays.map((m) => `        variant.sources.manifests.addStaticManifestFile($
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            </intent-filter>${
+							b.verifyTrace
+								? `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ns-verify" />
+            </intent-filter>`
+								: ''
+						}
         </activity>
     </application>
 </manifest>

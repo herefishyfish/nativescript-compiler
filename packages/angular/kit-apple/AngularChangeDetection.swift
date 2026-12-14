@@ -6,7 +6,7 @@ import Foundation
 /// `Object.is` the value last applied. It is the context (`EffectOrder.Scope.context`) of the scopes of its template.
 public final class AngularView {
     nonisolated deinit {}
-    weak var parent: AngularView?
+    let parent: AngularView?
     let prefix: [Int]
     /// Checked OnPush: a tick refreshes it only while it is `dirty`, or marked to `refresh`.
     let onPush: Bool
@@ -80,11 +80,12 @@ extension EffectOrder {
     /// its embedded views, the content hooks of what it holds, its child views, their after-view hooks.
     static let embeddedPhase = 1, contentPhase = 2, childPhase = 3, viewPhase = 4
 
-    /// A root component's host view scope: isolates each root's host hooks and `markForCheck` state from other roots.
+    /// A root component's host view scope: isolates each root's host hooks and `markForCheck` state from other roots,
+    /// while linking routed child views to their enclosing outlet's `AngularView` so `markViewDirty` propagates upward.
     public static func root<T>(_ body: () throws -> T) rethrows -> T {
         Zone.install()
         let prefix = current.next(childPhase)
-        let host = AngularView(parent: nil, prefix: prefix, onPush: false)
+        let host = AngularView(parent: current.view, prefix: prefix, onPush: false)
         return try run(Scope(prefix: prefix, context: host, ambient: current.ambient), body)
     }
 
@@ -94,6 +95,7 @@ extension EffectOrder {
         Zone.install()
         let prefix = current.next(childPhase)
         let view = AngularView(parent: current.view, prefix: prefix, onPush: onPush)
+        Owner.current?.onCleanup { _ = view }
         if let component {
             Zone.views.setObject(view, forKey: component)
             if let frame = AngularView.pending.object(forKey: component) {

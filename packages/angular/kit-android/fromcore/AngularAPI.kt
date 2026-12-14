@@ -121,9 +121,15 @@ class HttpClient private constructor() {
                     }
                 }
                 if (!jsIsNullish(headersObj)) settings["headers"] = headersObj
+                if (_NSVerifyTrace.enabled) {
+                    _NSVerifyTrace.emit("network", "request", fullUrl, "{\"method\":${_NSVerifyTrace.jsonString(upperMethod)}}")
+                }
                 (Core_http_http_request_index.request(settings) ?: jsCannotRead("then")).then({ response: Any? ->
                     try {
                         val status = jsToNumber(jsGet(response, "statusCode"))
+                        if (_NSVerifyTrace.enabled) {
+                            _NSVerifyTrace.emit("network", "response", fullUrl, "{\"method\":${_NSVerifyTrace.jsonString(upperMethod)},\"status\":${status.toInt()}}")
+                        }
                         val reason = if (status == 0.0) "Unknown Error" else reasonPhrase(status.toInt())
                         if (status >= 400 || status == 0.0) {
                             resolvers.reject(failure(status, reason))

@@ -493,6 +493,9 @@ fun jsFetch(input: Any?, init: Any? = null): JSPromise<Any?> = try {
     }
     val realm = JSRealm.current()
     val resolvers = JSPromiseWithResolvers<Any?>()
+    if (_NSVerifyTrace.enabled) {
+        _NSVerifyTrace.emit("network", "request", urlStr, "{\"method\":${_NSVerifyTrace.jsonString(method)}}")
+    }
     fetchExecutor.execute {
         var conn: java.net.HttpURLConnection? = null
         try {
@@ -511,6 +514,9 @@ fun jsFetch(input: Any?, init: Any? = null): JSPromise<Any?> = try {
             val statusCode = conn.responseCode
             val statusText = conn.responseMessage ?: ""
             val finalUrl = conn.url?.toString() ?: urlStr
+            if (_NSVerifyTrace.enabled) {
+                _NSVerifyTrace.emit("network", "response", finalUrl, "{\"method\":${_NSVerifyTrace.jsonString(method)},\"status\":$statusCode}")
+            }
             val respHeaders = linkedMapOf<String, String>()
             for ((k, vals) in conn.headerFields) {
                 if (k != null && !vals.isNullOrEmpty()) respHeaders[k.lowercase()] = vals.joinToString(", ")

@@ -149,4 +149,129 @@ export const Verification = {
 		};
 		emit(rec);
 	},
+
+	/**
+	 * Parses a verification route deep link (default prefix `ns-verify://route`) and dispatches it to `navigate(routePath)`.
+	 * Returns true if the URL matched the verification route prefix (even if verification tracing is off, so verification harnesses
+	 * can drive identical in-session route sweeps on both JS and compiled builds).
+	 */
+	handleRouteUrl(
+		url: string,
+		navigate: (routePath: string) => unknown,
+		prefix = 'ns-verify://route',
+	): boolean {
+		if (typeof url !== 'string' || !url.startsWith(prefix)) return false;
+		const rest = url.slice(prefix.length);
+		const routePath = rest.startsWith('/') ? rest : `/${rest}`;
+		Verification.setScreen(routePath);
+		Verification.record('navigation', 'verify-route', { target: routePath });
+		navigate(routePath);
+		return true;
+	},
+
+	/**
+	 * Instruments common NativeScript/Angular runtime surfaces (`router`, `applicationSettings`, `http`, `fetch`, `application`)
+	 * so JS baselines emit the same `NS_VERIFY_EVENT` navigation, storage, and network traces as `--verify-trace` compiled builds
+	 * and respond identically to `ns-verify://route/<path>` deep links. Returns a cleanup function that restores original wrappers.
+	 */
+	instrumentRuntime(hooks: {
+		router?: {
+			events?: { subscribe?: (cb: (e: any) => void) => { unsubscribe?: () => void } | void };
+			navigateByUrl?: (url: string) => unknown;
+		};
+		application?: {
+			on?: (eventName: string, cb: (args: any) => void) => void;
+			off?: (eventName: string, cb: (args: any) => void) => void;
+		};
+		applicationSettings?: Record<string, any>;
+		http?: { request?: (...args: any[]) => Promise<any> };
+		routePrefix?: string;
+	}): () => void {
+		const cleanups: Array<() => void> = [];
+		const prefix = hooks.routePrefix ?? 'ns-verify://route';
+
+		// 1. Router navigation tracing (NavigationEnd events).
+		if (hooks.router?.events?.subscribe) {
+			const sub = hooks.router.events.subscribe((ev: any) => {
+				if (!Verification.isEnabled() || !ev || typeof ev !== 'object') return;
+				const url = typeof ev.urlAfterRedirects === 'string' ? ev.urlAfterRedirects : typeof ev.url === 'string' ? ev.url : undefined;
+				const isEnd = ev.constructor?.name === 'NavigationEnd' || typeof ev.urlAfterRedirects === 'string';
+				if (isEnd && url) {
+					Verification.setScreen(url);
+					Verification.record('navigation', 'navigate', { target: url, payload: { url } });
+				}
+			});
+			if (sub && typeof sub.unsubscribe === 'function') {
+				cleanups.push(() => sub.unsubscribe?.());
+			}
+		}
+
+		// 2. Deep-route bridge (`Application.on('openURL')` -> `router.navigateByUrl`).
+		if (hooks.application?.on && hooks.router?.navigateByUrl) {
+			const nav = hooks.router.navigateByUrl.bind(hooks.router);
+			const onOpenUrl = (args: any) => {
+				const raw = args?.url;
+				const urlStr = typeof raw === 'string' ? raw : typeof raw?.absoluteString === 'string' ? raw.absoluteString : String(raw ?? '');
+				if (urlStr) Verification.handleRouteUrl(urlStr, nav, prefix);
+			};
+			hooks.application.on('openURL', onOpenUrl);
+			cleanups.push(() => hooks.application?.off?.('openURL', onOpenUrl));
+		}
+
+		// 3. ApplicationSettings storage mutations.
+		if (hooks.applicationSettings && typeof hooks.applicationSettings === 'object') {
+			const settings = hooks.applicationSettings;
+			for (const method of ['setString', 'setNumber', 'setBoolean']) {
+				const orig = settings[method];
+				if (typeof orig !== 'function') continue;
+				settings[method] = function (key: string, value: unknown) {
+					Verification.record('storage', 'set', { target: String(key), payload: { method, value } });
+					return orig.apply(this, arguments as any);
+				};
+				cleanups.push(() => {
+					settings[method] = orig;
+				});
+			}
+			for (const method of ['remove', 'clear']) {
+				const orig = settings[method];
+				if (typeof orig !== 'function') continue;
+				settings[method] = function (key?: string) {
+					Verification.record('storage', method, { ...(key !== undefined ? { target: String(key) } : {}) });
+					return orig.apply(this, arguments as any);
+				};
+				cleanups.push(() => {
+					settings[method] = orig;
+				});
+			}
+		}
+
+		// 4. Core Http.request network calls.
+		if (hooks.http && typeof hooks.http.request === 'function') {
+			const origReq = hooks.http.request;
+			hooks.http.request = function (options: any) {
+				const url = typeof options === 'string' ? options : String(options?.url ?? '');
+				const method = String(options?.method ?? 'GET').toUpperCase();
+				Verification.record('network', 'request', { target: url, payload: { method } });
+				const p = origReq.apply(this, arguments as any);
+				if (p && typeof p.then === 'function') {
+					p.then((res: any) => {
+						const status = typeof res?.statusCode === 'number' ? res.statusCode : 0;
+						Verification.record('network', 'response', { target: url, payload: { method, status } });
+					}).catch(() => {});
+				}
+				return p;
+			};
+			cleanups.push(() => {
+				if (hooks.http) hooks.http.request = origReq;
+			});
+		}
+
+		return () => {
+			for (let i = cleanups.length - 1; i >= 0; i--) {
+				try {
+					cleanups[i]();
+				} catch {}
+			}
+		};
+	},
 } as const;

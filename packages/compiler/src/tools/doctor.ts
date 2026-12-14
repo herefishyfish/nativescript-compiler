@@ -55,7 +55,7 @@ export interface DoctorOptions {
 }
 
 /** Built-in compile-time flags injected automatically by NativeScript's Vite and webpack bundlers. */
-const BUILTIN_BUNDLER_DEFINES = ['__DEV__', '__IOS__', '__ANDROID__', '__APPLE__', '__VISIONOS__', '__UI_USE_XML_PARSER__', '__UI_USE_EXTERNAL_RENDERER__'];
+const BUILTIN_BUNDLER_DEFINES = ['__DEV__', '__IOS__', '__ANDROID__', '__APPLE__', '__VISIONOS__', '__TVOS__', '__UI_USE_XML_PARSER__', '__UI_USE_EXTERNAL_RENDERER__'];
 
 /** Statically scans Vite / webpack config files in `projectDir` for compile-time `define` / `DefinePlugin` keys. */
 export function discoverBundlerDefines(projectDir: string): Set<string> {

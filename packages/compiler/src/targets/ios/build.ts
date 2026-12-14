@@ -604,7 +604,7 @@ private enum __NSStartupProfiler {
 		const pods = podfile({ app, name, deploymentTarget, nested: native.swift.map((t) => t.name), extensions: extensionNames, stubbed: context.stubbedPlugins, extraPlugins });
 		if (pods) writeIfChanged(join(out, 'Podfile'), pods);
 		else removePods(out, name);
-		const resources = iosProjectResources({ app, appDir, out, name, pods: !!pods, say, stubbed: context.stubbedPlugins });
+		const resources = iosProjectResources({ app, appDir, out, name, pods: !!pods, say, stubbed: context.stubbedPlugins, verifyTrace: !!b.verifyTrace });
 		const extensions = iosExtensions({ app, out, bundle, packages, signing, team: resources.team, say });
 		// Script is single-threaded unless the app starts workers (each in its own isolated JSRealm on a worker thread).
 		// When workers are present, disable dynamic MainActor assertions in Debug too so worker threads can run realm-isolated code.

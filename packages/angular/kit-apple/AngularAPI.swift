@@ -135,6 +135,9 @@ public final class HttpClient {
                 }
             }
             if !jsIsNullish(headersObj) { settings.append(("headers", headersObj)) }
+            if _NSVerifyTrace.enabled {
+                _NSVerifyTrace.emit("network", "request", target: fullUrl, payloadJson: "{\"method\":\(_NSVerifyTrace.jsonString(upperMethod))}")
+            }
             let sent: JSPromise<Any?>
             do { sent = try jsUnwrap(Core_http_http_request_index.request(JSObject(settings)), "then") } catch {
                 resolvers.reject(jsCaught(error))
@@ -143,6 +146,9 @@ public final class HttpClient {
             _ = sent.then({ (response: Any?) -> Void in
                 do {
                     let status = jsToNumber(try jsGet(response, "statusCode"))
+                    if _NSVerifyTrace.enabled {
+                        _NSVerifyTrace.emit("network", "response", target: fullUrl, payloadJson: "{\"method\":\(_NSVerifyTrace.jsonString(upperMethod)),\"status\":\(Int(status))}")
+                    }
                     let reason = status == 0 ? "Unknown Error" : HTTPURLResponse.localizedString(forStatusCode: Int(status)).capitalized
                     if status >= 400 || status == 0 {
                         resolvers.reject(failure(status, reason))

@@ -305,3 +305,91 @@ test('lenient forward-declared JSArray/JSMap/JSSet variables hold lenientRef opt
 	assert.match(swift, /var tokens: JSArray<Any\?>\? = JSArray<Any\?>\(\)/, `forward-declared lenient array must be optional (JSArray<Any?>?):\n${swift}`);
 	assert.match(swift, /var seen: JSMap<String, Double>\? = JSMap<String, Double>\(\)/, `forward-declared lenient map must be optional (JSMap<String, Double>?):\n${swift}`);
 });
+
+test('non-strict app fromAny on implicitly-unwrapped composite types (JSRecord/JSArray/JSMap/JSSet/JSDate/JSPromise) uses *OrNil conversion and never emits as! T!', () => {
+	const code = `
+		export class AbstractControl { value: any; }
+		export class FormGroup { controls: any; }
+		export class FormDialog {
+			form: FormGroup;
+			raw: any;
+			get formControls(): Record<string, AbstractControl> {
+				return this.form.controls;
+			}
+			get items(): AbstractControl[] {
+				return this.raw;
+			}
+			get lookup(): Map<string, number> {
+				return this.raw;
+			}
+			get tags(): Set<string> {
+				return this.raw;
+			}
+			get when(): Date {
+				return this.raw;
+			}
+			get pending(): Promise<string> {
+				return this.raw;
+			}
+		}
+	`;
+	const fileName = '/app-case.ts';
+	const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, strict: false, strictNullChecks: false, useDefineForClassFields: false };
+	const host = ts.createCompilerHost(options);
+	const getSourceFile = host.getSourceFile.bind(host);
+	const fileExists = host.fileExists.bind(host);
+	const readFile = host.readFile.bind(host);
+	host.getSourceFile = (name, lang) => (name === fileName ? ts.createSourceFile(name, code, lang, true) : getSourceFile(name, lang));
+	host.fileExists = (name) => name === fileName || fileExists(name);
+	host.readFile = (name) => (name === fileName ? code : readFile(name));
+	const program = ts.createProgram([fileName], options, host);
+	const sf = program.getSourceFile(fileName)!;
+	const checker = program.getTypeChecker();
+	const translator = new Translator(checker, new Map(), [sf], { lenientApp: true, properties: collectProperties(checker, [sf]) });
+	const swift = translator.module(sf).code;
+	assert.doesNotMatch(swift, /\bas[?!]?\s+[^)\n]+!/, `must never emit invalid Swift cast target ending in '!':\n${swift}`);
+	assert.match(swift, /jsRecordOrNil\(/, `JSRecord<...>! must unbox via jsRecordOrNil instead of forced cast:\n${swift}`);
+	assert.match(swift, /jsArrayOrNil\(/, `JSArray<...>! must unbox via jsArrayOrNil:\n${swift}`);
+	assert.match(swift, /JSMap<String, Double>\.fromJSOrNil\(/, `JSMap<...>! must unbox via fromJSOrNil:\n${swift}`);
+	assert.match(swift, /JSSet<String>\.fromJSOrNil\(/, `JSSet<...>! must unbox via fromJSOrNil:\n${swift}`);
+	assert.match(swift, /jsDateOrNil\(/, `JSDate! must unbox via jsDateOrNil:\n${swift}`);
+	assert.match(swift, /jsUnlessNullish\(.*jsPromiseOf\(/, `JSPromise<...>! must unbox via jsUnlessNullish + jsPromiseOf:\n${swift}`);
+});
+
+test('non-strict app null-initialized signal on RHS of || or && inside a condition does not emit jsObjectRequired', () => {
+	const code = `
+		interface WritableSignal<T> { (): T; set(v: T): void; }
+		declare function signal<T>(initial: T): WritableSignal<T>;
+		export interface TodayCard { id: string; }
+		export class TodayDataService {
+			items = signal<TodayCard[]>([]);
+			morningCheckin = signal<TodayCard | null>(null);
+			hasContent(): boolean {
+				if (this.items().length || this.morningCheckin()) {
+					return true;
+				}
+				if (this.items().length > 0 && this.morningCheckin()) {
+					return true;
+				}
+				return false;
+			}
+		}
+	`;
+	const fileName = '/today-case.ts';
+	const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, strict: false, strictNullChecks: false, useDefineForClassFields: false };
+	const host = ts.createCompilerHost(options);
+	const getSourceFile = host.getSourceFile.bind(host);
+	const fileExists = host.fileExists.bind(host);
+	const readFile = host.readFile.bind(host);
+	host.getSourceFile = (name, lang) => (name === fileName ? ts.createSourceFile(name, code, lang, true) : getSourceFile(name, lang));
+	host.fileExists = (name) => name === fileName || fileExists(name);
+	host.readFile = (name) => (name === fileName ? code : readFile(name));
+	const program = ts.createProgram([fileName], options, host);
+	const sf = program.getSourceFile(fileName)!;
+	const checker = program.getTypeChecker();
+	const hooks = { signalTypes: { WritableSignal: 'writable' as const }, signalConstructors: { signal: { equality: 'identity' as const } } };
+	const translator = new Translator(checker, new Map(), [sf], { lenientApp: true, hooks, properties: collectProperties(checker, [sf]) });
+	const swift = translator.module(sf).code;
+	assert.doesNotMatch(swift, /jsObjectRequired\(self\.morningCheckin/, `truthiness test of null-initialized signal on RHS of || / && must not throw via jsObjectRequired:\n${swift}`);
+	assert.match(swift, /jsTruthy\(self\.morningCheckin\.value\)/, `expected direct jsTruthy on optional signal read:\n${swift}`);
+});

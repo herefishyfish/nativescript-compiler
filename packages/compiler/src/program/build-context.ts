@@ -48,7 +48,7 @@ export class BuildContext {
 	/** The bundler's `define` replacements, as its build gives them. */
 	useDefines(map: Record<string, string> | undefined): void {
 		// The platform flags are folded for the target being built, whatever the bundler defined them as.
-		const folded = /^(global\.|globalThis\.)?(isIOS|isAndroid|__IOS__|__ANDROID__|__APPLE__|__VISIONOS__|__DEV__)$/;
+		const folded = /^(global\.|globalThis\.)?(isIOS|isAndroid|__IOS__|__ANDROID__|__APPLE__|__VISIONOS__|__TVOS__|__DEV__)$/;
 		this.defines = Object.entries(map ?? {})
 			.filter(([k]) => !folded.test(k))
 			.sort((a, b) => b[0].length - a[0].length);

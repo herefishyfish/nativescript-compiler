@@ -165,13 +165,24 @@ export function parseAndroidUiAutomatorXml(xml: string): LayoutNode {
 	return root;
 }
 
+const SIM_CONTAINER_UUID_RE = /(\/Containers\/(?:Bundle|Data)\/Application\/)[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(\/)/g;
+const SIM_DEVICE_UUID_RE = /(\/CoreSimulator\/Devices\/)[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(\/)/g;
+
+/** Replaces ephemeral iOS Simulator container/device UUIDs in UIKit-generated accessibility paths so JS and compiled installs compare cleanly. */
+export function normalizeAccessibilityString(raw: string): string {
+	return raw.replace(SIM_CONTAINER_UUID_RE, '$1<UUID>$2').replace(SIM_DEVICE_UUID_RE, '$1<DEVICE>$2');
+}
+
 /** Normalizes a raw JSON snapshot object (e.g. from iOS XCUITest `Driver.swift`) into a `LayoutNode`. */
 export function normalizeLayoutNode(raw: unknown): LayoutNode {
 	const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
 	const f = (obj.frame && typeof obj.frame === 'object' ? obj.frame : {}) as Record<string, unknown>;
-	const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
-	const identifier = typeof obj.identifier === 'string' && obj.identifier.trim() ? obj.identifier.trim() : undefined;
-	const value = typeof obj.value === 'string' && obj.value.trim() ? obj.value.trim() : undefined;
+	const rawLabel = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
+	const rawIdentifier = typeof obj.identifier === 'string' && obj.identifier.trim() ? obj.identifier.trim() : undefined;
+	const rawValue = typeof obj.value === 'string' && obj.value.trim() ? obj.value.trim() : undefined;
+	const label = rawLabel ? normalizeAccessibilityString(rawLabel) : undefined;
+	const identifier = rawIdentifier ? normalizeAccessibilityString(rawIdentifier) : undefined;
+	const value = rawValue ? normalizeAccessibilityString(rawValue) : undefined;
 	const children = Array.isArray(obj.children) ? obj.children.map(normalizeLayoutNode) : [];
 	return {
 		type: typeof obj.type === 'string' && obj.type ? obj.type : 'Unknown',
@@ -569,7 +580,7 @@ const EXPLORE_TYPES = new Set(['Button', 'TabBar', 'SegmentedControl', 'Link', '
 
 /**
  * Discovers distinct, safe interactive targets on a screen's layout tree for `--explore` automated smoke probing.
- * Prioritizes buttons, segmented selectors, and labeled cards spaced apart across the viewport.
+ * Prioritizes tab-bar items (including icon-only iOS 26+ Liquid Glass tabs), buttons, segmented selectors, and labeled cards spaced apart across the viewport.
  */
 export function discoverExploreTargets(root: LayoutNode, opts: { ignoreTopPx?: number; ignoreBottomY?: number; maxTargets?: number } = {}): ExploreTarget[] {
 	const maxTargets = opts.maxTargets ?? 4;
@@ -581,6 +592,39 @@ export function discoverExploreTargets(root: LayoutNode, opts: { ignoreTopPx?: n
 
 	const candidates: Array<ExploreTarget & { score: number }> = [];
 	const seenLabels = new Set<string>();
+
+	// Collect TabBar buttons explicitly so bottom tabs (including icon-only iOS Liquid Glass tabs below ignoreBottom) are always discoverable.
+	let tabIdx = 0;
+	const collectTabButtons = (n: LayoutNode, insideTabBar: boolean): void => {
+		const inTab = insideTabBar || n.type === 'TabBar';
+		if (insideTabBar && (n.type === 'Button' || n.type === 'ImageButton')) {
+			const { x, y, width, height } = n.frame;
+			const cx = x + width / 2;
+			const cy = y + height / 2;
+			if (width >= 20 && height >= 18 && cx >= 4 && cx <= rootW - 4 && cy >= ignoreTop && cy <= rootH - 4) {
+				const rawLabel = (n.label ?? '').replace(/\s+/g, ' ').trim() || n.identifier || `tab_${tabIdx}`;
+				tabIdx++;
+				if (!UNSAFE_EXPLORE_LABEL.test(rawLabel) && !SYSTEM_CHROME_LABEL.test(rawLabel)) {
+					const key = rawLabel.toLowerCase();
+					if (!seenLabels.has(key)) {
+						seenLabels.add(key);
+						candidates.push({
+							label: rawLabel,
+							type: 'TabBarItem',
+							x: Math.round(cx),
+							y: Math.round(cy),
+							frame: n.frame,
+							score: 125 - tabIdx * 0.1,
+						});
+					}
+				}
+			}
+			return;
+		}
+		for (const c of n.children) collectTabButtons(c, inTab);
+	};
+	collectTabButtons(root, false);
+
 	for (const f of nodes) {
 		const label = f.normLabel || f.node.identifier || '';
 		if (!label || label.length > 48 || UNSAFE_EXPLORE_LABEL.test(label) || SYSTEM_CHROME_LABEL.test(label)) continue;

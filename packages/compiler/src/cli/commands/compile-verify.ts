@@ -75,21 +75,26 @@ const options = {
 	writeManifest: stringOption({ hasSensitiveValue: true, description: 'Write a verification provenance manifest file after running.' }),
 	requireBehavioral: booleanOption({ description: 'Fail as incomplete if no behavioral trace events (NS_VERIFY_EVENT / NS_VERIFY_CHECKPOINT) were captured.' }),
 	certify: booleanOption({ description: 'Emit a 7-layer release certification summary and inspect compiled artifact for absence of a JS engine.' }),
-	json: booleanOption({ description: 'Emit JSON output (for `ns compile verify selftest`).' }),
+	routes: stringOption({ description: 'Synthesize an in-session route sweep from statically discovered routes (`all`, `unguarded`, `guarded`, or comma-separated route paths).' }),
+	routeScheme: stringOption({ description: 'Deep-link URL prefix used for `navigate` steps and `--routes` sweeps (default: `ns-verify://route`).' }),
+	stateFixture: stringOption({ hasSensitiveValue: true, description: 'Path to a deterministic StateFixture JSON file applied before each build run (permissions + storage).' }),
+	reduceMotion: booleanOption({ description: 'Enable OS Reduce Motion (iOS) / zero animator scales (Android) to suppress ambient animation diffs.' }),
+	noAutoDismissAlerts: booleanOption({ description: 'Disable automatic dismissal of OS-level system alerts (ATT, permissions, AutoFill Save Password) after app launch.' }),
+	json: booleanOption({ description: 'Emit JSON output (for `ns compile verify selftest` and `ns compile verify routes`).' }),
 	allowCoreMismatch: booleanOption({ description: 'Warn instead of failing when @nativescript/core differs from the kit version.' }),
 };
 
 export const compileVerifyCommand = defineCommand({
 	name: 'compile|verify',
-	description: 'Builds and compares the compiled release against the JavaScript release (visual, layout/a11y, behavioral side effects, cold launch/TTI, and `selftest` mutation checks).',
+	description: 'Builds and compares the compiled release against the JavaScript release (visual, layout/a11y, behavioral side effects, route coverage, cold launch/TTI, `routes` discovery, and `selftest` mutation checks).',
 	options,
-	params: [{ name: 'platform', required: false, description: 'Target platform (`ios`, `android`) or `selftest` (default: ios).' }],
+	params: [{ name: 'platform', required: false, description: 'Target platform (`ios`, `android`), `routes`, or `selftest` (default: ios).' }],
 	providers: [provideProject()],
 	canExecute(context) {
 		const target = String(context.params.platform ?? 'ios').toLowerCase();
-		if (target === 'selftest') return true;
+		if (target === 'selftest' || target === 'routes') return true;
 		if (target !== 'ios' && target !== 'android') {
-			context.fail(`Unsupported target '${target}': expected ios, android, or selftest.`, { help: false });
+			context.fail(`Unsupported target '${target}': expected ios, android, routes, or selftest.`, { help: false });
 		}
 		if (target === 'ios' && process.platform !== 'darwin') {
 			context.fail('ns compile verify ios requires macOS and Xcode.', { help: false });
@@ -109,6 +114,16 @@ export const compileVerifyCommand = defineCommand({
 			const code = await runNodeBin(compilerBin(compilerPkg, 'ns-compiled-verify'), selftestArgs, projectDir);
 			if (code !== 0) {
 				context.fail('Verification self-test failed: one or more planted defects escaped detection.', { help: false });
+			}
+			return;
+		}
+
+		if (target === 'routes') {
+			const routeArgs = ['--routes-manifest', '--app-dir', projectDir];
+			if (context.options.json) routeArgs.push('--json');
+			const code = await runNodeBin(compilerBin(compilerPkg, 'ns-compiled-verify'), routeArgs, projectDir);
+			if (code !== 0) {
+				context.fail('Failed to discover application routes.', { help: false });
 			}
 			return;
 		}
@@ -188,6 +203,11 @@ export const compileVerifyCommand = defineCommand({
 			if (context.options.writeManifest) args.push('--write-manifest', resolve(projectData.projectDir, context.options.writeManifest));
 			if (context.options.requireBehavioral) args.push('--require-behavioral');
 			if (context.options.certify) args.push('--certify');
+			if (context.options.routes !== undefined) args.push('--routes', String(context.options.routes || 'unguarded'));
+			if (context.options.routeScheme) args.push('--route-scheme', context.options.routeScheme);
+			if (context.options.stateFixture) args.push('--state-fixture', resolve(projectData.projectDir, context.options.stateFixture));
+			if (context.options.reduceMotion) args.push('--reduce-motion');
+			if (context.options.noAutoDismissAlerts) args.push('--no-auto-dismiss-alerts');
 			return args;
 		};
 

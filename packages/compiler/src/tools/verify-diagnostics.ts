@@ -7,6 +7,7 @@ import type { BehavioralComparison } from '../verification/comparator.ts';
 import type { SerializedExplorationGraph } from '../verification/exploration/graph.ts';
 import type { EvidenceIssue, GateCheckResult, ReleaseCertificationReport, VerificationOutcome } from '../verification/gate.ts';
 import type { ManifestValidationResult } from '../verification/manifest.ts';
+import type { RouteCoverageSummary } from '../verification/routes.ts';
 
 export interface SlowInitEntry {
 	name: string;
@@ -117,6 +118,8 @@ export interface VerifyReport {
 	gates?: GateCheckResult[];
 	behavioral?: BehavioralComparison;
 	exploration?: SerializedExplorationGraph;
+	routeCoverage?: RouteCoverageSummary;
+	stateFixture?: { id: string; hash: string; storageKeys: number; permissions: number };
 	manifestValidation?: ManifestValidationResult;
 	certification?: ReleaseCertificationReport;
 	performance?: PerfComparison;
@@ -248,6 +251,7 @@ const RUNTIME_FAULT_RULES: Array<{ pattern: RegExp; category: RuntimeFault['cate
 	{ pattern: /Fatal error:\s*(.+)/, category: 'crash', severity: 'critical' },
 	{ pattern: /FATAL EXCEPTION:\s*(.+)/, category: 'crash', severity: 'critical' },
 	{ pattern: /(?:Unhandled error|Uncaught(?:\s+\w*Error)?|JSException):\s*(.+)/, category: 'js-error', severity: 'critical' },
+	{ pattern: /\bGlobal Error Handler:\s*(.+)/i, category: 'js-error', severity: 'critical' },
 	{ pattern: /\b((?:TypeError|ReferenceError|RangeError|SyntaxError):\s*.+)/, category: 'js-error', severity: 'critical' },
 	{ pattern: /\b((?:NullPointerException|ClassCastException|IllegalStateException|NoSuchMethodError):\s*.+)/, category: 'native-error', severity: 'critical' },
 ];
@@ -573,6 +577,21 @@ export function formatVerifySummary(report: VerifyReport, outDir: string): strin
 	if (report.exploration) {
 		lines.push('');
 		lines.push(`Stateful Exploration: ${report.exploration.states.length} state(s), ${report.exploration.edges.length} transition(s), ${report.exploration.cyclesDetected} cycle(s)`);
+	}
+
+	if (report.routeCoverage && report.routeCoverage.totalRoutes > 0) {
+		const rc = report.routeCoverage;
+		lines.push('');
+		lines.push(
+			`Route Coverage (${rc.framework}): ${rc.coveredCount}/${rc.totalRoutes} (${rc.coveragePct}%) — unguarded ${rc.unguardedCovered}/${rc.unguardedTotal}, guarded ${rc.guardedCovered}/${rc.guardedTotal}`,
+		);
+		if (rc.uncovered.length) {
+			const sample = rc.uncovered
+				.slice(0, 8)
+				.map((u) => `${u.url}${u.guarded ? ' [guarded]' : ''}${u.parameterized ? ' [param]' : ''}`)
+				.join(', ');
+			lines.push(`  Uncovered (${rc.uncovered.length}): ${sample}${rc.uncovered.length > 8 ? `, ... (+${rc.uncovered.length - 8} more)` : ''}`);
+		}
 	}
 
 	if (report.gates?.length) {

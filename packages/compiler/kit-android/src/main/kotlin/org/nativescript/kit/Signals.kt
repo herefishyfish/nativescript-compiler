@@ -333,8 +333,8 @@ object EffectOrder {
     /** A component: ordered after every component created before it. */
     fun <T> component(body: () -> T): T = run(Scope(listOf(++components)), body)
 
-    /** An independent root (a modal dialog, a routed page): clears the enclosing view context while preserving ambient. */
-    fun <T> detached(body: () -> T): T = run(Scope(listOf(++components), null, ambient, null), body)
+    /** An independent root (a modal dialog, a routed page): clears or sets the enclosing view context while preserving ambient. */
+    fun <T> detached(context: Any? = null, body: () -> T): T = run(Scope(listOf(++components), null, ambient, context), body)
 
     /** Control-flow content: one level deeper than the template that holds it. */
     fun <T> deeper(body: () -> T): T = run(Scope(emptyList(), (current.height ?: 0) + 1), body)
@@ -739,7 +739,7 @@ fun <T> stateSignal(signal: Signal<T>): Signal<T> {
 }
 
 /** Runs `body` now and again whenever a signal it read changes; [deferred], its first run is in the next update (or when flushed by a framework if [schedule] is false), not at creation. */
-class Effect internal constructor(internal val key: List<Int>, private val derived: Boolean, body: () -> Unit, private val deferred: Boolean = false, schedule: Boolean = true) : Subscriber {
+class Effect internal constructor(internal val key: List<Int>, private val derived: Boolean, body: () -> Unit, private val deferred: Boolean = false, schedule: Boolean = true) : Subscriber, JSDynamic {
     private var body: (() -> Unit)? = body
     private val sources = LinkedHashSet<Source>()
     private var stale = false
@@ -778,6 +778,15 @@ class Effect internal constructor(internal val key: List<Int>, private val deriv
 
     /** Stops it: it runs no more, and what its runs made is disposed. */
     fun destroy() = dispose()
+
+    override fun jsGet(key: String): Any? = when (key) {
+        "destroy", "dispose" -> JSMethod(0) { self, _ -> jsMethodReceiver(jsBox(self), this, Effect::class.java).destroy(); null }
+        else -> null
+    }
+    override fun jsSet(key: String, value: Any?) {}
+    override val jsKeys: List<String> get() = emptyList()
+    override val jsClassName: String? get() = "EffectRef"
+    override fun jsHasMember(key: String): Boolean = key == "destroy" || key == "dispose"
 
     internal fun track(source: Source) {
         sources.add(source)

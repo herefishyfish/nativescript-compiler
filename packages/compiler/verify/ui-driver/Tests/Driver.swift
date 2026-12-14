@@ -50,6 +50,29 @@ final class Driver: XCTestCase {
                     } catch {
                         result = "tree failed: \(error.localizedDescription)"
                     }
+                case "dismissAlert":
+                    let scope = (command["scope"] as? String) ?? "system"
+                    let requested = (command["button"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let explicit = (requested != nil && !requested!.isEmpty && requested != "auto") ? [requested!] : nil
+                    let preferred = explicit ?? ["Ask App Not to Track", "Not Now", "Allow While Using App", "Allow Once", "Allow", "OK", "Continue", "Don’t Allow", "Don't Allow", "Cancel"]
+                    let strictSystemLabels = explicit ?? ["Ask App Not to Track", "Allow While Using App", "Allow Once", "Don’t Allow", "Don't Allow", "Allow", "Not Now"]
+                    var tapFrame: CGRect? = nil
+                    // 1. SpringBoard system alerts (ATT, push, location, camera/mic, permissions).
+                    // Snapshot-based lookup avoids XCUITest wait-for-idle hangs when the app animates continuously.
+                    if let sbSnap = try? screen.snapshot() {
+                        tapFrame = Driver.findAlertButton(in: sbSnap, preferred: preferred, allowFirstFallback: explicit == nil, containerOnly: true)
+                            ?? Driver.findAlertButton(in: sbSnap, preferred: strictSystemLabels, allowFirstFallback: false, containerOnly: false)
+                    }
+                    // 2. Target app AutoFill sheets or (when scope == "any") in-app alerts/sheets.
+                    if tapFrame == nil, let bundle = command["app"] as? String {
+                        if let appSnap = try? XCUIApplication(bundleIdentifier: bundle).snapshot() {
+                            tapFrame = Driver.findAppAlertButton(in: appSnap, preferred: preferred, scope: scope, allowFirstFallback: explicit == nil)
+                        }
+                    }
+                    if let frame = tapFrame {
+                        point(Double(frame.midX), Double(frame.midY)).tap()
+                        result = "ok:dismissed"
+                    }
                 case "stop":
                     try? "ok".write(toFile: "\(dir)/done-\(id)", atomically: true, encoding: .utf8)
                     return
@@ -112,5 +135,71 @@ final class Driver: XCTestCase {
             obj["children"] = snap.children.map { serialize($0) }
         }
         return obj
+    }
+
+    private static func buttonLabel(_ snap: XCUIElementSnapshot) -> String {
+        let direct = (!snap.label.isEmpty ? snap.label : snap.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !direct.isEmpty { return direct }
+        for child in snap.children {
+            let nested = buttonLabel(child)
+            if !nested.isEmpty { return nested }
+        }
+        return ""
+    }
+
+    private static func collectButtons(in snap: XCUIElementSnapshot, out: inout [(label: String, frame: CGRect)]) {
+        if snap.elementType == .button {
+            let f = snap.frame
+            if f.size.width >= 20 && f.size.height >= 20 && f.midY > 60 {
+                out.append((buttonLabel(snap), f))
+            }
+        }
+        for child in snap.children {
+            collectButtons(in: child, out: &out)
+        }
+    }
+
+    private static func matchButton(in snap: XCUIElementSnapshot, preferred: [String], allowFirstFallback: Bool) -> CGRect? {
+        var buttons: [(label: String, frame: CGRect)] = []
+        collectButtons(in: snap, out: &buttons)
+        if buttons.isEmpty { return nil }
+        for target in preferred {
+            if let hit = buttons.first(where: { $0.label.caseInsensitiveCompare(target) == .orderedSame }) {
+                return hit.frame
+            }
+        }
+        return allowFirstFallback ? buttons[0].frame : nil
+    }
+
+    private static func findAlertButton(in snap: XCUIElementSnapshot, preferred: [String], allowFirstFallback: Bool, containerOnly: Bool) -> CGRect? {
+        if !containerOnly {
+            return matchButton(in: snap, preferred: preferred, allowFirstFallback: allowFirstFallback)
+        }
+        if snap.elementType == .alert || snap.elementType == .sheet || snap.elementType == .dialog {
+            if let frame = matchButton(in: snap, preferred: preferred, allowFirstFallback: allowFirstFallback) {
+                return frame
+            }
+        }
+        for child in snap.children {
+            if let frame = findAlertButton(in: child, preferred: preferred, allowFirstFallback: allowFirstFallback, containerOnly: true) {
+                return frame
+            }
+        }
+        return nil
+    }
+
+    private static func findAppAlertButton(in snap: XCUIElementSnapshot, preferred: [String], scope: String, allowFirstFallback: Bool) -> CGRect? {
+        if snap.elementType == .sheet || snap.elementType == .alert || snap.elementType == .dialog {
+            let isSystemSheet = scope == "any" || buttonLabel(snap).localizedCaseInsensitiveContains("Save Password")
+            if isSystemSheet, let frame = matchButton(in: snap, preferred: preferred, allowFirstFallback: allowFirstFallback && scope == "any") {
+                return frame
+            }
+        }
+        for child in snap.children {
+            if let frame = findAppAlertButton(in: child, preferred: preferred, scope: scope, allowFirstFallback: allowFirstFallback) {
+                return frame
+            }
+        }
+        return nil
     }
 }

@@ -323,10 +323,10 @@ public enum EffectOrder {
         return try run(Scope(prefix: [components]), body)
     }
 
-    /// An independent root (a modal dialog, a routed page): clears the enclosing view context while preserving ambient.
-    public static func detached<T>(_ body: () throws -> T) rethrows -> T {
+    /// An independent root (a modal dialog, a routed page): clears or sets the enclosing view context while preserving ambient.
+    public static func detached<T>(context: AnyObject? = nil, _ body: () throws -> T) rethrows -> T {
         components += 1
-        return try run(Scope(prefix: [components], context: nil, ambient: ambient), body)
+        return try run(Scope(prefix: [components], context: context, ambient: ambient), body)
     }
 
     /// Control-flow content: one level deeper than the template that holds it.
@@ -820,7 +820,7 @@ public func stateSignal<T>(_ signal: Signal<T>) -> Signal<T> {
 }
 
 /// Runs `body` now and again whenever a signal it read changes.
-public final class Effect: Subscriber {
+public final class Effect: Subscriber, JSDynamic, JSMemberKeyed {
     nonisolated deinit {}
     private var body: (() -> Void)?
     private var sources: [ObjectIdentifier: Source] = [:]
@@ -868,6 +868,20 @@ public final class Effect: Subscriber {
 
     /// Stops it: it runs no more, and what its runs made is disposed.
     public func destroy() { dispose() }
+
+    public subscript(jsKey key: String) -> Any? {
+        get {
+            switch key {
+            case "destroy", "dispose":
+                return { [weak self] this, _ in ((jsFlat(this) as? Effect) ?? self)?.destroy(); return nil } as JSMethod
+            default: return nil
+            }
+        }
+        set {}
+    }
+    public var jsKeys: [String] { [] }
+    public var jsClassName: String? { "EffectRef" }
+    public func jsHasMember(_ key: String) -> Bool { key == "destroy" || key == "dispose" }
 
     /// Called with each effect as it is made, for a framework that re-runs them all.
     static var created: ((Effect) -> Void)?

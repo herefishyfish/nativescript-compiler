@@ -48,7 +48,7 @@ export function iosDeploymentTarget(app: string, stubbed: ReadonlySet<string> = 
  */
 const SCENE_MANIFEST: PlistDict = { UIApplicationPreferredDefaultSceneSessionRole: 'UIWindowSceneSessionRoleApplication', UIApplicationSupportsMultipleScenes: false };
 
-export function iosProjectResources(o: { app: string; appDir: string; out: string; name: string; pods: boolean; say: (m: string) => void; stubbed?: ReadonlySet<string> }): IOSProjectResources {
+export function iosProjectResources(o: { app: string; appDir: string; out: string; name: string; pods: boolean; say: (m: string) => void; stubbed?: ReadonlySet<string>; verifyTrace?: boolean }): IOSProjectResources {
 	const res = join(appResourcesDir(o.app), 'iOS');
 	const plugins = productionPlugins(o.app, 'ios', o.stubbed).map((p) => join(p.dir, 'platforms', 'ios'));
 	const settings: Record<string, string> = {};
@@ -64,11 +64,20 @@ export function iosProjectResources(o: { app: string; appDir: string; out: strin
 			o.say(`${relative(o.app, appPlist)} declares no UIApplicationSceneManifest: the template's is added, as an app built with the current SDK must adopt scenes`);
 			plist.UIApplicationSceneManifest = SCENE_MANIFEST;
 		}
+		if (o.verifyTrace) {
+			plist = mergePlist(plist, {
+				CFBundleURLTypes: [{ CFBundleTypeRole: 'Editor', CFBundleURLName: 'ns-verify', CFBundleURLSchemes: ['ns-verify'] }],
+			});
+		}
 		writeIfChanged(join(o.out, 'Info.plist'), writePlist(plist));
 		settings.INFOPLIST_FILE = 'Info.plist';
 	} else {
 		// No App_Resources Info.plist: Xcode writes one from the build settings, into this one, which adopts scenes.
-		writeIfChanged(join(o.out, 'Info.plist'), writePlist({ UIApplicationSceneManifest: SCENE_MANIFEST }));
+		const fallbackPlist: PlistDict = {
+			UIApplicationSceneManifest: SCENE_MANIFEST,
+			...(o.verifyTrace ? { CFBundleURLTypes: [{ CFBundleTypeRole: 'Editor', CFBundleURLName: 'ns-verify', CFBundleURLSchemes: ['ns-verify'] }] } : {}),
+		};
+		writeIfChanged(join(o.out, 'Info.plist'), writePlist(fallbackPlist));
 		Object.assign(settings, {
 			INFOPLIST_FILE: 'Info.plist',
 			GENERATE_INFOPLIST_FILE: 'YES',

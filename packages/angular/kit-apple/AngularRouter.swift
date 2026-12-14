@@ -172,6 +172,12 @@ public final class Router {
     private var navigationId = 0.0
     private var lastExtras: Any? = nil
 
+    public init() {
+        _NSVerifyTrace.registerRouteHandler { path in
+            _ = Router.shared.navigateByUrl(path)
+        }
+    }
+
     public func getCurrentNavigation() -> Any? {
         guard let extras = lastExtras else { return nil }
         return JSObject([("extras", extras)])
@@ -259,12 +265,15 @@ public final class Router {
         var entries: [Entry] = []
         /// The injector of the view holding the outlet, which its routed components inject from.
         let injector: Injector?
+        /// The AngularView holding this `<page-router-outlet>`, so routed child views propagate `markDirty()` upward.
+        weak var hostView: AngularView?
         /// Parent entry when this is a nested primary `<page-router-outlet>`.
         weak var parentEntry: Entry?
-        init(frame: Frame, routes: [RouteConfig], injector: Injector?, parentEntry: Entry? = nil) {
+        init(frame: Frame, routes: [RouteConfig], injector: Injector?, hostView: AngularView? = EffectOrder.current.view, parentEntry: Entry? = nil) {
             self.frame = frame
             self.routes = routes
             self.injector = injector
+            self.hostView = hostView
             self.parentEntry = parentEntry
         }
     }
@@ -273,8 +282,9 @@ public final class Router {
     private var pending: [String: [String]] = [:]
     /// The outlets in the order they were last navigated, for `back()`.
     private var history: [String] = []
-    /// A flat route table's outlet: the injector of the view holding it.
+    /// A flat route table's outlet: the injector and enclosing view of the view holding it.
     private var flatInjector: Injector?
+    private weak var flatHostView: AngularView?
 
     /// A route guard of the route registered under `route` (`RouteConfig.guards`).
     public func addGuard(_ route: Double, _ kind: String, _ run: @escaping RouteGuard) {
@@ -292,6 +302,7 @@ public final class Router {
         let frame = try Frame()
         if config.isEmpty {
             flatInjector = Injector.current
+            flatHostView = EffectOrder.current.view
             if let (route, params) = resolveFlatRoute(initial) { jsReport { try push(route.make, ActivatedRoute(params: params), into: frame, extras: nil, injector: flatInjector) } }
             return frame
         }
@@ -510,6 +521,9 @@ public final class Router {
     private func ended(url: String) {
         navigationId += 1
         events.next(NavigationEnd(id: navigationId, url: url, urlAfterRedirects: self.url))
+        if _NSVerifyTrace.enabled {
+            _NSVerifyTrace.emit("navigation", "navigate", target: self.url, payloadJson: "{\"url\":\(_NSVerifyTrace.jsonString(self.url))}")
+        }
     }
 
     private enum Outcome { case done(Shown), redirect(UrlTree) }
@@ -698,7 +712,7 @@ public final class Router {
                 entry.component = rendering.removeLast()
                 ActivatedRoute.current = previousRoute
             }
-            view = try owner.run { try EffectOrder.detached { try Injector.runInContext(injector, make) } }
+            view = try owner.run { try EffectOrder.detached(context: outlet?.hostView ?? flatHostView) { try Injector.runInContext(injector, make) } }
         } catch {
             entry.disposeTree()
             outlet?.entries.removeAll { $0 === entry }

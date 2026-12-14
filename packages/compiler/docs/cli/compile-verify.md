@@ -13,7 +13,8 @@ Verification fails closed with three explicit verdicts:
 
 Usage | Synopsis
 ---|---
-Verify app | `$ ns compile verify [ios|android] [--steps <verify.json>] [--strict] [--certify] [--explore <N>] [--explore-depth <D>] [--record <Session>] [--replay <Session>] [--held-out]`
+Verify app | `$ ns compile verify [ios|android] [--steps <verify.json>] [--routes <all|unguarded|guarded|csv>] [--strict] [--certify] [--explore <N>] [--explore-depth <D>] [--record <Session>] [--replay <Session>] [--held-out]`
+Discover routes | `$ ns compile verify routes [--json]`
 Self-test | `$ ns compile verify selftest [--json]`
 
 ### Options
@@ -42,6 +43,11 @@ Self-test | `$ ns compile verify selftest [--json]`
 * `--write-manifest <Path>` - Emit a verification provenance manifest file capturing commit, lockfile hash, versions, and artifact hashes.
 * `--require-behavioral` - Fail as `incomplete` if no `NS_VERIFY_EVENT` / `Verification.checkpoint` behavioral trace events were captured.
 * `--certify` - Emit a 7-layer release certification summary and check the compiled bundle for absence of an embedded JS engine.
+* `--routes <Selection>` - Synthesize an in-session route sweep from statically discovered project routes (`all`, `unguarded`, `guarded`, or comma-separated paths). Writes `route-manifest.json` and `route-coverage.json` and reports route coverage in `report.json`.
+* `--route-scheme <Prefix>` - Deep-link URL prefix used by `["navigate", "/path"]` steps and `--routes` sweeps (default: `ns-verify://route`).
+* `--state-fixture <Path>` - Path to a deterministic `StateFixture` JSON file applied before each build run (permissions and `ApplicationSettings` / `UserDefaults` storage keys).
+* `--reduce-motion` - Enable OS Reduce Motion (iOS) / zero animator scales (Android) during verification so ambient background animations render deterministically.
+* `--no-auto-dismiss-alerts` - Disable automatic dismissal of OS-level system alerts (ATT, permissions, AutoFill Save Password) after app launch.
 * `--runs <N>` - Number of cold-launch & TTI measurement runs per build (default: `2`; `0` skips perf timing).
 * `--max-launch-ms <Ms>` - Maximum allowed compiled cold-launch time in milliseconds.
 * `--max-tti-ms <Ms>` - Maximum allowed compiled time-to-interactive (TTI) in milliseconds.
@@ -50,4 +56,4 @@ Self-test | `$ ns compile verify selftest [--json]`
 * `--keep-data` - Preserve existing app data/Keychain session across JS & compiled installs.
 * `--auto-optimize` - Automatically apply safe compiler startup optimizations (`ns-compiled.profile.json` deferred initializers), recompile, re-verify, and roll back if anything regresses.
 * `--allow-core-mismatch` - Warn instead of failing when `@nativescript/core` differs from the kit version.
-* `--json` - Emit JSON output when running `ns compile verify selftest`.
+* `--json` - Emit JSON output when running `ns compile verify selftest` or `ns compile verify routes`.

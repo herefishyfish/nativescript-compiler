@@ -9,6 +9,7 @@ public enum _NSVerifyTrace {
         let lock = NSLock()
         var enabled = false
         var seq = 0
+        var routeHandler: (@MainActor @Sendable (String) -> Void)?
     }
 
     nonisolated private static let state = State()
@@ -34,6 +35,31 @@ public enum _NSVerifyTrace {
         state.enabled = false
         state.lock.unlock()
         jsGlobalThis[jsKey: "__NS_VERIFY__"] = false
+    }
+
+    /// Registers the active router's handler for in-session `ns-verify://route/<path>` deep-route sweeps.
+    nonisolated public static func registerRouteHandler(_ handler: @escaping @MainActor @Sendable (String) -> Void) {
+        state.lock.lock()
+        state.routeHandler = handler
+        state.lock.unlock()
+    }
+
+    /// Dispatches a `ns-verify://route/<path>` verification URL to the registered router handler.
+    @discardableResult
+    nonisolated public static func handleRouteUrl(_ rawUrl: String, prefix: String = "ns-verify://route") -> Bool {
+        guard rawUrl.hasPrefix(prefix) else { return false }
+        let suffix = String(rawUrl.dropFirst(prefix.count))
+        let routePath = suffix.hasPrefix("/") ? suffix : "/\(suffix)"
+        emit("navigation", "verify-route", target: routePath)
+        state.lock.lock()
+        let handler = state.routeHandler
+        state.lock.unlock()
+        if let handler {
+            DispatchQueue.main.async {
+                handler(routePath)
+            }
+        }
+        return true
     }
 
     /// Emits a single-line `NS_VERIFY_EVENT <json>` record to OSLog when verification tracing is enabled.
