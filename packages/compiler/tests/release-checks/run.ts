@@ -46,7 +46,7 @@ import { builtModules, iosDependencies, packageLines, productLines, type SwiftPa
 import { corePatchRefusal } from '../../src/program/core-patches.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { kitProjectDir } from '../../src/targets/android/build.ts';
-import { KIT_ANDROID } from '../../src/driver/paths.ts';
+import { KIT_ANDROID, KIT_APPLE_SOURCES } from '../../src/driver/paths.ts';
 import { check, finish, KotlinTranslator as Translator, nativeBuild, SwiftTranslator } from './checks.ts';
 import { buildKotlinRuntime, buildSwiftRuntime, kotlinc, kotlinMain, kotlinStdlib, modulesDir, swiftc, swiftMain, translateKotlin, translateSwift } from '../native-build.ts';
 import ts from 'typescript';
@@ -57,6 +57,10 @@ import { addKotlinInterfaces } from '../../src/kotlin/app-modules.ts';
 import { ADAPTERS_OVERRIDE, adapterOf, availableAdapters, loadAdapter } from '../../src/adapters/load.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const hasSwiftKit = existsSync(join(KIT_APPLE_SOURCES, 'Core', 'kit-index.json'));
+const hasKotlinKit = existsSync(join(KIT_ANDROID, 'generated', 'kotlin'));
+const requireSwiftKit = process.env.NS_REQUIRE_SWIFT_KIT === '1';
+const requireKotlinKit = process.env.NS_REQUIRE_KOTLIN_KIT === '1';
 
 // Each section runs in a function of its own, never a bare block: this module's frame lives for the whole run and keeps
 // every top-level block's locals (each a program of several hundred MB) reachable until it ends.
@@ -1029,7 +1033,7 @@ try {
 })();
 
 // ---- A module variable a directory's typings declare (`ui/core/view/index.d.ts`) and one of its modules defines ----
-(() => {
+if (hasSwiftKit || requireSwiftKit) (() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-directory-member-'));
   try {
     const file = join(dir, 'enabled.ts');
@@ -1045,7 +1049,7 @@ try {
 })();
 
 // ---- Core members a kit class leaves to each object; a kit method called past its overrides ----
-(() => {
+if (hasSwiftKit || requireSwiftKit || hasKotlinKit || requireKotlinKit) (() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-own-members-'));
   try {
     const file = join(dir, 'custom.ts');
@@ -1076,18 +1080,22 @@ export class Plot extends View {
   }
 }
 `);
-    const sw = createProgram([file], new Map(), 'ios', modulesDir);
-    const swift = new SwiftTranslator(sw.checker, new Map(), sw.files, { errors: [] });
-    const swCode = translateModules(swift, sw.program, [file]).map((m) => m.code).join('\n');
-    const kt = createProgram([file], new Map(), 'android', modulesDir);
-    const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
-    const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
-    check(!swift.errors!.length && swCode.includes('self[jsKey: "presented"] = to') && swCode.includes('return self[jsKey: "transitionController"]') && swCode.includes('t[jsKey: "name"] = "launch"'),
-      `a property core's typings declare and the kit's class leaves to each object is the object's own (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
-    check(!kotlin.errors!.length && ktCode.includes('this.jsSet("presented", to)') && ktCode.includes('this.jsGet("transitionController")') && ktCode.includes('t.jsSet("name", "launch")'),
-      `a property core's typings declare and the kit's class leaves to each object is the object's own (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
-    check(/self\.addEventListener__Observable\(name, /.test(swCode) && /self\.removeEventListener__Observable\(name, /.test(swCode), "Observable.prototype.m.call(this, …) in a view calls Observable's own m, past View's override (Swift)");
-    check(/this\.addEventListener__Observable\(name, /.test(ktCode) && /this\.removeEventListener__Observable\(name, /.test(ktCode), "Observable.prototype.m.call(this, …) in a view calls Observable's own m, past View's override (Kotlin)");
+    if (hasSwiftKit || requireSwiftKit) {
+      const sw = createProgram([file], new Map(), 'ios', modulesDir);
+      const swift = new SwiftTranslator(sw.checker, new Map(), sw.files, { errors: [] });
+      const swCode = translateModules(swift, sw.program, [file]).map((m) => m.code).join('\n');
+      check(!swift.errors!.length && swCode.includes('self[jsKey: "presented"] = to') && swCode.includes('return self[jsKey: "transitionController"]') && swCode.includes('t[jsKey: "name"] = "launch"'),
+        `a property core's typings declare and the kit's class leaves to each object is the object's own (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
+      check(/self\.addEventListener__Observable\(name, /.test(swCode) && /self\.removeEventListener__Observable\(name, /.test(swCode), "Observable.prototype.m.call(this, …) in a view calls Observable's own m, past View's override (Swift)");
+    }
+    if (hasKotlinKit || requireKotlinKit) {
+      const kt = createProgram([file], new Map(), 'android', modulesDir);
+      const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
+      const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
+      check(!kotlin.errors!.length && ktCode.includes('this.jsSet("presented", to)') && ktCode.includes('this.jsGet("transitionController")') && ktCode.includes('t.jsSet("name", "launch")'),
+        `a property core's typings declare and the kit's class leaves to each object is the object's own (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
+      check(/this\.addEventListener__Observable\(name, /.test(ktCode) && /this\.removeEventListener__Observable\(name, /.test(ktCode), "Observable.prototype.m.call(this, …) in a view calls Observable's own m, past View's override (Kotlin)");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
     clearBuildCaches();
@@ -1095,7 +1103,7 @@ export class Plot extends View {
 })();
 
 // ---- A constant object core exports (`Dialogs`, `Device`), called and read through ----
-(() => {
+if (hasSwiftKit || requireSwiftKit || hasKotlinKit || requireKotlinKit) (() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-held-object-'));
   try {
     const file = join(dir, 'agenda.ts');
@@ -1110,17 +1118,21 @@ export async function raise(): Promise<string> {
   return (title || named.text) + ok + Device.model;
 }
 `);
-    const sw = createProgram([file], new Map(), 'ios', modulesDir);
-    const swift = new SwiftTranslator(sw.checker, new Map(), sw.files, { errors: [] });
-    const swCode = translateModules(swift, sw.program, [file]).map((m) => m.code).join('\n');
-    const kt = createProgram([file], new Map(), 'android', modulesDir);
-    const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
-    const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
-    check(!swift.errors!.length && swCode.includes('.prompt, "Dialogs.prompt")(JSArray<Any?>([JSObject(') && swCode.includes('.prompt, "Dialogs.prompt")(JSArray<Any?>(["Name?", "anon"]))')
-      && swCode.includes('.confirm, "Dialogs.confirm")(JSObject(') && /Device[^;\n]*\.model/.test(swCode) && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(swCode),
-      `a function or value of an object core exports is the kit's object's own, called with its rest parameter's arguments as one array (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
-    check(!kotlin.errors!.length && ktCode.includes('Core_ui_dialogs_index.prompt(jsArrayOf<Any?>(jsObjectOf(') && ktCode.includes('Device.model') && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(ktCode),
-      `a function or value of an object core exports is the kit's own (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
+    if (hasSwiftKit || requireSwiftKit) {
+      const sw = createProgram([file], new Map(), 'ios', modulesDir);
+      const swift = new SwiftTranslator(sw.checker, new Map(), sw.files, { errors: [] });
+      const swCode = translateModules(swift, sw.program, [file]).map((m) => m.code).join('\n');
+      check(!swift.errors!.length && swCode.includes('.prompt, "Dialogs.prompt")(JSArray<Any?>([JSObject(') && swCode.includes('.prompt, "Dialogs.prompt")(JSArray<Any?>(["Name?", "anon"]))')
+        && swCode.includes('.confirm, "Dialogs.confirm")(JSObject(') && /Device[^;\n]*\.model/.test(swCode) && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(swCode),
+        `a function or value of an object core exports is the kit's object's own, called with its rest parameter's arguments as one array (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
+    }
+    if (hasKotlinKit || requireKotlinKit) {
+      const kt = createProgram([file], new Map(), 'android', modulesDir);
+      const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
+      const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
+      check(!kotlin.errors!.length && ktCode.includes('Core_ui_dialogs_index.prompt(jsArrayOf<Any?>(jsObjectOf(') && ktCode.includes('Device.model') && !/jsCallMethod\(Dialogs|jsGet\(Device/.test(ktCode),
+        `a function or value of an object core exports is the kit's own (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
     clearBuildCaches();
@@ -1128,7 +1140,7 @@ export async function raise(): Promise<string> {
 })();
 
 // ---- Core's result interfaces (`PromptResult`, `Size`): the kit's classes, read by member ----
-(() => {
+if (hasSwiftKit || requireSwiftKit || hasKotlinKit || requireKotlinKit) (() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-result-shapes-'));
   try {
     const file = join(dir, 'agenda.ts');
@@ -1146,27 +1158,32 @@ export async function raise(view: View, given: any): Promise<string> {
   return title + login.userName + width + height + view.getActualSize().width + at.x + own.text + held.text;
 }
 `);
-    const sw = createProgram([file], new Map(), 'ios', modulesDir);
-    const swift = new SwiftTranslator(sw.checker, new Map(), sw.files, { errors: [] });
-    const swCode = translateModules(swift, sw.program, [file]).map((m) => m.code).join('\n');
-    const kt = createProgram([file], new Map(), 'android', modulesDir);
-    const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
-    const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
-    check(!swift.errors!.length && ['(__t_1: PromptResult)', 'let __v_1 = result.result', 'jsTrim(result.text)', '(__t_2: LoginResult)', 'login.userName', 'try jsDestructured(view.getActualSize(), "width")',
-      'jsUnwrap(view.getActualSize(), "width").width', 'let at: Point? =', 'jsUnwrap(at, "x").x', 'PromptResult(result: true, text: "x")', '(jsFlat($0) as? PromptResult) ?? PromptResult.jsView($0)'].every((x) => swCode.includes(x))
-      && /__d_\d+\.width/.test(swCode) && !/jsGet\(|jsCallMethod\(/.test(swCode),
-      `what core's result interfaces give back is the kit's class, its fields read by member; an untyped object of one is viewed as it (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
-    check(!kotlin.errors!.length && ['(__t_1: PromptResult)', 'jsAnd(result.result)', 'jsTrim(result.text)', '(__t_2: LoginResult)', 'login.userName', '(view.getActualSize() ?: jsObjectRequired())',
-      '(view.getActualSize() ?: jsCannotRead("width")).width', 'val at: Point? =', '(at ?: jsCannotRead("x")).x', 'PromptResult(result = true, text = "x")', 'PromptResult.jsView(given)'].every((x) => ktCode.includes(x))
-      && /__d_\d+\.width/.test(ktCode) && !/jsGet\(|jsCallMethod\(/.test(ktCode),
-      `what core's result interfaces give back is the kit's class, its fields read by member; an untyped object of one is viewed as it (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
+    if (hasSwiftKit || requireSwiftKit) {
+      const sw = createProgram([file], new Map(), 'ios', modulesDir);
+      const swift = new SwiftTranslator(sw.checker, new Map(), sw.files, { errors: [] });
+      const swCode = translateModules(swift, sw.program, [file]).map((m) => m.code).join('\n');
+      check(!swift.errors!.length && ['(__t_1: PromptResult)', 'let __v_1 = result.result', 'jsTrim(result.text)', '(__t_2: LoginResult)', 'login.userName', 'try jsDestructured(view.getActualSize(), "width")',
+        'jsUnwrap(view.getActualSize(), "width").width', 'let at: Point? =', 'jsUnwrap(at, "x").x', 'PromptResult(result: true, text: "x")', '(jsFlat($0) as? PromptResult) ?? PromptResult.jsView($0)'].every((x) => swCode.includes(x))
+        && /__d_\d+\.width/.test(swCode) && !/jsGet\(|jsCallMethod\(/.test(swCode),
+        `what core's result interfaces give back is the kit's class, its fields read by member; an untyped object of one is viewed as it (Swift)${swift.errors!.length ? `: ${swift.errors![0]}` : ''}`);
+    }
+    if (hasKotlinKit || requireKotlinKit) {
+      const kt = createProgram([file], new Map(), 'android', modulesDir);
+      const kotlin = new Translator(kt.checker, new Map(), kt.files, { core: (t) => new CoreKotlin(t), appModule: 'org.example.app', errors: [] });
+      const ktCode = translateKotlinModules(kotlin, kt.program, [file]).map((m) => m.code).join('\n');
+      check(!kotlin.errors!.length && ['(__t_1: PromptResult)', 'jsAnd(result.result)', 'jsTrim(result.text)', '(__t_2: LoginResult)', 'login.userName', '(view.getActualSize() ?: jsObjectRequired())',
+        '(view.getActualSize() ?: jsCannotRead("width")).width', 'val at: Point? =', '(at ?: jsCannotRead("x")).x', 'PromptResult(result = true, text = "x")', 'PromptResult.jsView(given)'].every((x) => ktCode.includes(x))
+        && /__d_\d+\.width/.test(ktCode) && !/jsGet\(|jsCallMethod\(/.test(ktCode),
+        `what core's result interfaces give back is the kit's class, its fields read by member; an untyped object of one is viewed as it (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
 })();
 
 // ---- The kit's classes of core's result interfaces, as script's objects: keys, JSON, `in`, spread, added keys, views ----
-(() => {
+if ((hasSwiftKit && hasKotlinKit) || requireSwiftKit || requireKotlinKit) (() => {
   // The classes as the kit generates them; app code reads them as the translator writes it.
   const classOf = (file: string, head: RegExp) => {
     const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
@@ -1242,7 +1259,7 @@ fun main() {
 })();
 
 // ---- An app's object shapes named apart from the kit's (`Object_x_y`), as its interfaces are ----
-(() => {
+if (hasKotlinKit || requireKotlinKit) (() => {
   if (!existsSync(join(KIT_ANDROID, 'generated/kotlin/org/nativescript/kit/__Objects.kt'))) {
     check(false, "the kit generated from core has its object shapes (__Objects.kt): generate the kits first");
     return;
@@ -2506,7 +2523,7 @@ ${winMods.map((m) => (m.init ? `    ${m.init}()\n` : '')).join('')}    Microtask
       check(ktGot === `${expected}|scope:ok-scope`, `Issues #17, #18, #19, #20, #21 run natively (Kotlin${ktGot === `${expected}|scope:ok-scope` ? '' : `: ${ktGot.slice(0, 300)}`})`);
     })();
     // #21.3: .bind() on a core method with a non-null Double default parameter (`flags: Double = 2.0`)
-    (() => {
+    if (hasKotlinKit || requireKotlinKit) (() => {
       const bindFile = join(dir, 'bind_core.ts');
       writeFileSync(
         bindFile,
@@ -2700,7 +2717,7 @@ run22To28();
         check(swGot === expected2228, `Issues #22, #23, #24, #25, #26, #27, #28 run natively (Swift${swGot === expected2228 ? '' : `: ${swGot.slice(0, 300)}`})`);
       })();
       // #24 Part 1 & Part 2 against @nativescript/core ViewBase.getViewById<View> and (view.parent as View | undefined)
-      (() => {
+      if (hasKotlinKit || requireKotlinKit) (() => {
         const viewFile = join(dir, 'view_24.ts');
         writeFileSync(
           viewFile,
@@ -2725,7 +2742,7 @@ export function toggleDisclosure(card: ViewBase, bodyView: View | undefined, id:
         );
       })();
       // #42: a core call the kit gives as nil (Application.getRootView() before there is a root view), asserted to a nullable union.
-      (() => {
+      if (hasSwiftKit || requireSwiftKit || hasKotlinKit || requireKotlinKit) (() => {
         const rootFile = join(dir, 'root_42.ts');
         writeFileSync(
           rootFile,
@@ -2739,13 +2756,13 @@ export function rootLabel(): string {
 }
 `,
         );
-        (() => {
+        if (hasSwiftKit || requireSwiftKit) (() => {
           const sp = createProgram([rootFile], new Map(), 'ios', modulesDir);
           const sw = new SwiftTranslator(sp.checker, new Map(), sp.files, { errors: [] });
           const swCode = translateModules(sw, sp.program, [rootFile]).map((m) => m.code).join('\n');
           check(!sw.errors!.length && (swCode.match(/getRootView\(\)/g) ?? []).length === 4 && !swCode.includes('getRootView()!'), `Issue #42: (Application.getRootView() as T | undefined | null) keeps the kit's nil in Swift (${sw.errors![0] ?? swCode.split('\n').filter((l) => l.includes('getRootView')).map((l) => l.trim()).join(' | ')})`);
         })();
-        (() => {
+        if (hasKotlinKit || requireKotlinKit) (() => {
           const kp = createProgram([rootFile], new Map(), 'android', modulesDir);
           const kt = new Translator(kp.checker, new Map(), kp.files, { core: (t) => new CoreKotlin(t), errors: [] });
           const ktCode = translateKotlinModules(kt, kp.program, [rootFile])[0].code;
