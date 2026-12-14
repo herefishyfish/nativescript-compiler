@@ -16,9 +16,19 @@ import { classOfType, literalClassOf } from '../semantics/classes.ts';
 
 export const literalsMethods = {
 	array(this: Translator, e: ts.ArrayLiteralExpression): string {
+		// `{ … } satisfies T` is of the literal's own type, and so are the literals in it: T only checks them.
+		let outer: ts.Node = e;
+		while (
+			(ts.isPropertyAssignment(outer.parent) && ts.isObjectLiteralExpression(outer.parent.parent)) ||
+			ts.isArrayLiteralExpression(outer.parent) ||
+			ts.isParenthesizedExpression(outer.parent)
+		) {
+			outer = ts.isPropertyAssignment(outer.parent) ? outer.parent.parent : outer.parent;
+		}
+		const satisfying = ts.isSatisfiesExpression(outer.parent) && outer.parent.expression === outer;
 		// A destructuring pattern's implied type (`const [a, b] = [0, 1]`) types nothing: the literal's own does.
 		const destructured = (ts.isVariableDeclaration(e.parent) && e.parent.initializer === e && ts.isArrayBindingPattern(e.parent.name)) || destructuringSource(e);
-		const context = destructured ? undefined : this.checker.getContextualType(e);
+		const context = destructured ? undefined : satisfying ? (outer === e ? this.checker.getContextualType(e.parent as ts.SatisfiesExpression) : undefined) : this.checker.getContextualType(e);
 		let t = this.typeOf(e);
 		// A spread's length is known only when it runs: no tuple.
 		if (context && !(context.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) && !(this.checker.isTupleType(context) && e.elements.some(ts.isSpreadElement))) {
@@ -117,7 +127,13 @@ export const literalsMethods = {
 	object(this: Translator, e: ts.ObjectLiteralExpression, madeAs?: ts.Type, wantName?: string): string {
 		// `{ … } satisfies T` is of the literal's own type, and so are the literals in it: T only checks them.
 		let outer: ts.Node = e;
-		while (ts.isPropertyAssignment(outer.parent) && ts.isObjectLiteralExpression(outer.parent.parent)) outer = outer.parent.parent;
+		while (
+			(ts.isPropertyAssignment(outer.parent) && ts.isObjectLiteralExpression(outer.parent.parent)) ||
+			ts.isArrayLiteralExpression(outer.parent) ||
+			ts.isParenthesizedExpression(outer.parent)
+		) {
+			outer = ts.isPropertyAssignment(outer.parent) ? outer.parent.parent : outer.parent;
+		}
 		let contextual = madeAs ?? (ts.isSatisfiesExpression(outer.parent) || destructuringSource(e) || spreadOperand(e) ? undefined : (evolvingElementContext(e, this.checker) ?? contextualLiteralType(e, this.checker) ?? this.checker.getContextualType(e)));
 		// An async function's result (`T | PromiseLike<T>` where it returns): the T a literal can be.
 		if (contextual?.isUnion()) {

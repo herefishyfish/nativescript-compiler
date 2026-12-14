@@ -483,6 +483,28 @@ export const placementMethods = {
 		if (this.lenient && isNullish(bare) && this.native.isEnumType(target)) return this.native.isOptionSetType(target) ? '[]' : this.native.enumFromNumber('0', target);
 		// An object literal of an event type is core's EventData over it.
 		if (ts.isObjectLiteralExpression(bare) && isNamed(spelledType(target.replace(/[?!]$/, '')), 'EventData')) return `EventData(jsObject: ${this.coerce(e, 'Any?')})`;
+		// An object literal matching a native geometry struct (`{ x, y }` for `CGPoint`, `{ width, height }` for `CGSize`, etc.).
+		const structTarget = target.replace(/[?!]$/, '');
+		if (ts.isObjectLiteralExpression(bare) && ['CGPoint', 'CGSize', 'CGRect', 'UIEdgeInsets'].includes(structTarget)) {
+			const props = new Map<string, ts.Expression>();
+			let simple = true;
+			for (const p of bare.properties) {
+				if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) props.set(p.name.text, p.initializer);
+				else if (ts.isShorthandPropertyAssignment(p)) props.set(p.name.text, p.name);
+				else {
+					simple = false;
+					break;
+				}
+			}
+			const num = (k: string) => (props.has(k) ? this.coerce(props.get(k)!, 'Double') : '0');
+			if (simple) {
+				if (structTarget === 'CGPoint' && (props.has('x') || props.has('y'))) return `CGPoint(x: ${num('x')}, y: ${num('y')})`;
+				if (structTarget === 'CGSize' && (props.has('width') || props.has('height'))) return `CGSize(width: ${num('width')}, height: ${num('height')})`;
+				if (structTarget === 'CGRect' && (props.has('x') || props.has('y') || props.has('width') || props.has('height'))) return `CGRect(x: ${num('x')}, y: ${num('y')}, width: ${num('width')}, height: ${num('height')})`;
+				if (structTarget === 'UIEdgeInsets' && (props.has('top') || props.has('left') || props.has('bottom') || props.has('right'))) return `UIEdgeInsets(top: CGFloat(${num('top')}), left: CGFloat(${num('left')}), bottom: CGFloat(${num('bottom')}), right: CGFloat(${num('right')}))`;
+			}
+			return isOptional(target) ? `${RT.jsNativeStruct}(${this.expr(e)}, ${structTarget}.self)` : `${RT.jsNativeStructPresent}(${this.expr(e)}, ${structTarget}.self)`;
+		}
 		// A function literal where its slot takes the arguments as a rest (`callback: (...args: any[]) => void`): each of its parameters from the list.
 		const restSlot = functionParts(target.replace(/^\((.*)\)[?!]$/, '$1'));
 		if ((ts.isArrowFunction(bare) || ts.isFunctionExpression(bare)) && restSlot && restSlot.rest >= 0 && !bare.parameters.some((p) => p.dotDotDotToken) && !this.carriesMethod(bare) && !this.takesRestArray(bare)) {
@@ -794,7 +816,8 @@ export const placementMethods = {
 			return all ? this.untypedAll(all.arguments[0], target) : this.convert(this.expr(e), source, target);
 		}
 		// A map whose key or value types differ from the slot's (`JSMap<Any?, Any?>` <-> `JSMap<String, Child>`): its entries converted.
-		const mapSource = ts.isBinaryExpression(bare) && [ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken].includes(bare.operatorToken.kind) ? (this.declaredTypeOf(bare.left) ?? this.typeOf(bare.left)).replace(/[?!]$/, '') : source;
+		const mapLeftT = ts.isBinaryExpression(bare) && [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken].includes(bare.operatorToken.kind) ? (this.declaredTypeOf(bare.left) ?? this.typeOf(bare.left)).replace(/[?!]$/, '') : null;
+		const mapSource = mapLeftT && /^JSMap<.+>$/.test(mapLeftT) ? mapLeftT : source;
 		const typedMap = /^JSMap<(.+)>$/.exec(mapSource)?.[1],
 			anyMap = /^JSMap<(.+)>[?!]?$/.exec(target)?.[1];
 		if (typedMap && anyMap && typedMap !== anyMap) {

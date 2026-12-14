@@ -34,7 +34,12 @@ export const argumentsMethods = {
 		const overParam = overloadInstantiatedParam(sig, impl, k, at);
 		if (overParam) at = this.type(this.checker.getTypeOfSymbolAtLocation(overParam, e), e);
 		// A parameter property's parameter held `JSNullish` while its field is loose: the parameter's form, not the field's.
-		if (decl && this.states.nullishHeld(decl)) return slot(at, { nullish: true });
+		if (decl && this.states.nullishHeld(decl)) {
+			if (ts.isParameter(decl) && decl.type && !decl.getSourceFile().isDeclarationFile && (this.isBareTypeParameter(decl.type) || this.heldParameter(decl))) {
+				return slot(nullishType('Any?'), { nullish: true });
+			}
+			return slot(at, { nullish: true });
+		}
 		// A function where the program's parameter is a bare type parameter: the function object, which Swift binds the parameter to (`heldRead`).
 		if (decl && ts.isParameter(decl) && decl.type && !decl.getSourceFile().isDeclarationFile && !isUntyped(spelledType(at)) && isUntyped(spelledType(heldType(at))) && (this.isBareTypeParameter(decl.type) || this.heldParameter(decl))) return slot('Any?');
 		// A function where the parameter's type is computed from type parameters (`handler: Delegate[K]`, core's too): Swift

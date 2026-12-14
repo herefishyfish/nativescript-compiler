@@ -204,6 +204,15 @@ export const typeMethods = {
 	 */
 	conformingInterface(this: TypeHost, t: ts.Type): string | null {
 		const c = this.checker;
+		// `{ … } satisfies T` checks the literal against `T` without widening its own narrower type to an interface.
+		const lit = t.getSymbol()?.declarations?.[0];
+		if (lit && ts.isObjectLiteralExpression(lit)) {
+			let up: ts.Node = lit;
+			while ((ts.isPropertyAssignment(up.parent) && ts.isObjectLiteralExpression(up.parent.parent)) || ts.isArrayLiteralExpression(up.parent) || ts.isParenthesizedExpression(up.parent)) {
+				up = ts.isPropertyAssignment(up.parent) ? up.parent.parent : up.parent;
+			}
+			if (ts.isSatisfiesExpression(up.parent) && up.parent.expression === up) return null;
+		}
 		this.appInterfaces ??= this.appInterfaceList();
 		const own = t.getProperties();
 		if (!own.length) return null;

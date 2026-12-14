@@ -2315,9 +2315,11 @@ public func jsConstructorName(_ value: Any?) -> String {
     case is String: return "String"
     case is Double: return "Number"
     case is Bool: return "Boolean"
+    case is JSFunctionObject: return "Function"
     case nil: return ""
     default:
         let name = String(describing: type(of: v!))
+        if name.contains("->") { return "Function" }
         return name.split(separator: "__").first.map(String.init) ?? name
     }
 }

@@ -618,19 +618,56 @@ export const builtinMethods = {
 					return `${t}.thenAdoptAny<${result}>(${[onF, onR, conv].filter(Boolean).join(', ')})`;
 				}
 				const ret = adopt ? this.adoptedResult([f, g], result) : result;
-				const onF = f && this.fn(f, `(${value}) -> ${ret}`);
-				return `${t}.${adopt ? 'thenAdopt' : 'then'}<${result}>(${[onF, g && this.rejectionHandler(g, ret)].filter(Boolean).join(', ')})`;
+				const isNullishLit = (node: ts.Expression | undefined) => !node || node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+				const optCallback = (node: ts.Expression | undefined) => !!node && !isNullishLit(node) && !ts.isArrowFunction(node) && !ts.isFunctionExpression(node) && !this.isAny(node) && (isNullable(this.typeOf(node)) || !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null);
+				const cbParts = (node: ts.Expression) => functionTypeParts(this.typeOf(node).replace(/^JSNullish<(.*)>$/, '$1').replace(/^\((.*)\)\?$/, '$1'));
+				const passVal = result === value ? '__v' : isUntyped(spelledType(result)) ? (value === 'Unit' ? 'null' : this.convert('__v', value, 'Any?')) : this.fromAnyCode('__v', result, true);
+				const pass = adopt ? `JSPromise.resolve<${result}>(${passVal})` : passVal;
+				let onF = !isNullishLit(f) ? this.fn(f!, `(${value}) -> ${ret}`) : undefined;
+				if (isNullishLit(f) && g && !isNullishLit(g)) {
+					onF = `{ __v: ${value} -> ${pass} }`;
+				} else if (optCallback(f)) {
+					const parts = cbParts(f!);
+					const call = parts?.params.length === 0 ? '__f()' : '__f(__v)';
+					const invoke = parts?.ret === 'Unit' && isNullable(ret) ? `{ ${call}; null }` : call;
+					onF = `{ __v: ${value} -> val __f = ${onF}; if (__f != null) ${invoke} else ${pass} }`;
+				}
+				let onR = !isNullishLit(g) ? this.rejectionHandler(g!, ret) : undefined;
+				if (optCallback(g)) {
+					const parts = cbParts(g!);
+					const call = parts?.params.length === 0 ? '__g()' : '__g(__r)';
+					const invoke = parts?.ret === 'Unit' && isNullable(ret) ? `{ ${call}; null }` : call;
+					onR = `{ __r: Any? -> val __g = ${onR}; if (__g != null) ${invoke} else throw JSException(__r) }`;
+				}
+				if (!onF && !onR) return t;
+				return `${t}.${adopt ? 'thenAdopt' : 'then'}<${result}>(${[onF, onR].filter(Boolean).join(', ')})`;
 			}
 			case 'catch': {
 				// `promise.catch()` with no handler (or null/undefined) passes the promise through unchanged.
 				if (!f || f.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(f) && f.text === 'undefined')) return t;
 				const adopt = returnsPromise(this, f);
-				if (result === value) return `${t}.${adopt ? 'catchAdopt' : 'catch'}(${this.rejectionHandler(f, adopt ? this.adoptedResult([f], result) : result)})`;
-				if (isUntyped(spelledType(result)) && !adopt) return `${t}.catchAny(${this.rejectionHandler(f, 'Any?')})`;
+				const optF = !ts.isArrowFunction(f) && !ts.isFunctionExpression(f) && !this.isAny(f) && (isNullable(this.typeOf(f)) || !!this.states.nullishHeld(f) || this.states.nullishRead(f) !== null);
+				const wrapOptR = (code: string, voidToNull = false) => {
+					const parts = functionTypeParts(this.typeOf(f).replace(/^JSNullish<(.*)>$/, '$1').replace(/^\((.*)\)\?$/, '$1'));
+					const call = parts?.params.length === 0 ? '__g()' : '__g(__r)';
+					return `{ __r: Any? -> val __g = ${code}; if (__g != null) ${voidToNull ? `{ ${call}; null }` : call} else throw JSException(__r) }`;
+				};
+				if (result === value) {
+					const h = this.rejectionHandler(f, adopt ? this.adoptedResult([f], result) : result);
+					return `${t}.${adopt ? 'catchAdopt' : 'catch'}(${optF ? wrapOptR(h) : h})`;
+				}
+				if (isUntyped(spelledType(result)) && !adopt) {
+					const h = this.rejectionHandler(f, 'Any?');
+					return `${t}.catchAny(${optF ? wrapOptR(h) : h})`;
+				}
 				// A promise of undefined passes undefined (`Promise<void>`'s catch giving `number | void`).
 				const passed = value === 'Unit' && isNullable(result) ? 'null' : '__value';
 				const pass = `{ __value: ${value} -> ${adopt ? `JSPromise.resolve<${result}>(${passed})` : passed} }`;
-				return `${t}.${adopt ? 'thenAdopt' : 'then'}<${result}>(${pass}, ${this.rejectionHandler(f, adopt ? this.adoptedResult([f], result) : result)})`;
+				const handlerResult = this.checker.getNonNullableType(this.checker.getTypeAtLocation(f)).getCallSignatures()[0]?.getReturnType();
+				const voidHandler = !adopt && !!handlerResult && !!(handlerResult.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) && isNullable(result);
+				const rawH = this.rejectionHandler(f, voidHandler ? 'Unit' : adopt ? this.adoptedResult([f], result) : result);
+				const handler = optF ? wrapOptR(rawH, voidHandler) : voidHandler ? `{ __reason: Any? -> (${rawH})(__reason); null }` : rawH;
+				return `${t}.${adopt ? 'thenAdopt' : 'then'}<${result}>(${pass}, ${handler})`;
 			}
 			case 'finally': {
 				const fn = this.fn(f, '() -> Unit');

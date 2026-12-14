@@ -149,7 +149,10 @@ export const callsMethods = {
 			const fn = this.expr(callee);
 			// A Java method read untyped (`window.getInsetsController?.()`): called as script calls it.
 			if (/^js(Java)?Get(Optional)?\(/.test(fn)) return this.fromAnyCode(`${RT.jsCallOptional}(${fn}${this.untypedArgs(e)})`, this.typeOf(e), true);
-			return `${fn}?.invoke(${this.args(e).join(', ')})`;
+			const optArgs = this.args(e);
+			const fnParts = functionTypeParts((this.declaredTypeOf(callee) ?? this.typeOf(callee)).replace(/^JSNullish<(.*)>$/, '$1').replace(/^\((.*)\)\?$/, '$1'));
+			for (let k = optArgs.length; fnParts && k < fnParts.params.length; k++) optArgs.push(fnParts.params[k] === 'Unit' ? 'Unit' : fnParts.params[k].startsWith('JSNullish<') ? 'JSNullish.Undefined' : 'null');
+			return `${fn}?.invoke(${optArgs.join(', ')})`;
 		}
 		// A function taking an implicit `this`, called plainly: undefined is its `this`.
 		const implicitCallee = ts.isIdentifier(callee) ? this.resolve(callee)?.declarations?.find((d) => this.implicitThis(d)) : undefined;

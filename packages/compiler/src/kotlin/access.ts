@@ -156,9 +156,10 @@ export const accessMethods = {
 		}
 		// `object.constructor`, the class of the instance.
 		if (name === 'constructor' && !this.isAny(target) && this.checker.getSymbolAtLocation(e.name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile)) {
-			const primCtor = ({ String: 'jsStringConstructor', Double: 'jsNumberConstructor', Boolean: 'jsBooleanConstructor' } as Record<string, string>)[this.typeOf(target)];
-			if (primCtor) return primCtor;
+			const primCtor = ({ String: 'jsStringConstructor', Double: 'jsNumberConstructor', Boolean: 'jsBooleanConstructor' } as Record<string, string>)[this.typeOf(target).replace(/\?$/, '')];
+			if (primCtor) return e.questionDotToken ? `(${this.expr(target)})?.let { ${primCtor} }` : primCtor;
 			const code = this.expr(target);
+			if (e.questionDotToken) return `${code}?.javaClass`;
 			return `${this.typeOf(target).endsWith('?') || this.isAsserted(code) ? this.present(code, name, target) : code}.javaClass`;
 		}
 		// A constructor's name: the library's error classes by their JavaScript names, a class held as a value by its own.
@@ -169,7 +170,11 @@ export const accessMethods = {
 			if (callable !== null) return kotlinString(callable);
 			if (ts.isIdentifier(target) && ERRORS[target.text] && isLibDeclaration(this.resolve(target)?.declarations?.[0])) return kotlinString(target.text);
 			const ctor = ts.isPropertyAccessExpression(target) && target.name.text === 'constructor' && !this.isAny(target.expression) && !!this.checker.getSymbolAtLocation(target.name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile);
-			if (ctor || this.typeOf(target).replace(/\?$/, '').startsWith('Class<')) return `${RT.jsConstructorName}(${this.expr(target)})`;
+			if (ctor || this.typeOf(target).replace(/\?$/, '').startsWith('Class<')) {
+				const targetCode = this.expr(target);
+				if (ts.isOptionalChain(e)) return `(${targetCode})?.let { ${RT.jsConstructorName}(it) }`;
+				return `${RT.jsConstructorName}(${targetCode})`;
+			}
 			const targetT = this.typeOf(target).replace(/^\((.*)\)\?$/, '$1');
 			if (!e.questionDotToken && isFunctionType(targetT)) return '""';
 		}

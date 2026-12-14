@@ -35,6 +35,7 @@
 		"2363-generic-union-type-parameter",
 		"2447-map-union-for-of-and-symbol-has-key",
 		"2448-prototype-invalidation-and-symbol-has-key",
-		"2449-test262-regression-guards"
+		"2449-test262-regression-guards",
+		"2450-jolt-issues-93-to-101"
 	]
 }

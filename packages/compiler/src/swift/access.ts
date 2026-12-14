@@ -146,11 +146,18 @@ export const accessMethods = {
 		}
 		if (name === 'prototype' && this.library && this.typeOf(target).endsWith('.Type')) return `JSPrototypes.of(${this.expr(target)})`;
 		// `value.constructor`: its class, which script tests for static members.
-		if (name === 'constructor' && (this.library || this.checker.getSymbolAtLocation(e.name)?.declarations?.every((d) => isLibDeclaration(d))) && !isWriteTarget(e) && !(ts.isPropertyAccessExpression(e.parent) && e.parent.expression === e && e.parent.name.text === 'name')) return `${RT.jsConstructor}(${this.coerce(target, 'Any?')})`;
+		if (name === 'constructor' && (this.library || this.checker.getSymbolAtLocation(e.name)?.declarations?.every((d) => isLibDeclaration(d))) && !isWriteTarget(e)) return `${RT.jsConstructor}(${this.coerce(target, 'Any?')})`;
 		// `TypeError.name`, `Number.name`: the built-in's own name.
 		if (name === 'name' && ts.isIdentifier(target) && (errorClassName(target.text) || ['Number', 'String', 'Boolean'].includes(target.text)) && isLibDeclaration(this.resolve(target)?.declarations?.[0])) return swiftString(target.text);
 		// `value.constructor.name`: its class's name.
-		if (name === 'name' && ts.isPropertyAccessExpression(target) && target.name.text === 'constructor' && !isWriteTarget(e)) return `${RT.jsConstructorName}(${this.coerce(target.expression, 'Any?')})`;
+		if (name === 'name' && ts.isPropertyAccessExpression(target) && target.name.text === 'constructor' && !isWriteTarget(e)) {
+			const base = this.coerce(target.expression, 'Any?');
+			if (ts.isOptionalChain(e)) {
+				if (this.optionalReads.has(e)) this.optionalReads.set(e, true);
+				return `({ (__v: Any?) -> String? in ${RT.jsIsNullish}(__v) ? nil : ${RT.jsConstructorName}(__v) }(${base}))`;
+			}
+			return `${RT.jsConstructorName}(${base})`;
+		}
 		if (ts.isIdentifier(target) && isLibGlobal(this, target)) {
 			const constant = LIB_CONSTANTS[`${target.text}.${name}`];
 			if (constant) return constant;

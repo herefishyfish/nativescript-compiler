@@ -606,12 +606,13 @@ fun jsConstructorName(v: Any?): String = when (v) {
 }
 
 /** A class's name as JavaScript gives a constructor's: the library's error classes by their JavaScript names. */
-fun jsConstructorName(c: Class<*>): String = when (c) {
-    JSError::class.java -> "Error"
-    JSTypeError::class.java -> "TypeError"
-    JSRangeError::class.java -> "RangeError"
-    JSSyntaxError::class.java -> "SyntaxError"
-    JSReferenceError::class.java -> "ReferenceError"
-    JSAggregateError::class.java -> "AggregateError"
+fun jsConstructorName(c: Class<*>): String = when {
+    c == JSError::class.java -> "Error"
+    c == JSTypeError::class.java -> "TypeError"
+    c == JSRangeError::class.java -> "RangeError"
+    c == JSSyntaxError::class.java -> "SyntaxError"
+    c == JSReferenceError::class.java -> "ReferenceError"
+    c == JSAggregateError::class.java -> "AggregateError"
+    Function::class.java.isAssignableFrom(c) || JSFunction::class.java.isAssignableFrom(c) -> "Function"
     else -> c.getAnnotation(JSClassName::class.java)?.name ?: c.simpleName
 }

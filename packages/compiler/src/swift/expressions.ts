@@ -149,8 +149,10 @@ export const expressionsMethods = {
 			const declared = this.declaredTypeOf(a.left) ?? this.typeOf(a.left);
 			const t = this.lenientRef(declared) !== declared ? optionalType(declared) : declared;
 			const exprType = this.typeOf(a);
-			const unwrapAssigned = this.canUnwrapAssignedValue(a, t, exprType);
-			const rt = (isUntyped(spelledType(t)) || unwrapAssigned) && !isUntyped(spelledType(exprType)) && exprType !== 'Void' ? exprType : t;
+			const bareRight = ts.skipOuterExpressions(a.right, ts.OuterExpressionKinds.Parentheses);
+			const emptyColAssign = ts.isNewExpression(bareRight) && ts.isIdentifier(bareRight.expression) && ['Map', 'Set'].includes(bareRight.expression.text) && !bareRight.arguments?.length && /^JS(?:Map|Set)<.+>\?$/.test(t);
+			const unwrapAssigned = emptyColAssign || this.canUnwrapAssignedValue(a, t, exprType);
+			const rt = emptyColAssign ? t.slice(0, -1) : (isUntyped(spelledType(t)) || unwrapAssigned) && !isUntyped(spelledType(exprType)) && exprType !== 'Void' ? exprType : t;
 			const retType = !unwrapAssigned && this.lenientRef(rt) !== rt ? optionalType(rt) : rt;
 			const tp = this.tryPrefix(a);
 			const write = this.binary(a);

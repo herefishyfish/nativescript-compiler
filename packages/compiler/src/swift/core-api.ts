@@ -507,7 +507,12 @@ export class CoreAPI extends KitTypes {
 		const c = this.t.checker;
 		const type = c.getNonNullableType(c.getTypeAtLocation(e.expression));
 		if (this.t.type(type, e.expression) !== 'EventData') return false;
-		return !kitMember(this.index, 'EventData', e.name.text);
+		return !this.hasEventMember(e.name.text);
+	}
+
+	/** Whether the kit's `EventData` class declares `name` as a stored Swift property. */
+	hasEventMember(name: string): boolean {
+		return !!kitMember(this.index, 'EventData', name);
 	}
 
 	/** A call of a kit method, or a `new` of a kit class, that the kit declares `throws` (the kit generated from core throws as script does). */

@@ -793,7 +793,36 @@ export const builtinMethods = {
 					const call = this.marks.tryCode(`(${onFulfilled})(${ignores || (f as ts.ArrowFunction).parameters.length ? '__v' : ''})`);
 					return `${t}.thenAdopt({ (__v: ${value}) throws -> JSPromise<${resPromise}> in let __r: Any? = ${call}; return ${RT.jsPromiseOf}(__r) { ${resPromise === 'Void' ? '_ in ()' : this.presentFromAny('$0', resPromise)} } })`;
 				}
-				return `${t}.${adopt ? 'thenAdopt' : 'then'}(${[onFulfilled, hasRejected && this.rejectionHandler(g, f && !nullFulfilled && (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) ? this.returnTypeOf(f) : nullFulfilled ? value : undefined)].filter(Boolean).join(', ')})`;
+				const optCallback = (node: ts.Expression | undefined) => !!node && !isNullish(node) && !ts.isArrowFunction(node) && !ts.isFunctionExpression(node) && (this.isAny(node) ? !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null : this.typeOf(node).endsWith('?') || !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null);
+				if (optCallback(f)) {
+					const res = this.typeOf(e).replace(/[?!]$/, '').replace(/^JSPromise<(.*)>$/, '$1') || 'Any?';
+					const retT = adopt ? `JSPromise<${res}>` : res;
+					const passVal = res === value ? '__v' : isUntyped(spelledType(res)) ? (value === 'Void' ? 'nil' : this.convert('__v', value, 'Any?')) : this.fromAnyCode('__v', res, true);
+					const pass = adopt ? `JSPromise<${res}>.resolve(${passVal})` : passVal;
+					if (this.isAny(f!)) {
+						const rawF = this.expr(f!);
+						const call = value === 'Void' ? `try ${RT.jsCall}(__f)` : `try ${RT.jsCall}(__f, __v)`;
+						const done = isUntyped(spelledType(retT)) ? call : this.fromAnyCode(call, retT, true);
+						onFulfilled = `{ (${value === 'Void' ? '_: Void' : `__v: ${value}`}) throws -> ${retT} in let __f: Any? = ${rawF}; if !${RT.jsIsNullish}(__f) { return ${done} }; return ${pass} }`;
+					} else {
+						const call = this.marks.tryCode(`__f(${value === 'Void' ? '' : '__v'})`);
+						onFulfilled = `{ (${value === 'Void' ? '_: Void' : `__v: ${value}`}) throws -> ${retT} in if let __f = ${onFulfilled} { return ${call} }; return ${pass} }`;
+					}
+				}
+				let onRejected = hasRejected ? this.rejectionHandler(g, f && !nullFulfilled && (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) ? this.returnTypeOf(f) : nullFulfilled ? value : undefined) : undefined;
+				if (hasRejected && optCallback(g)) {
+					const res = this.typeOf(e).replace(/[?!]$/, '').replace(/^JSPromise<(.*)>$/, '$1') || 'Any?';
+					const retT = adopt ? `JSPromise<${res}>` : res;
+					if (this.isAny(g!)) {
+						const rawG = this.expr(g!);
+						const call = `try ${RT.jsCall}(__g, __r)`;
+						const done = isUntyped(spelledType(retT)) ? call : this.fromAnyCode(call, retT, true);
+						onRejected = `{ (__r: Any?) throws -> ${retT} in let __g: Any? = ${rawG}; if !${RT.jsIsNullish}(__g) { return ${done} }; throw JSException(__r) }`;
+					} else {
+						onRejected = `{ (__r: Any?) throws -> ${retT} in if let __g = ${onRejected} { return try __g(__r) }; throw JSException(__r) }`;
+					}
+				}
+				return `${t}.${adopt ? 'thenAdopt' : 'then'}(${[onFulfilled, onRejected].filter(Boolean).join(', ')})`;
 			}
 			case 'catch': {
 				// `promise.catch()` with no handler (or null/undefined) passes the promise through unchanged.

@@ -530,7 +530,7 @@ export const operatorsMethods = {
 			return `${maybe} ${negate ? '!=' : '=='} nil`;
 		}
 		// A member of an untyped object compared with null or undefined: the value as read, before any conversion to the declared type.
-		const untypedRead = (x: ts.Expression) => (ts.isElementAccessExpression(x) || (ts.isPropertyAccessExpression(x) && !this.namespaceMember(x))) && this.isAny(x.expression) && !this.isAny(x);
+		const untypedRead = (x: ts.Expression) => (ts.isElementAccessExpression(x) || (ts.isPropertyAccessExpression(x) && !this.namespaceMember(x) && !(x.name.text === 'name' && ts.isPropertyAccessExpression(x.expression) && x.expression.name.text === 'constructor'))) && this.isAny(x.expression) && !this.isAny(x);
 		const raw = (x: ts.Expression) => {
 			if (!untypedRead(x)) return this.observe(x);
 			const target = (x as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression;

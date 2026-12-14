@@ -183,7 +183,9 @@ export const assignmentMethods = {
 		}
 		if (ts.isPropertyAccessExpression(left) && !this.library && !staticOwn && (['Any?', 'Nothing'].includes(this.typeOf(left.expression)) || this.declaredTypeOf(left.expression) === 'Any?') && !this.isExpando(left)) return `${RT.jsSet}(${this.expr(left.expression)}, ${kotlinString(left.name.text)}, ${this.untypedCallable(right)})`;
 		// A method of a class replaced on an instance (`image.requestLayout = () => …`): set by name, which the class's own calls do not see.
-		if (ts.isPropertyAccessExpression(left) && !this.library && (this.checker.getSymbolAtLocation(left.name)?.flags ?? 0) & ts.SymbolFlags.Method && !this.isPrototypeRef(left.expression)) return `${RT.jsSet}(${this.expr(left.expression)}, ${kotlinString(left.name.text)}, ${this.untypedCallable(right)})`;
+		const leftSym = ts.isPropertyAccessExpression(left) ? this.checker.getSymbolAtLocation(left.name) : undefined;
+		const isInstanceMethodWrite = !!leftSym && (!!(leftSym.flags & ts.SymbolFlags.Method) || (!!leftSym.declarations?.length && leftSym.declarations.every((d) => ts.isMethodDeclaration(d) || ts.isMethodSignature(d))));
+		if (ts.isPropertyAccessExpression(left) && !this.library && isInstanceMethodWrite && !this.isPrototypeRef(left.expression)) return `${RT.jsSet}(${this.expr(left.expression)}, ${kotlinString(left.name.text)}, ${this.untypedCallable(right)})`;
 		if (ts.isPropertyAccessExpression(left)) {
 			const special = this.core?.assign(left, right) ?? this.native?.assign(left, right);
 			if (special) return special;

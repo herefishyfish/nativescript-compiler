@@ -191,6 +191,12 @@ export const nativeMembersMethods = {
 		}
 		return null;
 	},
+
+	destructuredField(this: AndroidNativeAPI, type: ts.Type, name: string, value: string): string | null {
+		const classes = this.classesOf(type);
+		const f = classes ? this.field(classes, name, false) : null;
+		return f ? this.fromJava(`${value}.${ident(name)}`, f.descriptor, !!f.nullable) : null;
+	},
 	/** Whether script reads a member `name` anywhere: `x.name`, `x['name']`, `{ name }` read from a value. */
 	calledByName(this: AndroidNativeAPI, name: string): boolean {
 		if (!this.namesRead) {

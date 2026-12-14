@@ -413,7 +413,8 @@ export const declarationsMethods = {
 				const record = /^JSRecord<(.*)>$/.exec(this.typeOf(name).replace(/\?$/, ''));
 				const defined = definedField(this.states, () => this.shapeFacts(), name, key);
 				const heldNullish = ts.isIdentifier(el.name) && (this.states.nullishHeld(el) || this.states.nullish().held.has(el));
-				read = heldNullish ? this.fromAny(`${RT.jsGet}(${value}, ${kotlinString(key)})`, t) : meets === 'keyed' ? `${RT.jsField}(${value}, ${kotlinString(key)})` : this.isAny(name) || isUntyped(spelledType(type)) ? `${RT.jsGet}(${value}, ${kotlinString(key)})` : defined ? this.fromAnyCode(`${RT.jsGet}(${value}, ${kotlinString(key)})`, this.typeOf(defined.name!), true) : record ? this.undefinedAs(`${value}[${kotlinString(key)}]`, ts.isIdentifier(el.name) ? this.typeOf(el.name) : record[1]) : `${value}.${ident(key)}`;
+				const nativeRead = !heldNullish && meets !== 'keyed' && !this.isAny(name) && !isUntyped(spelledType(type)) && !defined && !record ? (this.native?.destructuredField?.(source, key, value) ?? null) : null;
+				read = heldNullish ? this.fromAny(`${RT.jsGet}(${value}, ${kotlinString(key)})`, t) : meets === 'keyed' ? `${RT.jsField}(${value}, ${kotlinString(key)})` : this.isAny(name) || isUntyped(spelledType(type)) ? `${RT.jsGet}(${value}, ${kotlinString(key)})` : defined ? this.fromAnyCode(`${RT.jsGet}(${value}, ${kotlinString(key)})`, this.typeOf(defined.name!), true) : record ? this.undefinedAs(`${value}[${kotlinString(key)}]`, ts.isIdentifier(el.name) ? this.typeOf(el.name) : record[1]) : (nativeRead ?? `${value}.${ident(key)}`);
 				// Lenient code: a field Kotlin declares nullable (optional, or left unset) binds as its type reads undefined.
 				const field = !heldNullish && !this.isAny(name) && !record ? this.checker.getTypeAtLocation(name).getProperty(key) : undefined;
 				const fd = field?.valueDeclaration;

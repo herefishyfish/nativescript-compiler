@@ -272,6 +272,8 @@ export const typeFactsMethods = {
 			const iface = (this.appInterfaces ??= this.appInterfaceList()).find((i) => i.name === recvName);
 			const ifaceProp = iface?.type.getProperty(e.name.text);
 			if (ifaceProp && ifaceProp.flags & ts.SymbolFlags.Optional) return optionalType(t);
+			const shapeField = this.shapes.named(recvName)?.fields.find((f) => f.name === e.name.text);
+			if (shapeField && isOptional(shapeField.type)) return shapeField.type;
 		}
 		const cls = ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword ? ts.findAncestor(e, ts.isClassLike) : undefined;
 		const ownProp = ts.isPropertyDeclaration(decl) ? decl : cls?.members.find((m): m is ts.PropertyDeclaration => ts.isPropertyDeclaration(m) && !isStatic(m) && ts.isIdentifier(m.name) && m.name.text === (e as ts.PropertyAccessExpression).name.text);

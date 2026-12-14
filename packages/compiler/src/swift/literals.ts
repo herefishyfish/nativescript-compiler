@@ -13,9 +13,19 @@ import { arrayUnionArms, heldOf, isKit, isUntyped, spelledType } from '../semant
 export const literalsMethods = {
 	array(this: Translator, e: ts.ArrayLiteralExpression, want?: string): string {
 		// `[]` alone is never[]; its element type comes from where it goes.
+		// `{ … } satisfies T` keeps its own type, and so do the literals in it: the satisfied type only checks them.
+		let up: ts.Node = e;
+		while (
+			(ts.isPropertyAssignment(up.parent) && ts.isObjectLiteralExpression(up.parent.parent)) ||
+			ts.isArrayLiteralExpression(up.parent) ||
+			ts.isParenthesizedExpression(up.parent)
+		) {
+			up = ts.isPropertyAssignment(up.parent) ? up.parent.parent : up.parent;
+		}
+		const satisfying = ts.isSatisfiesExpression(up.parent) && up.parent.expression === up;
 		// A binding pattern's contextual type is its own (`[any]` for `[a]`), not the value's.
 		const patterned = (ts.isVariableDeclaration(e.parent) || ts.isBindingElement(e.parent) || ts.isParameter(e.parent)) && e.parent.initializer === e && ts.isArrayBindingPattern(e.parent.name);
-		const context = patterned ? undefined : this.checker.getContextualType(e);
+		const context = patterned ? undefined : satisfying ? (up === e ? (this.checker.getContextualType(e.parent as ts.SatisfiesExpression) ?? undefined) : undefined) : this.checker.getContextualType(e);
 		let t = want ?? this.typeOf(e);
 		let contextArray = false;
 		if (!want && context && !(context.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter))) {
@@ -133,7 +143,13 @@ export const literalsMethods = {
 		const destructured = (ts.isVariableDeclaration(e.parent) || ts.isParameter(e.parent) || ts.isBindingElement(e.parent)) && e.parent.initializer === e && !ts.isIdentifier(e.parent.name);
 		// `{ … } satisfies T` keeps its own type, and so do the literals in it: the satisfied type only checks them.
 		let up: ts.Node = e;
-		while (ts.isObjectLiteralExpression(up) && ts.isPropertyAssignment(up.parent) && ts.isObjectLiteralExpression(up.parent.parent)) up = up.parent.parent;
+		while (
+			(ts.isPropertyAssignment(up.parent) && ts.isObjectLiteralExpression(up.parent.parent)) ||
+			ts.isArrayLiteralExpression(up.parent) ||
+			ts.isParenthesizedExpression(up.parent)
+		) {
+			up = ts.isPropertyAssignment(up.parent) ? up.parent.parent : up.parent;
+		}
 		const satisfying = ts.isSatisfiesExpression(up.parent) && up.parent.expression === up;
 		const contextual = withoutThenables(destructured || spreadOperand(e) ? undefined : satisfying ? (up === e ? (this.checker.getContextualType(e.parent as ts.SatisfiesExpression) ?? undefined) : undefined) : (evolvingElementContext(e, this.checker, this.holeless) ?? contextualLiteralType(e, this.checker) ?? this.checker.getContextualType(e)));
 		const concreteReturn = isConcreteObjectReturn(e, this.returnType);
