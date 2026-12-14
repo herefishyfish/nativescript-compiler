@@ -55,6 +55,8 @@ export interface AsyncSyntax {
 	fnType(params: string[], ret: string): string;
 	/** `let name: type = value` (no type: inferred). */
 	constant(name: string, type: string | null, value: string): string;
+	/** Evaluates `value` into `name` in a nested scope, handing `body` an expression that reads it (safe across isolation hops in Swift). */
+	holdValue(name: string, type: string | null, value: string, body: (ref: string) => string): string;
 	/** A closure whose body's errors go to `onError`; `return` leaves it. */
 	closure(params: [string, string][], body: string[], onError: string, indent: string): string;
 	/** A closure of one statement, optionally taking one parameter. */
@@ -195,7 +197,11 @@ export class AsyncLowering {
 	 */
 	closingReturns(ctx: AsyncCtx, close: (then: string) => string): AsyncCtx['ret'] {
 		const x = this.s;
-		return (v, p) => (v === null ? close(ctx.ret(null, false)) : `${x.scopeOpen} ${x.constant('__value', null, v)}; ${close(ctx.ret('__value', p))} }`);
+		return (v, p) => {
+			if (v === null) return close(ctx.ret(null, false));
+			const held = this.t.fresh('__value');
+			return x.holdValue(held, p ? null : ctx.result, v, (ref) => close(ctx.ret(ref, p)));
+		};
 	}
 
 	/** The body (inside the braces) of an async function returning a promise of `result`. */
@@ -690,7 +696,11 @@ export class AsyncLowering {
 				...ctx,
 				onError: err,
 				next: through(ctx.next ?? ctx.ret(null, false)),
-				ret: (v, p) => (v === null ? through(ctx.ret(null, false)) : `${x.scopeOpen} ${x.constant('__value', null, v)}; ${through(ctx.ret('__value', p))} }`),
+				ret: (v, p) => {
+					if (v === null) return through(ctx.ret(null, false));
+					const held = t.fresh('__value');
+					return x.holdValue(held, p ? null : ctx.result, v, (ref) => through(ctx.ret(ref, p)));
+				},
 				brk: ctx.brk && through(ctx.brk),
 				cont: ctx.cont && through(ctx.cont),
 			};

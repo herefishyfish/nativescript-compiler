@@ -323,6 +323,7 @@ export const KOTLIN_SYNTAX: Omit<AsyncSyntax, 'unwrap'> = {
 	untypedType: 'Any?',
 	fnType: (params, ret) => `(${params.join(', ')}) -> ${ret}`,
 	constant: (name, type, value) => `val ${name}${type ? `: ${type}` : ''} = ${value}`,
+	holdValue: (name, _type, value, body) => `kotlin.run { val ${name} = ${value}; ${body(name)} }`,
 	closure: (params, body, onError, i) => {
 		const list = params.map(([n, t]) => `${n}: ${t}`).join(', ');
 		const deeper = body.map((l) => '    ' + l);

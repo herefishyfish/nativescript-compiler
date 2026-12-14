@@ -276,6 +276,8 @@ jobs:
           npm ci --prefix packages/compiler/tests --no-audit --no-fund
 
       - name: Run compiler release checks (Swift + Kotlin)
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: node packages/compiler/tests/release-checks/run.ts
 
       - name: Run native platform-file resolution check

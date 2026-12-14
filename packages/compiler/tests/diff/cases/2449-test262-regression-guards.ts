@@ -70,6 +70,20 @@ let { ...restObj } = {
 };
 console.log('rest-getter:', getterCount, restObj.v);
 
+// Nested array-rest destructuring with default initializer in generator & async generator parameters.
+const dstrValues = [2, 1, 3];
+let dstrInitCount = 0;
+let dstrCallCount = 0;
+function* genDefaultRest([[...x] = (function (): any { dstrInitCount += 1; })()] = [dstrValues]) {
+	console.log('gen-dflt-rest:', Array.isArray(x), x.length, x[0], x[1], x[2], dstrInitCount);
+	dstrCallCount += 1;
+}
+genDefaultRest().next();
+async function* asyncGenDefaultRest([[...x] = (function (): any { dstrInitCount += 1; })()] = [dstrValues]) {
+	console.log('async-gen-dflt-rest:', Array.isArray(x), x.length, x[0], x[1], x[2], dstrInitCount);
+	dstrCallCount += 1;
+}
+
 // await Promise.reject + async generator destructuring.
 async function checkAsync() {
 	let caught = '';
@@ -79,6 +93,7 @@ async function checkAsync() {
 		caught = String(e);
 	}
 	const r = await (asyncGenFn([2, 3, 4]) as AsyncGenerator<number>).next();
-	console.log('async:', caught, r.value);
+	await asyncGenDefaultRest().next();
+	console.log('async:', caught, r.value, dstrCallCount);
 }
 checkAsync();

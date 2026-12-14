@@ -7,9 +7,9 @@ import Foundation
 // `JSCarried`: the sending thread has either handed it off or waits until the job ends.
 
 /// A value a job carries to the main thread: unchecked, as the sending thread has handed it off or waits until the job ends.
-@usableFromInline nonisolated struct JSCarried<T>: @unchecked Sendable {
-    @usableFromInline let value: T
-    @usableFromInline init(_ value: T) { self.value = value }
+public nonisolated struct JSCarried<T>: @unchecked Sendable {
+    public let value: T
+    @inlinable public init(_ value: T) { self.value = value }
 }
 
 /// Whether the calling thread is not script's.

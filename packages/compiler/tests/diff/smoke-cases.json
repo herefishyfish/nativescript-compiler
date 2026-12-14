@@ -2,6 +2,7 @@
 	"$comment": "Curated fast differential smoke set for PR CI (`node tests/diff/run.ts --set smoke`): covers lenient/library/plugin optional chains & calls, JSNullish slots, shapes/protocols/stand-ins, Object.defineProperty/Error key order, symbol keys, and foundational JS runtime semantics.",
 	"cases": [
 		"10-modules",
+		"12-async-control",
 		"15-idioms",
 		"20-object-model",
 		"30-lenient",

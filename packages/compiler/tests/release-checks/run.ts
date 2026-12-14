@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createProgram } from '../../src/program/program.ts';
+import { clearBuildCaches } from '../../src/program/build-caches.ts';
 import { preflight } from '../../src/driver/preflight.ts';
 import { allRefusals, ISSUES_URL, refusalOf, REPORT_HEADER, refusalReport, type RefusalId } from '../../src/semantics/refusals.ts';
 import { satisfies } from '../../src/driver/contract.ts';
@@ -152,6 +153,7 @@ const ranges: [string, string, boolean][] = [
 for (const [v, r, want] of ranges) check(satisfies(v, r) === want, `satisfies(${v}, ${r}) is ${want}`);
 
 // ---- Kotlin diagnostics ----
+(() => {
 const project = mkdtempSync(join(tmpdir(), 'ns-release-checks-'));
 try {
   writeFileSync(join(project, 'source-lines.json'), JSON.stringify({ package: 'org.example.app', files: { 'Home.kt': [[1, '', 0], [10, '/app/src/home.ts', 7], [20, '/app/src/home.ts', 12]] } }));
@@ -168,6 +170,7 @@ try {
 } finally {
   rmSync(project, { recursive: true, force: true });
 }
+})();
 
 // ---- Android crash reports: R8's mapping composed with the line tables ----
 (() => {
@@ -1026,7 +1029,7 @@ try {
 })();
 
 // ---- A module variable a directory's typings declare (`ui/core/view/index.d.ts`) and one of its modules defines ----
-{
+(() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-directory-member-'));
   try {
     const file = join(dir, 'enabled.ts');
@@ -1037,11 +1040,12 @@ try {
     check(!swift.errors!.length && code.includes('Core_ui_core_view_view_common.isEnabledProperty'), `a variable ui/core/view's typings declare is view-common's in the kit${swift.errors!.length || !code.includes('Core_ui_core_view_view_common') ? `: ${swift.errors!.join(' ') || code.split('\n').find((l) => l.includes('isEnabledProperty'))}` : ''}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
-}
+})();
 
 // ---- Core members a kit class leaves to each object; a kit method called past its overrides ----
-{
+(() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-own-members-'));
   try {
     const file = join(dir, 'custom.ts');
@@ -1086,11 +1090,12 @@ export class Plot extends View {
     check(/this\.addEventListener__Observable\(name, /.test(ktCode) && /this\.removeEventListener__Observable\(name, /.test(ktCode), "Observable.prototype.m.call(this, …) in a view calls Observable's own m, past View's override (Kotlin)");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
-}
+})();
 
 // ---- A constant object core exports (`Dialogs`, `Device`), called and read through ----
-{
+(() => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-held-object-'));
   try {
     const file = join(dir, 'agenda.ts');
@@ -1118,8 +1123,9 @@ export async function raise(): Promise<string> {
       `a function or value of an object core exports is the kit's own (Kotlin)${kotlin.errors!.length ? `: ${kotlin.errors![0]}` : ''}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
-}
+})();
 
 // ---- Core's result interfaces (`PromptResult`, `Size`): the kit's classes, read by member ----
 (() => {
@@ -1649,18 +1655,20 @@ fun main() {
     check(tamperedCaught, 'verify still rejects genuine behavioral differences');
 
     // 4. ShorthandPropertyAssignment closed-world reachability (`export const ops = { helper }`).
-    const reachDir = join(dir, 'reach');
-    mkdirSync(reachDir, { recursive: true });
-    const reachPlug = join(reachDir, 'plug.ts');
-    const reachApp = join(reachDir, 'app.ts');
-    writeFileSync(reachPlug, 'function helper(x: number): number { return x + 1; }\nfunction unused(): number { return 0; }\nexport const ops = { helper };\n');
-    writeFileSync(reachApp, "import { ops } from './plug';\nexport const out = ops.helper(5);\n");
-    const rp = createProgram([reachApp], new Map(), 'ios', modulesDir);
-    const reach = reachability(rp.program, rp.resolved, [reachApp], new Set([reachPlug]), 'ios');
-    const plugSf = rp.program.getSourceFile(reachPlug)!;
-    const helperDecl = plugSf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === 'helper')!;
-    const unusedDecl = plugSf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === 'unused')!;
-    check(reach.keeps(helperDecl) && !reach.keeps(unusedDecl), 'reachability retains functions referenced via ShorthandPropertyAssignment and drops unreferenced ones');
+    (() => {
+      const reachDir = join(dir, 'reach');
+      mkdirSync(reachDir, { recursive: true });
+      const reachPlug = join(reachDir, 'plug.ts');
+      const reachApp = join(reachDir, 'app.ts');
+      writeFileSync(reachPlug, 'function helper(x: number): number { return x + 1; }\nfunction unused(): number { return 0; }\nexport const ops = { helper };\n');
+      writeFileSync(reachApp, "import { ops } from './plug';\nexport const out = ops.helper(5);\n");
+      const rp = createProgram([reachApp], new Map(), 'ios', modulesDir);
+      const reach = reachability(rp.program, rp.resolved, [reachApp], new Set([reachPlug]), 'ios');
+      const plugSf = rp.program.getSourceFile(reachPlug)!;
+      const helperDecl = plugSf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === 'helper')!;
+      const unusedDecl = plugSf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === 'unused')!;
+      check(reach.keeps(helperDecl) && !reach.keeps(unusedDecl), 'reachability retains functions referenced via ShorthandPropertyAssignment and drops unreferenced ones');
+    })();
 
     // 5. Feature-detection dead-branch folding (preflight + Swift & Kotlin) and runtime/translator hardening.
     const featureFile = join(dir, 'hardening.ts');
@@ -1698,22 +1706,22 @@ export function testAll(): string {
 }
 console.log(testAll());
 `);
-    for (const platform of ['ios', 'android'] as const) {
+    for (const platform of ['ios', 'android'] as const) (() => {
       const fp = createProgram([featureFile], new Map(), platform, modulesDir);
       const findings = preflight(fp.checker, fp.files);
       check(findings.length === 0, `preflight folds guarded FinalizationRegistry feature probe without errors (${platform}${findings.length ? `: ${findings[0].what}` : ''})`);
-    }
+    })();
     // Verify recursive type does not stack-overflow AndroidNativeAPI.classesOf.
-    {
+    (() => {
       const ap = createProgram([featureFile], new Map(), 'android', modulesDir);
       const at = new Translator(ap.checker, new Map(), ap.files, { appModule: 'org.example.app', native: (t) => new AndroidNativeAPI(t, androidClassPath(null, { archives: [], dependencies: [] })) });
       let ok = true;
       try { translateKotlinModules(at, ap.program, [featureFile]); } catch (e) { ok = false; console.log('    android err:', String(e).slice(0, 300)); }
       check(ok, 'recursive TS types + feature probes + lib function values + Symbol.dispose translate cleanly with AndroidNativeAPI');
-    }
+    })();
     // Compile & run on BOTH Swift and Kotlin runtimes and check exact output matches Node!
     const expectedLine = '7|7|AbortError|oops|AB|true|true|false|true|0|true';
-    {
+    (() => {
       let swGot = '';
       try {
         buildSwiftRuntime(nativeBuild, '-Onone');
@@ -1726,8 +1734,8 @@ console.log(testAll());
         swGot = (e as Error).message.split('\n')[0];
       }
       check(swGot === expectedLine, `hardening suite (feature probes, lib fn values, $, DOMException, catch(), Symbol.dispose) compiles & runs identically (Swift${swGot === expectedLine ? '' : `: ${swGot.slice(0, 300)}`})`);
-    }
-    {
+    })();
+    (() => {
       let ktGot = '';
       try {
         const out = join(dir, 'kotlin-hardening');
@@ -1740,9 +1748,10 @@ console.log(testAll());
         ktGot = (e as Error).message.split('\n')[0];
       }
       check(ktGot === expectedLine, `hardening suite (feature probes, lib fn values, $, DOMException, catch(), Symbol.dispose) compiles & runs identically (Kotlin${ktGot === expectedLine ? '' : `: ${ktGot.slice(0, 300)}`})`);
-    }
+    })();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
 })();
 
@@ -1945,13 +1954,15 @@ await (async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ns-release-checks-issues-'));
   try {
     // #1: gradlew.bat shipped alongside gradlew & virtual path backslash normalization in createProgram.
-    const pkgJson = JSON.parse(readFileSync(join(here, '../../package.json'), 'utf8'));
-    check(existsSync(join(KIT_ANDROID, 'gradlew.bat')) && pkgJson.files.includes('kit-android/gradlew.bat'), '#1: kit-android ships gradlew.bat and lists it in package.json files');
-    const winRoot = join(dir, 'win.release.ts');
-    const winVirtual = new Map([[winRoot.replace(/\//g, '\\'), 'export const winVal: number = 7;\n']]);
-    const winProg = createProgram([winRoot], winVirtual, 'android', modulesDir);
-    const winDiag = ts.getPreEmitDiagnostics(winProg.program, winProg.program.getSourceFile(winRoot));
-    check(winDiag.length === 0 && !!winProg.program.getSourceFile(winRoot), '#1: createProgram resolves virtual .release.ts files when keyed with Windows backslashes');
+    (() => {
+      const pkgJson = JSON.parse(readFileSync(join(here, '../../package.json'), 'utf8'));
+      check(existsSync(join(KIT_ANDROID, 'gradlew.bat')) && pkgJson.files.includes('kit-android/gradlew.bat'), '#1: kit-android ships gradlew.bat and lists it in package.json files');
+      const winRoot = join(dir, 'win.release.ts');
+      const winVirtual = new Map([[winRoot.replace(/\//g, '\\'), 'export const winVal: number = 7;\n']]);
+      const winProg = createProgram([winRoot], winVirtual, 'android', modulesDir);
+      const winDiag = ts.getPreEmitDiagnostics(winProg.program, winProg.program.getSourceFile(winRoot));
+      check(winDiag.length === 0 && !!winProg.program.getSourceFile(winRoot), '#1: createProgram resolves virtual .release.ts files when keyed with Windows backslashes');
+    })();
 
     // #5 & #9: Vue adapter sets rowSignals: 'array' and extracts top-level app.ts startup statements into __vue_entry.release.ts.
     {
@@ -2043,25 +2054,29 @@ android {
     );
 
     // #6: new Worker('~/...') resolves registered worker script in Kotlin codegen.
-    const workerSrc = join(dir, 'app', 'workers', 'echo-worker.ts');
-    const mainSrc = join(dir, 'app', 'main.ts');
-    mkdirSync(dirname(workerSrc), { recursive: true });
-    writeFileSync(workerSrc, 'declare const self: any; self.onmessage = (e: any) => postMessage(e.data);\n');
-    writeFileSync(mainSrc, "export const w = new Worker('~/workers/echo-worker');\n");
-    const wProg = createProgram([mainSrc, workerSrc], new Map(), 'android', modulesDir);
-    const wKt = new Translator(wProg.checker, new Map(), wProg.files, {
-      workerScripts: new Map([[workerSrc, 'app/workers/echo-worker.ts']]),
-      resolveAlias: (spec) => (spec.startsWith('~/') ? join(dir, 'app', spec.slice(2)) : undefined),
-      errors: [],
-    });
-    const wCode = translateKotlinModules(wKt, wProg.program, [mainSrc]).map((m) => m.code).join('\n');
-    check(wCode.includes('JSWorker("~/workers/echo-worker", "app/workers/echo-worker.ts")'), `#6: new Worker('~/...') passes registered script argument (${wCode.trim().slice(0, 160)})`);
+    (() => {
+      const workerSrc = join(dir, 'app', 'workers', 'echo-worker.ts');
+      const mainSrc = join(dir, 'app', 'main.ts');
+      mkdirSync(dirname(workerSrc), { recursive: true });
+      writeFileSync(workerSrc, 'declare const self: any; self.onmessage = (e: any) => postMessage(e.data);\n');
+      writeFileSync(mainSrc, "export const w = new Worker('~/workers/echo-worker');\n");
+      const wProg = createProgram([mainSrc, workerSrc], new Map(), 'android', modulesDir);
+      const wKt = new Translator(wProg.checker, new Map(), wProg.files, {
+        workerScripts: new Map([[workerSrc, 'app/workers/echo-worker.ts']]),
+        resolveAlias: (spec) => (spec.startsWith('~/') ? join(dir, 'app', spec.slice(2)) : undefined),
+        errors: [],
+      });
+      const wCode = translateKotlinModules(wKt, wProg.program, [mainSrc]).map((m) => m.code).join('\n');
+      check(wCode.includes('JSWorker("~/workers/echo-worker", "app/workers/echo-worker.ts")'), `#6: new Worker('~/...') passes registered script argument (${wCode.trim().slice(0, 160)})`);
+    })();
 
     // #3, #4, #7, #11: Android SDK & library-mode Kotlin codegen checks.
-    const cp = androidClassPath(null, { archives: [], dependencies: [] });
-    if (cp) {
-      const sdkFile = join(dir, 'sdk.ts');
-      writeFileSync(sdkFile, `
+    (() => {
+      const cp = androidClassPath(null, { archives: [], dependencies: [] });
+      if (!cp) return;
+      (() => {
+        const sdkFile = join(dir, 'sdk.ts');
+        writeFileSync(sdkFile, `
 export function readUsb(intent: android.content.Intent): android.hardware.usb.UsbDevice | null {
   return intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE) as android.hardware.usb.UsbDevice | null;
 }
@@ -2069,14 +2084,16 @@ export function registerNonSticky(ctx: android.content.Context, rx: android.cont
   ctx.registerReceiver(rx, new android.content.IntentFilter('x'));
 }
 `);
-      const sdkProg = createProgram([sdkFile], new Map(), 'android', modulesDir);
-      const sdkKt = new Translator(sdkProg.checker, new Map(), sdkProg.files, { native: (t) => new AndroidNativeAPI(t, cp), errors: [] });
-      const sdkCode = translateKotlinModules(sdkKt, sdkProg.program, [sdkFile]).map((m) => m.code).join('\n');
-      check(sdkCode.includes('.getParcelableExtra<android.os.Parcelable>('), `#7: unconstrained generic Java method emits explicit type argument (${sdkCode.slice(0, 200)})`);
-      check(!sdkCode.includes('jsObjectRequired'), `#4: discarded @Nullable Java call (registerReceiver) omits jsObjectRequired (${sdkCode.slice(0, 200)})`);
+        const sdkProg = createProgram([sdkFile], new Map(), 'android', modulesDir);
+        const sdkKt = new Translator(sdkProg.checker, new Map(), sdkProg.files, { native: (t) => new AndroidNativeAPI(t, cp), errors: [] });
+        const sdkCode = translateKotlinModules(sdkKt, sdkProg.program, [sdkFile]).map((m) => m.code).join('\n');
+        check(sdkCode.includes('.getParcelableExtra<android.os.Parcelable>('), `#7: unconstrained generic Java method emits explicit type argument (${sdkCode.slice(0, 200)})`);
+        check(!sdkCode.includes('jsObjectRequired'), `#4: discarded @Nullable Java call (registerReceiver) omits jsObjectRequired (${sdkCode.slice(0, 200)})`);
+      })();
 
-      const libFile = join(dir, 'lib-core.ts');
-      writeFileSync(libFile, `
+      (() => {
+        const libFile = join(dir, 'lib-core.ts');
+        writeFileSync(libFile, `
 export class FakeView {
   public id: string = '';
   public getViewById<T = FakeView>(id: string): T {
@@ -2094,17 +2111,18 @@ export function styleDialog(dlg: android.app.AlertDialog) {
   buttons[0] = dlg.findViewById(2) as android.widget.Button;
 }
 `);
-      const libProg = createProgram([libFile], new Map(), 'android', modulesDir, undefined, [], {}, { strict: false, strictNullChecks: false });
-      const libKt = new Translator(libProg.checker, new Map(), libProg.files, {
-        lenient: true,
-        library: { moduleName: () => 'Core_test', counterpart: () => null, identities: new Set() },
-        native: (t) => new AndroidNativeAPI(t, cp),
-        errors: [],
-      });
-      const libCode = translateKotlinModules(libKt, libProg.program, [libFile]).map((m) => m.code).join('\n');
-      check(!/fun getViewById[\s\S]*?jsObjectRequired/.test(libCode), `#11: ViewBase.getViewById generic wrapper omits jsObjectRequired`);
-      check(libCode.includes('as? android.widget.TextView') && libCode.includes('as? android.widget.Button'), `#3: showDialog findViewById casts emit nullable as? in library mode`);
-    }
+        const libProg = createProgram([libFile], new Map(), 'android', modulesDir, undefined, [], {}, { strict: false, strictNullChecks: false });
+        const libKt = new Translator(libProg.checker, new Map(), libProg.files, {
+          lenient: true,
+          library: { moduleName: () => 'Core_test', counterpart: () => null, identities: new Set() },
+          native: (t) => new AndroidNativeAPI(t, cp),
+          errors: [],
+        });
+        const libCode = translateKotlinModules(libKt, libProg.program, [libFile]).map((m) => m.code).join('\n');
+        check(!/fun getViewById[\s\S]*?jsObjectRequired/.test(libCode), `#11: ViewBase.getViewById generic wrapper omits jsObjectRequired`);
+        check(libCode.includes('as? android.widget.TextView') && libCode.includes('as? android.widget.Button'), `#3: showDialog findViewById casts emit nullable as? in library mode`);
+      })();
+    })();
 
     // #2, #8, #12, #13, #14: Full native Swift + Kotlin execution (with cross-file interfaces in reverse order!).
     const typesFile = join(dir, 'z-types.ts');
@@ -2186,7 +2204,7 @@ async function runAll() {
 runAll();
 `);
     const expected = '3:2|11,0|48000/1|1|false,false,true,false|true:7|sig:2:4';
-    {
+    (() => {
       let swGot = '';
       try {
         buildSwiftRuntime(nativeBuild, '-Onone');
@@ -2210,8 +2228,8 @@ print("sig:\\(Int(__seen.last ?? -1)):\\(Int(__mVal))")
         swGot = errors ? errors.slice(0, 3).join(' ; ') : spawnSync(join(dir, 'main-issues'), { encoding: 'utf8' }).stdout.trim().split('\n').join('|');
       } catch (e) { swGot = String(e); }
       check(swGot === expected, `Issues #2, #8, #12, #13, #14 run natively (Swift${swGot === expected ? '' : `: ${swGot.slice(0, 300)}`})`);
-    }
-    {
+    })();
+    (() => {
       let ktGot = '';
       try {
         const out = join(dir, 'kotlin-issues');
@@ -2245,9 +2263,10 @@ ${mods.map((m) => (m.init ? `    ${m.init}()\n` : '')).join('')}    Microtasks.c
         ktGot = errors ? errors.slice(0, 3).join(' ; ') : spawnSync('java', ['-cp', [join(dir, 'classes-issues'), runtime, kotlinStdlib()].join(':'), 'org.example.issues.__MainKt'], { encoding: 'utf8' }).stdout.trim().split('\n').join('|');
       } catch (e) { ktGot = String(e); }
       check(ktGot === expected, `Issues #2, #8, #12, #13, #14 run natively (Kotlin${ktGot === expected ? '' : `: ${ktGot.slice(0, 300)}`})`);
-    }
+    })();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
 })();
 
@@ -2409,7 +2428,7 @@ runAll();
     );
     const expected = '4,5,6|3,5|8,12,3|true:500:255:8|false:0:0:0|true:500:255:8:true|255:8:2|3|10';
     // Native Swift verification (#17, #18, #20, #21)
-    {
+    (() => {
       let swGot = '';
       try {
         buildSwiftRuntime(nativeBuild, '-Onone');
@@ -2420,9 +2439,9 @@ runAll();
         swGot = errors ? errors.slice(0, 3).join(' ; ') : spawnSync(join(dir, 'main-15-21'), { encoding: 'utf8' }).stdout.trim().split('\n').join('|');
       } catch (e) { swGot = String(e); }
       check(swGot === expected, `Issues #17, #18, #20, #21 run natively (Swift${swGot === expected ? '' : `: ${swGot.slice(0, 300)}`})`);
-    }
+    })();
     // Native Kotlin verification (#15 interfacesOf backslashes, #17, #18, #19 Worker/globalThis as Worker, #20, #21)
-    {
+    (() => {
       const workerFile = join(dir, 'worker_usage.ts');
       writeFileSync(
         workerFile,
@@ -2485,9 +2504,9 @@ ${winMods.map((m) => (m.init ? `    ${m.init}()\n` : '')).join('')}    Microtask
         ktGot = errors ? errors.slice(0, 3).join(' ; ') : runRes!.status ? `exit ${runRes!.status}: ${(runRes!.stderr || runRes!.stdout).trim()}` : runRes!.stdout.trim().split('\n').join('|');
       } catch (e) { ktGot = String(e); }
       check(ktGot === `${expected}|scope:ok-scope`, `Issues #17, #18, #19, #20, #21 run natively (Kotlin${ktGot === `${expected}|scope:ok-scope` ? '' : `: ${ktGot.slice(0, 300)}`})`);
-    }
+    })();
     // #21.3: .bind() on a core method with a non-null Double default parameter (`flags: Double = 2.0`)
-    {
+    (() => {
       const bindFile = join(dir, 'bind_core.ts');
       writeFileSync(
         bindFile,
@@ -2499,7 +2518,7 @@ export const boundRegister = Application.android.registerBroadcastReceiver.bind(
       const kt = new Translator(prog.checker, new Map(), prog.files, { core: (t) => new CoreKotlin(t), errors: [] });
       const mod = translateKotlinModules(kt, prog.program, [bindFile])[0];
       check(mod.code.includes('?: 2.0') && !mod.code.includes('::registerBroadcastReceiver'), `Issue #21: .bind() on core method with non-null Double default forwards default value (${mod.code.slice(0, 200)})`);
-    }
+    })();
     // Issues #22–#26: mapped/Pick type methods in jsGet, Promise<T | void> Unit->null bridging,
     // getViewById<View> & (x as View | undefined) safe casts, JSMethod JSNullish/default boxing,
     // and optional parameters on Kotlin interface methods.
@@ -2655,7 +2674,7 @@ run22To28();
       );
       const expected2228 = '1|42,52,true,99|320,-1,-1|7,null,255,732,708|1,5|2,6,3|1:UAC 1.0';
       // Kotlin native execution
-      {
+      (() => {
         let ktGot = '';
         try {
           const out = join(dir, 'kotlin-22-26');
@@ -2667,9 +2686,9 @@ run22To28();
           ktGot = errors ? errors.slice(0, 3).join(' ; ') : runRes!.status ? `exit ${runRes!.status}: ${(runRes!.stderr || runRes!.stdout).trim()}` : runRes!.stdout.trim();
         } catch (e) { ktGot = String(e); }
         check(ktGot === expected2228, `Issues #22, #23, #24, #25, #26, #27, #28 run natively (Kotlin${ktGot === expected2228 ? '' : `: ${ktGot.slice(0, 300)}`})`);
-      }
+      })();
       // Swift native execution
-      {
+      (() => {
         let swGot = '';
         try {
           const out = join(dir, 'swift-22-26');
@@ -2679,9 +2698,9 @@ run22To28();
           swGot = errors ? errors.slice(0, 3).join(' ; ') : spawnSync(join(dir, 'main-22-26'), { encoding: 'utf8' }).stdout.trim();
         } catch (e) { swGot = String(e); }
         check(swGot === expected2228, `Issues #22, #23, #24, #25, #26, #27, #28 run natively (Swift${swGot === expected2228 ? '' : `: ${swGot.slice(0, 300)}`})`);
-      }
+      })();
       // #24 Part 1 & Part 2 against @nativescript/core ViewBase.getViewById<View> and (view.parent as View | undefined)
-      {
+      (() => {
         const viewFile = join(dir, 'view_24.ts');
         writeFileSync(
           viewFile,
@@ -2704,9 +2723,9 @@ export function toggleDisclosure(card: ViewBase, bodyView: View | undefined, id:
             !/\bas View\b/.test(mod.code),
           `Issue #24: getViewById<View>(id) and (view.parent as View | undefined) emit safe as? View casts (${mod.code.slice(0, 300)})`,
         );
-      }
+      })();
       // #42: a core call the kit gives as nil (Application.getRootView() before there is a root view), asserted to a nullable union.
-      {
+      (() => {
         const rootFile = join(dir, 'root_42.ts');
         writeFileSync(
           rootFile,
@@ -2720,18 +2739,23 @@ export function rootLabel(): string {
 }
 `,
         );
-        const sp = createProgram([rootFile], new Map(), 'ios', modulesDir);
-        const sw = new SwiftTranslator(sp.checker, new Map(), sp.files, { errors: [] });
-        const swCode = translateModules(sw, sp.program, [rootFile]).map((m) => m.code).join('\n');
-        check(!sw.errors!.length && (swCode.match(/getRootView\(\)/g) ?? []).length === 4 && !swCode.includes('getRootView()!'), `Issue #42: (Application.getRootView() as T | undefined | null) keeps the kit's nil in Swift (${sw.errors![0] ?? swCode.split('\n').filter((l) => l.includes('getRootView')).map((l) => l.trim()).join(' | ')})`);
-        const kp = createProgram([rootFile], new Map(), 'android', modulesDir);
-        const kt = new Translator(kp.checker, new Map(), kp.files, { core: (t) => new CoreKotlin(t), errors: [] });
-        const ktCode = translateKotlinModules(kt, kp.program, [rootFile])[0].code;
-        check((ktCode.match(/getRootView_?\(\)/g) ?? []).length === 4 && !/getRootView_?\(\)!!/.test(ktCode), `Issue #42: (Application.getRootView() as T | undefined | null) keeps the kit's null in Kotlin (${ktCode.split('\n').filter((l) => l.includes('getRootView')).map((l) => l.trim()).join(' | ')})`);
-      }
+        (() => {
+          const sp = createProgram([rootFile], new Map(), 'ios', modulesDir);
+          const sw = new SwiftTranslator(sp.checker, new Map(), sp.files, { errors: [] });
+          const swCode = translateModules(sw, sp.program, [rootFile]).map((m) => m.code).join('\n');
+          check(!sw.errors!.length && (swCode.match(/getRootView\(\)/g) ?? []).length === 4 && !swCode.includes('getRootView()!'), `Issue #42: (Application.getRootView() as T | undefined | null) keeps the kit's nil in Swift (${sw.errors![0] ?? swCode.split('\n').filter((l) => l.includes('getRootView')).map((l) => l.trim()).join(' | ')})`);
+        })();
+        (() => {
+          const kp = createProgram([rootFile], new Map(), 'android', modulesDir);
+          const kt = new Translator(kp.checker, new Map(), kp.files, { core: (t) => new CoreKotlin(t), errors: [] });
+          const ktCode = translateKotlinModules(kt, kp.program, [rootFile])[0].code;
+          check((ktCode.match(/getRootView_?\(\)/g) ?? []).length === 4 && !/getRootView_?\(\)!!/.test(ktCode), `Issue #42: (Application.getRootView() as T | undefined | null) keeps the kit's null in Kotlin (${ktCode.split('\n').filter((l) => l.includes('getRootView')).map((l) => l.trim()).join(' | ')})`);
+        })();
+      })();
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    clearBuildCaches();
   }
 })();
 
