@@ -286,3 +286,22 @@ test('lenient && with untyped left operand coerced to Double maps nullish falsy 
 	assert.match(swift, /\(jsLenientNumberOrNil\(__v_\d+\) \?\? \.nan\)/, `expected nullish-to-.nan coercion:\n${swift}`);
 	assert.doesNotMatch(swift, /:\s*jsLenientNumber\(__v_\d+\)/, `must not coerce nullish && left operand to 0 via jsLenientNumber:\n${swift}`);
 });
+
+test('lenient forward-declared JSArray/JSMap/JSSet variables hold lenientRef optional types so untyped destructuring reassignment compiles', () => {
+	const swift = kitSwift(`
+		type Token = { type: string } | { type: number };
+		export function parseLikeCssWhat(stack: { tokens: Token[]; seen: Map<string, number> }[]): Token[] {
+			let tokens: Token[] = [];
+			var seen: Map<string, number> = new Map();
+			function pushToken(t: Token) {
+				tokens.push(t);
+				seen.set('k', tokens.length);
+			}
+			pushToken({ type: 'a' });
+			({ tokens, seen } = stack[stack.length - 1]);
+			return tokens;
+		}
+	`);
+	assert.match(swift, /var tokens: JSArray<Any\?>\? = JSArray<Any\?>\(\)/, `forward-declared lenient array must be optional (JSArray<Any?>?):\n${swift}`);
+	assert.match(swift, /var seen: JSMap<String, Double>\? = JSMap<String, Double>\(\)/, `forward-declared lenient map must be optional (JSMap<String, Double>?):\n${swift}`);
+});
