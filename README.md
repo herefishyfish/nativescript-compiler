@@ -161,15 +161,21 @@ For full technical details, see [REFERENCE.md](packages/compiler/docs/REFERENCE.
 
 `ns compile verify` builds both the JavaScript release and the compiled native release, runs both through identical interaction workflows on an iOS simulator or Android emulator, and fails closed with three explicit verdicts (`pass`, `fail`, or `incomplete` when required evidence is missing or unparseable):
 
-- **Visual, layout & accessibility parity:** pixel-level screenshot diffing with diff heatmaps and region clustering (`--tolerance`, `--max-diff-percent`, `--channel-tolerance`), plus native UI layout-tree and accessibility attribute parity (`--max-missing-nodes`, `--max-extra-nodes`, `--max-layout-shift`, `--max-layout-resize`, `--max-a11y-mismatches`).
-- **Behavioral equivalence & side-effect probes:** structured `NS_VERIFY_EVENT` trace protocol with native `--verify-trace` instrumentation in the Swift and Kotlin kits, secret/PII redaction and volatile-value normalizers, side-effect probes (network, storage, SQLite, lifecycle, events, workers, state), and a zero-overhead public checkpoint API (`@nstudio/nativescript-compiler/verification`, no-op in production releases).
-- **Stateful exploration, record/replay & held-out inputs:** automated safe interactive probing (`--explore <N>`, `--explore-depth <D>`) emitting `exploration-graph.json` and Mermaid `.mmd` graphs with `ddmin` failure minimization, deterministic `--record` / `--replay` sessions, and `--held-out` boundary input synthesis (empty, whitespace, Unicode/RTL, long strings, special delimiters, repeated taps).
-- **7-layer release certification & provenance:** `--strict`, `--require-behavioral`, `--certify` (7-layer release gate including verification that no JavaScript engine is embedded in the compiled bundle), provenance manifests (`--write-manifest` / `--manifest` with commit, lockfile hash, SHA-256 artifact digests, and expiring reviewed divergences), and a 22-case planted-defect mutation self-test (`ns compile verify selftest`).
-- **Cold-launch / TTI budgets & auto-optimization:** repeated cold-launch and time-to-interactive comparisons (`--runs`, `--max-launch-regression-pct`, `--max-tti-regression-pct`) plus `--auto-optimize` to apply safe deferred-initializer profiles (`ns-compiled.profile.json`) with automatic rollback if anything regresses.
+- **Visual, layout & accessibility parity:** pixel-level screenshot diffing with diff heatmaps and region clustering (`--tolerance`, `--max-diff-percent`, `--channel-tolerance`), native UI layout-tree and accessibility attribute parity with ephemeral simulator UUID normalization (`--max-missing-nodes`, `--max-extra-nodes`, `--max-layout-shift`, `--max-layout-resize`, `--max-a11y-mismatches`), and `--reduce-motion` to disable ambient OS animations for deterministic screenshots.
+- **Route discovery, route sweeps & coverage:** static route discovery (`ns compile verify routes [--json]`) across Angular `Routes` trees (`loadChildren`, named outlets, guards, enums, `:param` segments) and NativeScript XML pages, in-session route sweeps (`--routes`, `["navigate", "/path"]` over the built-in `--verify-trace` `ns-verify://route/<path>` bridge), and automatic `route-manifest.json` / `route-coverage.json` reporting.
+- **Deterministic auth, fixtures & system-dialog handling:** one-time `setup` phase in `verify.json` (e.g. sign-in before screen/route runs), `--state-fixture <path>` to seed OS permissions and `ApplicationSettings` (`UserDefaults` / `SharedPreferences`), automatic non-blocking dismissal of iOS ATT/permission/AutoFill alerts and Android runtime permission dialogs (`--no-auto-dismiss-alerts` to disable), plus explicit `waitFor`, `dismissAlert`, and `navigate` step ops.
+- **Behavioral equivalence & side-effect probes:** structured `NS_VERIFY_EVENT` trace protocol with native `--verify-trace` auto-instrumentation for `AngularRouter` navigations and `HttpClient`/`fetch` requests in the Swift and Kotlin kits, secret/PII redaction and volatile-value normalizers, side-effect probes (network, storage, SQLite, lifecycle, events, workers, state), and a zero-overhead public API (`@nstudio/nativescript-compiler/verification`, including `Verification.checkpoint(...)` and `Verification.instrumentRuntime(...)` for JS baseline parity; no-op in production releases).
+- **Stateful exploration, record/replay & held-out inputs:** automated safe interactive probing (`--explore <N>`, `--explore-depth <D>`, including icon-only `TabBar` buttons) emitting `exploration-graph.json` and Mermaid `.mmd` graphs with `ddmin` failure minimization, deterministic `--record` / `--replay` sessions, and `--held-out` boundary input synthesis (empty, whitespace, Unicode/RTL, long strings, special delimiters, repeated taps).
+- **7-layer release certification & provenance:** `--strict`, `--require-behavioral`, `--certify` (7-layer release gate including verification that no JavaScript engine is embedded in the compiled bundle and detection of Angular `Global Error Handler` faults), provenance manifests (`--write-manifest` / `--manifest` with commit, lockfile hash, SHA-256 artifact digests, and expiring reviewed divergences), and a 22-case planted-defect mutation self-test (`ns compile verify selftest`).
+- **Cold-launch / TTI budgets & auto-optimization:** repeated cold-launch and time-to-interactive comparisons (`--runs`, `--max-launch-regression-pct`, `--max-tti-regression-pct`) with `NS_VERIFY_STARTUP` module-level breakdowns, plus `--auto-optimize` to apply safe deferred-initializer profiles (`ns-compiled.profile.json`) with automatic rollback if anything regresses.
 
 ```sh
+# Discover all app routes (static manifest + guard/outlet/param inventory)
+ns compile verify routes
+
 # Strict visual, layout/a11y, behavioral, and launch verification on iOS or Android
-ns compile verify ios --strict --certify --explore 6 --explore-depth 2
+ns compile verify ios --strict --certify --reduce-motion --explore 6 --explore-depth 2
+ns compile verify ios --strict --routes --state-fixture verify.fixture.json
 ns compile verify android --strict --record session.json
 
 # Run the 22-case planted-defect verification self-test
@@ -179,11 +185,14 @@ ns compile verify selftest
 ```ts
 import { Verification } from '@nstudio/nativescript-compiler/verification';
 
+// Optional: mirror --verify-trace auto-instrumentation on the JS baseline build (no-op unless tracing is enabled)
+Verification.instrumentRuntime({ router, application: Application, applicationSettings: ApplicationSettings });
+
 // No-op in ordinary production builds; emitted as NS_VERIFY_EVENT when verify tracing is active
 Verification.checkpoint('checkout.submitted', { itemCount: cart.length, totalCents });
 ```
 
-See [compile-verify.md](packages/compiler/docs/cli/compile-verify.md) for all flags and options.
+See [compile-verify.md](packages/compiler/docs/cli/compile-verify.md) for all flags, step ops, `verify.json` schema, and options.
 
 ## Speed and footprint: Compiled vs JS (V8) Release
 
