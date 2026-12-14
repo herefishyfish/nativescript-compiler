@@ -220,6 +220,16 @@ export function contextualLiteralType(e: ts.ObjectLiteralExpression, checker: ts
 }
 
 /**
+ * The contextual type an array literal may adopt: non-any/unknown/type-parameter, and compatible with its own
+ * elements when non-empty (so an un-checked fallback hint like `string[]` on `names[0] ?? [Symbol()]` does not
+ * overwrite `symbol[]`).
+ */
+export function contextualArrayType(e: ts.ArrayLiteralExpression, context: ts.Type | undefined, checker: ts.TypeChecker): ts.Type | undefined {
+	if (!context || context.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) return undefined;
+	return !e.elements.length || checker.isTypeAssignableTo(checker.getTypeAtLocation(e), context) ? context : undefined;
+}
+
+/**
  * Keys that are no identifiers (a lookup table or branded prototype like `~run` / `~@effect/ui/...`) cannot be
  * represented as a fixed shape class: an object literal becomes a dynamic `JSObject`, while non-literal or callable
  * types (branded functions, class instances, interfaces) stay untyped `Any?`.

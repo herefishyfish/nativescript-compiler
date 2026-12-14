@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { cast, ident, isNullable, jsObjectCode, kotlinString, optionalType, splitTopLevel, spell, RT } from './syntax.ts';
 import type { ShapeField, Translator } from './translator.ts';
 import { assertedOperand, evolvingElementContext, intersectionAliasMembers, isTypeParameterType, literalKey, openSpreadType, spreadOperand, unquoted, wellKnownMember } from '../semantics/lang.ts';
-import { contextualLiteralType, holdsNil, isConcreteObjectReturn, literalNotes, objectLiteralType, scriptIterableLiteral, signatureField, shapePlanOfLiteral, spelledOptional, spreadElementNeedsMap, spreadProperties, resultShapeNamed } from '../semantics/shapes.ts';
+import { contextualArrayType, contextualLiteralType, holdsNil, isConcreteObjectReturn, literalNotes, objectLiteralType, scriptIterableLiteral, signatureField, shapePlanOfLiteral, spelledOptional, spreadElementNeedsMap, spreadProperties, resultShapeNamed } from '../semantics/shapes.ts';
 import { structural, type Structural, type StructuralFacts } from '../semantics/conversion.ts';
 import { arrayUnionArms, heldOf, isKit, isUntyped, parseNativeType, spelledType } from '../semantics/types.ts';
 import { boxStep, unboxStep, type TypeStep } from '../semantics/type-step.ts';
@@ -31,14 +31,15 @@ export const literalsMethods = {
 		const context = destructured ? undefined : satisfying ? (outer === e ? this.checker.getContextualType(e.parent as ts.SatisfiesExpression) : undefined) : this.checker.getContextualType(e);
 		let t = this.typeOf(e);
 		// A spread's length is known only when it runs: no tuple.
-		if (context && !(context.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) && !(this.checker.isTupleType(context) && e.elements.some(ts.isSpreadElement))) {
-			const c = this.heldElements(e, this.type(context, e)).replace(/\?$/, '');
+		const arrayCtx = contextualArrayType(e, context, this.checker);
+		if (arrayCtx && !(this.checker.isTupleType(arrayCtx) && e.elements.some(ts.isSpreadElement))) {
+			const c = this.heldElements(e, this.type(arrayCtx, e)).replace(/\?$/, '');
 			if (isKit(spelledType(c), 'JSArray') || c.startsWith('Pair<') || c.startsWith('Triple<') || (!e.elements.length && (c === 'JSMatch' || /^JSIterator</.test(c)))) t = c;
 			// Where an array or other kinds of value go (`data: string[][] | string`): that array.
-			const arrays = arrayUnionArms(context, this.checker);
+			const arrays = arrayUnionArms(arrayCtx, this.checker);
 			if (c === 'Any' && arrays.length === 1) t = this.type(arrays[0], e);
 			// Where arrays of different elements go (`string[] | number[]`): an untyped array.
-			else if (!/^(JSArray|Pair|Triple)</.test(t) && arrays.length > 1 && context.isUnion() && arrays.length === context.types.length) t = 'JSArray<Any?>';
+			else if (!/^(JSArray|Pair|Triple)</.test(t) && arrays.length > 1 && arrayCtx.isUnion() && arrays.length === arrayCtx.types.length) t = 'JSArray<Any?>';
 		}
 		const placedElement = this.states.literalElementType(e);
 		if (placedElement) t = this.heldElements(e, `JSArray<${this.type(placedElement, e)}>`);

@@ -637,7 +637,7 @@ export const conversionMethods = {
 			return th ? this.marks.tryCode(out.replace(/^try /, '')) : out;
 		}
 		// A typed array where an untyped one is wanted (an erased generic's `T[]`): the one array.
-		if (!this.library && /^JSArray<.+>[?!]?$/.test(from) && /^JSArray<Any\?>[?!]?$/.test(to) && !isNamed(spelledType(from), 'JSArray<Any?>')) {
+		if (/^JSArray<.+>[?!]?$/.test(from) && /^JSArray<Any\?>[?!]?$/.test(to) && !isNamed(spelledType(from), 'JSArray<Any?>')) {
 			observers.keep?.('swift', 'widen', from, to, this.currentFile, !!this.library);
 			const optional = isOptional(from) || from.endsWith('!');
 			const shared = this.untypedArray(code, from, to, optional);

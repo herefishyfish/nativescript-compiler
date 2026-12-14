@@ -4,7 +4,7 @@ import { functionParts, ident, identPath, implicitType, initOrder, isNullish, is
 import type { ShapeField, Translator } from './translator.ts';
 import { assertedOperand, evolvingElementContext, intersectionAliasMembers, isTypeParameterType, literalKey, openSpreadType, spreadOperand, unquoted } from '../semantics/lang.ts';
 import { place } from '../semantics/placement.ts';
-import { contextualLiteralType, holdsNil, isConcreteObjectReturn, literalNotes, objectLiteralType, scriptIterableLiteral, signatureField, shapePlanOfLiteral, spelledOptional, spreadElementNeedsMap, spreadProperties, resultShapeNamed } from '../semantics/shapes.ts';
+import { contextualArrayType, contextualLiteralType, holdsNil, isConcreteObjectReturn, literalNotes, objectLiteralType, scriptIterableLiteral, signatureField, shapePlanOfLiteral, spelledOptional, spreadElementNeedsMap, spreadProperties, resultShapeNamed } from '../semantics/shapes.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
 import { hasModifier, invalidIteratorMember, thisNodes, tupleSpreadTypes, withoutDefault } from '../semantics/ast.ts';
 import { classOfType, literalClassOf } from '../semantics/classes.ts';
@@ -28,8 +28,9 @@ export const literalsMethods = {
 		const context = patterned ? undefined : satisfying ? (up === e ? (this.checker.getContextualType(e.parent as ts.SatisfiesExpression) ?? undefined) : undefined) : this.checker.getContextualType(e);
 		let t = want ?? this.typeOf(e);
 		let contextArray = false;
-		if (!want && context && !(context.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter))) {
-			const full = this.heldElements(e, this.type(context, e));
+		const arrayCtx = !want ? contextualArrayType(e, context, this.checker) : undefined;
+		if (arrayCtx) {
+			const full = this.heldElements(e, this.type(arrayCtx, e));
 			const c = full.replace(/\?$/, '');
 			// A spread's length is known only when it runs: no tuple.
 			if (!isUntyped(spelledType(full)) && (isKit(spelledType(c), 'JSArray') || (c.startsWith('(') && !e.elements.some(ts.isSpreadElement)) || (!e.elements.length && (c === 'JSMatch' || /^JSIterator</.test(c))))) {
@@ -37,7 +38,7 @@ export const literalsMethods = {
 				contextArray = isKit(spelledType(c), 'JSArray');
 			}
 			// Where an array or other kinds of value go (`data: Selector[][] | string`): that array.
-			const arrs = arrayUnionArms(context, this.checker);
+			const arrs = arrayUnionArms(arrayCtx, this.checker);
 			if (isUntyped(spelledType(full)) && arrs.length === 1) {
 				t = this.type(arrs[0], e);
 				contextArray = true;

@@ -327,3 +327,59 @@ test('#102: core property narrowed by instanceof user View subclass casts on RHS
 	assert.ok(sw.includes('(view.parent is Surface)'), `expected instanceof check in Swift:\n${sw}`);
 	assert.ok(sw.includes('(view.parent as! Surface)'), `expected cast to Surface in Swift:\n${sw}`);
 });
+
+test('CSS @layer kit regressions: [Symbol()] nullish fallback, lenient && array optionality, and erased library generic array widening', () => {
+	const layerFiles = {
+		'layer.ts': `
+export function childPathOf(layerPath: readonly (string | symbol)[] | undefined, names: string[][]) {
+	return [...(layerPath ?? []), ...(names[0] ?? [Symbol()])];
+}
+`,
+	};
+	for (const lenient of [false, true]) {
+		const kt = translateKotlin(layerFiles, { lenient, withCore: false });
+		assert.ok(kt.includes('jsArrayOf<JSSymbol>(jsSymbol(null))'), `expected JSArray<JSSymbol> in Kotlin (lenient=${lenient}):\n${kt}`);
+		assert.ok(!kt.includes('jsArrayOf<String>(jsSymbol(null))'), `must not emit jsArrayOf<String>(jsSymbol(null)) in Kotlin (lenient=${lenient}):\n${kt}`);
+
+		const sw = translateSwift(layerFiles, { lenient });
+		assert.ok(sw.includes('JSArray<JSSymbol>([jsSymbol(nil)])'), `expected JSArray<JSSymbol> in Swift (lenient=${lenient}):\n${sw}`);
+		assert.ok(!sw.includes('JSArray<String>([jsSymbol(nil)])'), `must not emit JSArray<String>([jsSymbol(nil)]) in Swift (lenient=${lenient}):\n${sw}`);
+	}
+
+	const libSrc = `
+class RuleSet {}
+interface AdditionalStylesheet { selectors: RuleSet[]; }
+let applicationCssSelectors: RuleSet[] = [];
+let applicationAdditionalStylesheets: AdditionalStylesheet[] = [];
+function parse(tokens: unknown[]): string[][] | undefined {
+	return tokens.length ? [['a']] : undefined;
+}
+export function parseImport(tokens: unknown[], close: number): string[] | undefined {
+	const names = close >= 0 && parse(tokens);
+	if (!names || names.length !== 1) return undefined;
+	return names[0];
+}
+function mergeAdditionalCss<T>(base: T[], select: (stylesheet: AdditionalStylesheet) => T[]): T[] {
+	const merged = base.slice();
+	for (const stylesheet of applicationAdditionalStylesheets) {
+		for (const item of select(stylesheet)) merged.push(item);
+	}
+	return merged;
+}
+export function getMerged(): RuleSet[] {
+	return mergeAdditionalCss(applicationCssSelectors, (stylesheet) => stylesheet.selectors);
+}
+`;
+	const virtual = new Map([['/virtual-lib/style.ts', libSrc]]);
+	const prog = createProgram(['/virtual-lib/style.ts'], virtual, 'ios', modulesDir, undefined, [], {}, { strict: false, strictNullChecks: false }, undefined, true);
+	const swLib = new SwiftTranslator(prog.checker, new Map(), prog.files, {
+		lenient: true,
+		library: { moduleName: () => 'M' },
+		pluginFiles: new Set(['/virtual-lib/style.ts']),
+		properties: collectProperties(prog.checker, prog.files),
+	}).module(prog.files[0]).code;
+	assert.ok(swLib.includes('-> JSArray<JSArray<String>>? in'), `expected optional JSArray return for lenient && in Swift:\n${swLib}`);
+	assert.ok(!swLib.includes(': JSArray<JSArray<String>>()'), `must not return truthy empty array for falsy lenient && in Swift:\n${swLib}`);
+	assert.ok(swLib.includes('jsUntypedArray('), `expected jsUntypedArray widening for erased library generic array arg:\n${swLib}`);
+	assert.ok(swLib.includes('FunctionCell_AnyOpt_to_JSArray_AnyOpt.adapting('), `expected closure adaptation for erased library generic callback:\n${swLib}`);
+});

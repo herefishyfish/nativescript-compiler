@@ -343,9 +343,9 @@ export const operatorsMethods = {
 					return this.marks.implicitOf(`({ () ${throws}-> ${optionalType(t)} in ${leftDecl}; return ${RT.jsTruthy}(${v}) ? ${rt}${right} : nil }())`);
 				}
 				if ((this.lenient || this.lenientApp) && op === K.AmpersandAmpersandToken && leftValue === v && leftType.replace(/[?!]$/, '') !== t.replace(/[?!]$/, '') && !isUntyped(spelledType(t))) {
+					if (this.lenientRef(t) !== t || (this.lenientApp && !isFunctionType(t) && this.zero(t) === null)) return this.marks.implicitOf(`({ () ${throws}-> ${optionalType(t)} in ${leftDecl}; return ${RT.jsTruthy}(${v}) ? ${rt}${right} : nil }())`);
 					const z = this.zero(t);
 					if (z) return `({ () ${throws}-> ${t} in ${leftDecl}; return ${RT.jsTruthy}(${v}) ? ${rt}${right} : ${z} }())`;
-					if (this.lenientRef(t) !== t || (this.lenientApp && !isFunctionType(t))) return this.marks.implicitOf(`({ () ${throws}-> ${optionalType(t)} in ${leftDecl}; return ${RT.jsTruthy}(${v}) ? ${rt}${right} : nil }())`);
 				}
 				// `a || b` of objects of one class: an object is truthy exactly when it is there.
 				const leftShapeField = op === K.BarBarToken && ts.isPropertyAccessExpression(inner) ? this.shapeOrInterfaceFieldType(inner.expression, inner.name.text) : undefined;

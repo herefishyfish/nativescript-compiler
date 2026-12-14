@@ -334,7 +334,9 @@ object EffectOrder {
     fun <T> component(body: () -> T): T = run(Scope(listOf(++components)), body)
 
     /** An independent root (a modal dialog, a routed page): clears or sets the enclosing view context while preserving ambient. */
-    fun <T> detached(context: Any? = null, body: () -> T): T = run(Scope(listOf(++components), null, ambient, context), body)
+    fun <T> detached(body: () -> T): T = run(Scope(listOf(++components), null, ambient, null), body)
+
+    fun <T> detached(context: Any?, body: () -> T): T = run(Scope(listOf(++components), null, ambient, context), body)
 
     /** Control-flow content: one level deeper than the template that holds it. */
     fun <T> deeper(body: () -> T): T = run(Scope(emptyList(), (current.height ?: 0) + 1), body)

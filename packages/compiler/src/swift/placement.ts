@@ -529,7 +529,7 @@ export const placementMethods = {
 				const differs = (t: string, k: number) => p(t) !== p(want.params[k]) && (this.library || isUntyped(spelledType(p(want.params[k]))) || (isOptional(p(want.params[k])) && !isOptional(p(t))) || (isOptional(p(t)) && !isOptional(p(want.params[k]))) || (!!functionParts(unwrapFunction(p(t), false)) && !!functionParts(unwrapFunction(p(want.params[k]), false))) || (/^JSArray<Any\?>$/.test(p(want.params[k])) && /^JSArray</.test(p(t))) || (/^\(.*\)$/.test(p(want.params[k])) && !functionParts(p(want.params[k])) && /^JSArray</.test(p(t))));
 				// Where any result is taken, Swift converts the function itself; adapting one (a throwing closure) would make a `rethrows` callee need a `try`.
 				// Only a result JavaScript would see otherwise is adapted: undefined, an enum's number, a callable function.
-				const resDiffers = have.result !== want.result && ((this.pluginFiles.has(e.getSourceFile().fileName) && isUntyped(spelledType(want.result)) && !isUntyped(spelledType(have.result))) || (/^JSPromise<Any\?>[?!]?$/.test(want.result) && /^JSPromise<.+>[?!]?$/.test(have.result)) || (want.result === 'Any?' && ['void', 'enum', 'function'].includes(this.boxStep(have.result).composite)) || (want.result === 'Void' && isUntyped(spelledType(have.result))));
+				const resDiffers = have.result !== want.result && ((this.pluginFiles.has(e.getSourceFile().fileName) && isUntyped(spelledType(want.result)) && !isUntyped(spelledType(have.result))) || (/^JSPromise<Any\?>[?!]?$/.test(want.result) && /^JSPromise<.+>[?!]?$/.test(have.result)) || (/^JSArray<Any\?>[?!]?$/.test(want.result) && /^JSArray<.+>[?!]?$/.test(have.result)) || (want.result === 'Any?' && ['void', 'enum', 'function'].includes(this.boxStep(have.result).composite)) || (want.result === 'Void' && isUntyped(spelledType(have.result))));
 				if ((have.params.length === 0 && want.params.length > 0) || have.params.some(differs) || resDiffers) {
 					const restArr = this.takesRestArray(bare);
 					const prevSlot = this.closureSlots.get(bare);
@@ -746,7 +746,7 @@ export const placementMethods = {
 		if (/^JSRecord<Never>[?!]?$/.test(source) && /^JSRecord<(.+)>[?!]?$/.test(target) && !/^JSRecord<Never>[?!]?$/.test(target)) {
 			return `${target.replace(/[?!]$/, '')}(object: (${this.expr(e)}).object)`;
 		}
-		if (!this.library && /^JSArray<Any\?>[?!]?$/.test(target) && /^JSArray<.+>[?!]?$/.test(source) && !isNamed(spelledType(source), 'JSArray<Any?>')) {
+		if (/^JSArray<Any\?>[?!]?$/.test(target) && /^JSArray<.+>[?!]?$/.test(source) && !isNamed(spelledType(source), 'JSArray<Any?>')) {
 			if (ts.isArrayLiteralExpression(bare) && !bare.elements.some(ts.isSpreadElement)) return this.array(bare, 'JSArray<Any?>');
 			const code = this.expr(e);
 			const nonOpt = ts.isNonNullExpression(bare) || ts.isArrayLiteralExpression(bare) || code.startsWith(`${RT.jsArrayFrom}(`) || code.endsWith('!');

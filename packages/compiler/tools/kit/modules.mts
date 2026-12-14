@@ -18,6 +18,7 @@ export const ios = {
 		'css-value/',
 		'css/CSS3Parser.ts',
 		'css/CSSNativeScript.ts',
+		'css/cascade-layer.ts',
 		'css/parser.ts',
 		'css/system-classes.ts',
 		'data/observable-array/',

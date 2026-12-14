@@ -131,7 +131,7 @@ export const readsMethods = {
 		const present = (t: ts.Type) => !(t.isUnion() ? t.types : [t]).some((u) => u.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void | ts.TypeFlags.Any | ts.TypeFlags.Unknown));
 		const widened = (x: ts.Expression) => present(c.getTypeAtLocation(x)) && this.widenedFieldRead(x) && this.heldOptional(x);
 		const left = ts.skipOuterExpressions(n.left, ts.OuterExpressionKinds.Parentheses);
-		if (op === K.QuestionQuestionToken) return present(c.getTypeAtLocation(left)) && !c.isTypeAssignableTo(c.getTypeAtLocation(n.right), c.getTypeAtLocation(n)) && this.heldOptional(left);
+		if (op === K.QuestionQuestionToken) return present(c.getTypeAtLocation(left)) && !c.isTypeAssignableTo(c.getTypeAtLocation(n.right), c.getTypeAtLocation(n)) && (this.heldOptional(left) || ts.isElementAccessExpression(left));
 		if (!present(c.getTypeAtLocation(n))) return false;
 		return (op === K.AmpersandAmpersandToken && widened(left)) || widened(ts.skipOuterExpressions(n.right, ts.OuterExpressionKinds.Parentheses));
 	},
