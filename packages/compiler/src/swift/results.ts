@@ -77,7 +77,9 @@ export const resultsMethods = {
 	 * optional, and each caller reads it as JavaScript reads undefined there.
 	 */
 	mayReturnUndefined(this: Translator, fn: ts.SignatureDeclaration): boolean {
-		if (fn.getSourceFile().isDeclarationFile) return false;
+		if (fn.getSourceFile().isDeclarationFile) {
+			return !!this.library?.sourceOf?.(fn.getSourceFile().fileName) && this.lenient && (ts.isMethodDeclaration(fn) || ts.isMethodSignature(fn)) && !isStatic(fn) && this.declaresNullableReturn(fn);
+		}
 		const hasBody = 'body' in fn && !!fn.body && (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn));
 		const retSig = !this.library && hasBody ? this.checker.getSignatureFromDeclaration(fn)?.getReturnType() : undefined;
 		if (retSig && !retSig.isUnion() && retSig.getSymbol()?.name === 'Promise') {
@@ -107,9 +109,9 @@ export const resultsMethods = {
 	 * checker reads as the bare type: where that is a string, number or boolean, it and every override give an optional,
 	 * as overrides share one signature.
 	 */
-	declaresNullableReturn(this: Translator, fn: ts.MethodDeclaration): boolean {
-		let root = fn;
-		for (let b = baseMethod(root, this.checker); b; b = baseMethod(root, this.checker)) root = b;
+	declaresNullableReturn(this: Translator, fn: ts.MethodDeclaration | ts.MethodSignature): boolean {
+		let root: ts.MethodDeclaration | ts.MethodSignature = fn;
+		if (ts.isMethodDeclaration(root)) for (let b = baseMethod(root, this.checker); b; b = baseMethod(root, this.checker)) root = b;
 		const t = root.type;
 		if (!t || !ts.isUnionTypeNode(t) || !t.types.some((x) => x.kind === ts.SyntaxKind.UndefinedKeyword || (ts.isLiteralTypeNode(x) && x.literal.kind === ts.SyntaxKind.NullKeyword))) return false;
 		// An object is held implicitly unwrapped already, nil where undefined; only a string, number or boolean needs the optional.

@@ -382,4 +382,30 @@ export function getMerged(): RuleSet[] {
 	assert.ok(!swLib.includes(': JSArray<JSArray<String>>()'), `must not return truthy empty array for falsy lenient && in Swift:\n${swLib}`);
 	assert.ok(swLib.includes('jsUntypedArray('), `expected jsUntypedArray widening for erased library generic array arg:\n${swLib}`);
 	assert.ok(swLib.includes('FunctionCell_AnyOpt_to_JSArray_AnyOpt.adapting('), `expected closure adaptation for erased library generic callback:\n${swLib}`);
+
+	// Library .d.ts counterpart method returning `string | undefined` must stay `String?` at lenient call sites (ActionItemDefinition._getAccessibilityDescription).
+	const dtsFiles = new Map([
+		['/virtual-lib/item.d.ts', 'declare class ActionItemDef { _getAccessibilityDescription(): string | undefined; }'],
+		[
+			'/virtual-lib/use.ts',
+			`
+export function desc(item: ActionItemDef): string | undefined {
+	const accessibilityDescription = item._getAccessibilityDescription();
+	if (accessibilityDescription) return accessibilityDescription;
+	return undefined;
+}
+`,
+		],
+	]);
+	const dtsProg = createProgram(['/virtual-lib/use.ts'], dtsFiles, 'ios', modulesDir, undefined, ['/virtual-lib/item.d.ts'], {}, { strict: false, strictNullChecks: false }, undefined, true);
+	const swDts = new SwiftTranslator(dtsProg.checker, new Map(), dtsProg.files, {
+		lenient: true,
+		library: {
+			moduleName: () => 'M',
+			sourceOf: (f) => (f === '/virtual-lib/item.d.ts' ? '/virtual-lib/item.ts' : null),
+		},
+		pluginFiles: new Set(['/virtual-lib/use.ts']),
+		properties: collectProperties(dtsProg.checker, dtsProg.files),
+	}).module(dtsProg.files.find((f) => f.fileName === '/virtual-lib/use.ts')!).code;
+	assert.ok(swDts.includes('let accessibilityDescription: String? ='), `expected optional String? local for .d.ts counterpart nullable return:\n${swDts}`);
 });
