@@ -19,6 +19,7 @@ import { programSymbolKey } from '../program/stable-names.ts';
 import { tested } from './native/bridging.ts';
 import { rethrowUnlessRefused } from '../semantics/refusals.ts';
 import { byKey, symbolField } from '../semantics/spelled.ts';
+import { planDestructuredProperty } from '../semantics/destructuring.ts';
 import { definedField } from '../semantics/shapes.ts';
 import { baseMethod, declaredCallableName, declaredClassName, heldClassName, prototypeClassSymbol } from '../semantics/classes.ts';
 import { MODELLED_BUFFER_PROTOTYPES } from '../semantics/refuse-receivers.ts';
@@ -842,5 +843,67 @@ export const accessMethods = {
 			return this.isObjectRef(e) && this.declaredTypeOf(e)?.replace(/[?!]$/, '') !== to ? this.narrowCast(e, this.propertyRead(e), to) : this.forcedCast(this.propertyRead(e), to);
 		}
 		return this.propertyRead(e);
+	},
+
+	/** Renders a destructured object property read on Swift from the shared `planDestructuredProperty` decision. */
+	swiftDestructuredProperty(this: Translator, name: ts.ObjectBindingPattern, el: ts.BindingElement, value: string, source: ts.Type, _type: string): { read: string; directField: boolean } {
+		const plan = planDestructuredProperty(
+			{
+				checker: this.checker,
+				states: this.states,
+				shapeFacts: () => this.shapeFacts(),
+				isAny: (n) => this.isAny(n),
+				typeOf: (n) => this.typeOf(n),
+				hasEventMember: (k) => this.core.hasEventMember(k),
+				eventValueKeys: ['value', 'item', 'newValue'],
+				allowEventObjectCast: true,
+			},
+			name,
+			el,
+			source,
+			_type,
+		);
+		const recv = _type.endsWith('?') ? `${value}!` : value;
+		const target = ts.isIdentifier(el.name) ? this.typeOf(el.name) : 'Any?';
+		const readTarget = plan.kind === 'typed' && plan.hasDefault && !isOptional(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+		switch (plan.kind) {
+			case 'nullish': {
+				const raw = plan.untypedSource ? this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(plan.key)})`) : `${value}[jsKey: ${swiftString(plan.key)}]`;
+				return { read: this.fromAny(raw, this.typeOf(el.name)), directField: false };
+			}
+			case 'keyed':
+				return { read: `${RT.jsField}(${value}, ${swiftString(plan.key)})`, directField: false };
+			case 'untyped':
+				return { read: this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(plan.key)})`), directField: false };
+			case 'defined':
+				return { read: this.fromAnyCode(`${value}[jsKey: ${swiftString(plan.key)}]`, this.typeOf(plan.node), true), directField: false };
+			case 'record': {
+				const sub = `${value}[${swiftString(plan.key)}]`;
+				return { read: plan.keepOptional ? sub : this.undefinedAs(sub, ts.isIdentifier(el.name) ? target : plan.valueType), directField: false };
+			}
+			case 'stringLength':
+				return { read: `Double(${recv}.utf16.count)`, directField: false };
+			case 'tupleLength':
+				return { read: `Double(${plan.length})`, directField: false };
+			case 'interopValue':
+				return { read: isUntyped(spelledType(readTarget)) ? `${recv}.value` : this.fromAnyCode(`${recv}.value`, readTarget, true), directField: false };
+			case 'eventObject': {
+				const bare = readTarget.replace(/[?!]$/, '');
+				if (!['Observable', 'Any', 'Double', 'String', 'Bool'].includes(bare) && !isUntyped(spelledType(readTarget))) {
+					return { read: isOptional(readTarget) ? `(${recv}.object as? ${bare})` : `(${recv}.object as! ${bare})`, directField: false };
+				}
+				return { read: `${recv}.object`, directField: true };
+			}
+			case 'eventDynamic': {
+				const dynTarget = el.initializer && this.states.bindingDefault(el) !== 'never' && !isOptional(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+				return { read: isUntyped(spelledType(dynTarget)) ? `${recv}[jsKey: ${swiftString(plan.key)}]` : this.fromAnyCode(`${recv}[jsKey: ${swiftString(plan.key)}]`, dynTarget, true), directField: false };
+			}
+			case 'eventValue':
+				return { read: isUntyped(spelledType(readTarget)) ? `${recv}.${plan.key}` : this.fromAny(`${recv}.${plan.key}`, readTarget), directField: false };
+			case 'typed': {
+				const bridged = this.core.swiftDestructuredCore(source, plan.key, recv, readTarget, el) ?? this.native.swiftDestructuredNative(source, plan.key, recv, readTarget, el);
+				return bridged !== null ? { read: bridged, directField: false } : { read: this.marks.tryIf(this.getterThrows(source, plan.key), `${recv}.${this.throwingGetterRead(source, plan.key) ?? ident(plan.key)}`), directField: true };
+			}
+		}
 	},
 };

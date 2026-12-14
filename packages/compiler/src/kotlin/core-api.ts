@@ -12,6 +12,7 @@ import { rethrowUnlessRefused } from '../semantics/refusals.ts';
 import { isMixinOwnMember } from '../semantics/classes.ts';
 import { nullableTypeNode } from '../semantics/lang.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
+import { inheritedKitOwner, isAppDeclaredProperty } from '../semantics/destructuring.ts';
 import { isGlobalThisSymbol } from '../semantics/globals.ts';
 import { kotlinKitIndex, TOP_LEVEL, NATIVE_MEMBERS, SCRIPT_OBJECTS, KIT } from './core-index.ts';
 
@@ -226,7 +227,13 @@ export class CoreKotlin extends KitTypes implements KotlinCore {
 			}
 			if (sym && sym.flags & ts.SymbolFlags.Alias) return null;
 		}
-		let type = c.getNonNullableType(c.getTypeAtLocation(e));
+		return this.kotlinOwnerOfType(c.getTypeAtLocation(e), e);
+	}
+
+	/** The kit class an instance of `rawType` resolves to, or null. */
+	private kotlinOwnerOfType(rawType: ts.Type, where?: ts.Node, includeSubclasses = false): { name: string; isStatic: false } | null {
+		const c = this.t.checker;
+		let type = c.getNonNullableType(rawType);
 		// `View & { extra?: … }`: the core class.
 		if (type.isIntersection()) type = type.types.find((u) => (u.getSymbol()?.flags ?? 0) & ts.SymbolFlags.Class && isCoreDeclaration(u.getSymbol()?.declarations?.[0])) ?? type;
 		const sym = type.getSymbol();
@@ -251,9 +258,10 @@ export class CoreKotlin extends KitTypes implements KotlinCore {
 			if (kitClass && [...kitClass.members.values()].some((ms) => ms.some((m) => m.kind === 'var' && m.type === 'Any?'))) {
 				return { name: sym.name, isStatic: false };
 			}
+			if (includeSubclasses) return inheritedKitOwner(shimDecl, (cls) => this.t.kitRootOf(cls), (n) => this.index.has(n));
 			return null;
 		}
-		const resolvedT = this.t.type(type, e);
+		const resolvedT = this.t.type(type, where);
 		if (resolvedT === 'EventData' || isUntyped(spelledType(resolvedT))) return null;
 		// A module's default export class (`AbortSignal`): its declared name.
 		const decl = sym.valueDeclaration;
@@ -415,6 +423,29 @@ export class CoreKotlin extends KitTypes implements KotlinCore {
 			return recv.endsWith('?') ? `${recv.slice(0, -1)}?.let { __r -> __r::${name} }` : `${recv}::${name}`;
 		}
 		return this.fromKit(`${recv}.${name}`, m.type, t.typeOf(e), t.nullTolerant(e) || t.states.nilKept(e) || keepsNullable(e), e);
+	}
+
+	/** A destructured core property read (`const { ios, android, parent, customProp } = view`), routed through the same kit resolution & `fromKit` rules as `property()`. */
+	kotlinDestructuredCore(source: ts.Type, key: string, value: string, targetType: string, el: ts.BindingElement): string | null {
+		const rawOwner = this.kotlinOwnerOfType(source, el, true);
+		if (!rawOwner) return null;
+		const ownerName = platformClass(this.index, rawOwner.name, 'android');
+		if (isAppDeclaredProperty(source, key, true)) return null;
+		const t = this.t;
+		const name = this.kitName(ownerName, key);
+		if (name === 'ios' && this.isView(ownerName)) return 'null';
+		const ownAndroid = name === 'android' ? kitMember(this.index, ownerName, name) : null;
+		if (ownAndroid && this.index.has(ownAndroid.type.replace(/\?$/, ''))) return this.fromKit(`${value}.android`, ownAndroid.type, targetType, !!el.initializer || targetType.endsWith('?'));
+		if (NATIVE_MEMBERS.has(name) && this.isView(ownerName)) {
+			return isUntyped(spelledType(targetType)) ? `${value}.nativeView` : `(${value}.nativeView as ${targetType})`;
+		}
+		if (this.isView(ownerName) && !kitMember(this.index, ownerName, name)) {
+			return t.fromAnyCode(`${value}.get(${JSON.stringify(name)})`, targetType, true);
+		}
+		if (ownerName === 'iOSApplication' && !kitMember(this.index, ownerName, name)) return t.fromAnyCode('null', targetType, true);
+		const m = kitMember(this.index, ownerName, name);
+		if (!m || m.kind !== 'var') return null;
+		return this.fromKit(`${value}.${name}`, m.type, targetType, !!el.initializer || targetType.endsWith('?'));
 	}
 
 	/** A core-typed receiver's code: unwrapped where it is nullable and the access is not an optional one (code checked without strictNullChecks). */

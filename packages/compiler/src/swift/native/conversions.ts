@@ -360,19 +360,19 @@ export const nativeConversionsMethods = {
 	},
 
 	/** A Swift API's value as TypeScript reads it: numbers are Double, an implicitly unwrapped or optional object is the object. */
-	fromSwift(this: NativeAPI, code: string, swiftType: SwiftType, e: ts.Expression, as?: string): string {
+	fromSwift(this: NativeAPI, code: string, swiftType: SwiftType, e: ts.Node, as?: string): string {
 		swiftType = this.numericAlias(swiftType);
 		// A result nothing reads: a nil one is no error.
-		if (this.keepOptional.has(e) || ts.isExpressionStatement(e.parent)) return code;
+		if (this.keepOptional.has(e) || (e.parent && ts.isExpressionStatement(e.parent))) return code;
 		// A value only tested (`if (controller.viewControllers)`): nil is falsy, not an error.
-		if (optional(swiftType) && onlyTested(e)) return code;
+		if (optional(swiftType) && ts.isExpression(e) && onlyTested(e)) return code;
 		const tsType = as ?? this.t.typeOf(e);
 		// Lenient code holds a missing one as the optional it is; where it is used, JavaScript's TypeError if that throws.
-		if (!as && optional(swiftType) && !optional(tsType) && !['Double', 'String', 'Bool', 'Void'].includes(tsType) && this.t.lenient && this.t.loose(e)) {
+		if (!as && ts.isExpression(e) && optional(swiftType) && !optional(tsType) && !['Double', 'String', 'Bool', 'Void'].includes(tsType) && this.t.lenient && this.t.loose(e)) {
 			const held = this.fromSwift(code, swiftType, e, optionalType(tsType));
 			return this.t.marks.rootImplicit(held) ? held : this.t.marks.implicitOf(held);
 		}
-		if (!as && optional(swiftType) && !optional(tsType) && !this.t.lenient && this.t.states.nilKept(e)) return this.fromSwift(code, swiftType, e, optionalType(tsType));
+		if (!as && ts.isExpression(e) && optional(swiftType) && !optional(tsType) && !this.t.lenient && this.t.states.nilKept(e)) return this.fromSwift(code, swiftType, e, optionalType(tsType));
 		const b = base(swiftType);
 		const bridged = bridge(code, swiftType, tsType);
 		if (bridged) return bridged;
@@ -381,7 +381,7 @@ export const nativeConversionsMethods = {
 		const narrowedTo = base(tsType);
 		if (declared && /^[A-Z]\w*$/.test(narrowedTo) && narrowedTo !== b && /^[A-Z]\w*$/.test(b) && !this.isEnumType(narrowedTo) && !this.isStructType(narrowedTo) && base(this.t.type(this.t.checker.getTypeOfSymbol(declared), e)) === b) {
 			// Lenient code holds the member optional, checked where it is needed present.
-			if (!optional(tsType) && this.t.lenient && this.t.lenientRef(narrowedTo) !== narrowedTo && this.t.loose(e)) return this.t.marks.castCode(code, narrowedTo, 'as?', true);
+			if (!optional(tsType) && this.t.lenient && this.t.lenientRef(narrowedTo) !== narrowedTo && ts.isExpression(e) && this.t.loose(e)) return this.t.marks.castCode(code, narrowedTo, 'as?', true);
 			return `(${code} as${optional(tsType) ? '?' : '!'} ${narrowedTo})`;
 		}
 		if (b === 'Date' && base(tsType) === 'JSDate') return optional(swiftType) ? unwrapAs(this.t.marks, `${code}.map { JSDate($0) }`, tsType, this.t.lenient && this.t.lenientRef(tsType) !== tsType) : `JSDate(${code})`;

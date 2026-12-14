@@ -264,7 +264,13 @@ export class NativeAPI {
 			if (native && lookupClass(native.module, native.name)) return { ...native, isStatic: true };
 		}
 		// `this` in an app class extending a native one is the class.
-		let type = c.getApparentType(c.getNonNullableType(c.getTypeAtLocation(e)));
+		return this.receiverOfType(c.getTypeAtLocation(e));
+	}
+
+	/** The native class, protocol, or struct an instance of `rawType` resolves to, or null. */
+	receiverOfType(rawType: ts.Type): { module: string; name: string; isStatic: false } | null {
+		const c = this.t.checker;
+		let type = c.getApparentType(c.getNonNullableType(rawType));
 		// A class narrowed by instanceof to another it does not extend (`UISearchBar & UIControl`): the first native one.
 		if (type.isIntersection()) type = type.types.find((u) => this.symbolModule(u.getSymbol()) || this.nativeBase(u)) ?? type;
 		// A union of related native classes (`SDAnimatedImageView | UIImageView`): their common base, matching `either()`.

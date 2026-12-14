@@ -249,9 +249,9 @@ const iosUiKitDecls = [
 	join(modulesDir, '@nativescript/types-ios/lib/ios/objc-x86_64/objc!CoreFoundation.d.ts'),
 	join(modulesDir, '@nativescript/types-ios/lib/ios/objc-x86_64/objc!CoreGraphics.d.ts'),
 ];
-const hasIosTypes = iosUiKitDecls.every((p) => existsSync(p));
+const hasIosSdk = process.platform === 'darwin' && iosUiKitDecls.every((p) => existsSync(p));
 
-test('#99: conditional between native CGPoint and { x, y } literal constructs CGPoint directly on Swift', { skip: !hasIosTypes ? 'requires @nativescript/types-ios' : false }, () => {
+test('#99: conditional between native CGPoint and { x, y } literal constructs CGPoint directly on Swift', { skip: !hasIosSdk ? 'requires macOS iOS SDK and @nativescript/types-ios' : false }, () => {
 	const sw = translateSwift(
 		{
 			'drag.ts': `

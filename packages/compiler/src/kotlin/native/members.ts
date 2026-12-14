@@ -4,6 +4,7 @@ import { ACC_ABSTRACT, ACC_BRIDGE, ACC_PRIVATE, ACC_PROTECTED, ACC_PUBLIC, ACC_S
 import type { AndroidNativeAPI } from './api.ts';
 import { CONVERT, NUMERIC, extensionClasses, skipCasts, type Callable } from './bridging.ts';
 import { cast, ident, lambda, RT } from '../syntax.ts';
+import { isAppDeclaredProperty } from '../../semantics/destructuring.ts';
 import { reassigned } from '../../semantics/nullish.ts';
 
 export const nativeMembersMethods = {
@@ -192,10 +193,15 @@ export const nativeMembersMethods = {
 		return null;
 	},
 
-	destructuredField(this: AndroidNativeAPI, type: ts.Type, name: string, value: string): string | null {
+	kotlinDestructuredNative(this: AndroidNativeAPI, type: ts.Type, name: string, value: string, targetType: string): string | null {
+		if (isAppDeclaredProperty(type, name)) return null;
 		const classes = this.classesOf(type);
 		const f = classes ? this.field(classes, name, false) : null;
-		return f ? this.fromJava(`${value}.${ident(name)}`, f.descriptor, !!f.nullable) : null;
+		if (!f) return null;
+		const csNullable = !!f.nullable && f.descriptor === 'Ljava/lang/CharSequence;';
+		const out = this.fromJava(`${value}.${ident(name)}`, f.descriptor, !!f.nullable);
+		if (csNullable && !targetType.endsWith('?') && targetType !== 'Any?') return `(${out} ?: "")`;
+		return out;
 	},
 	/** Whether script reads a member `name` anywhere: `x.name`, `x['name']`, `{ name }` read from a value. */
 	calledByName(this: AndroidNativeAPI, name: string): boolean {

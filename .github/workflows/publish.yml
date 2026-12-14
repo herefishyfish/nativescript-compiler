@@ -246,7 +246,8 @@ jobs:
             packages/compiler/tests/ios-qualification.test.ts \
             packages/compiler/tests/issues-58-65.test.ts \
             packages/compiler/tests/issues-76-83.test.ts \
-            packages/compiler/tests/issues-92-102.test.ts
+            packages/compiler/tests/issues-92-102.test.ts \
+            packages/compiler/tests/issue-103-destructuring-parity.test.ts
           node packages/compiler/tests/kit-index-check.ts
           node packages/compiler/tests/kit-class-names-check.ts
           npm run build

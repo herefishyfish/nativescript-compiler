@@ -6,6 +6,7 @@ import type { NativeAPI } from './api.ts';
 import { enumModule, lookupClass, lookupEnum, lookupMember, lookupStruct, type NativeMethod, type NativeProperty, type SwiftType } from './sdk.ts';
 import { isStatic } from '../../semantics/throws.ts';
 import { rethrowUnlessRefused } from '../../semantics/refusals.ts';
+import { isAppDeclaredProperty } from '../../semantics/destructuring.ts';
 import { isWriteTarget, appMember } from '../../semantics/ast.ts';
 import { symbolField } from '../../semantics/spelled.ts';
 import { isNamed, isUntyped, spelledType } from '../../semantics/types.ts';
@@ -147,6 +148,31 @@ export const nativeMembersMethods = {
 		// A method tested for (`x.method && x.method(y)`): whether the object has it, as the runtime finds it on the object.
 		if (m.kind === 'method' && tested(e)) return `${r.isStatic ? `(${target}.self as AnyObject)` : target}.responds(to: NSSelectorFromString(${JSON.stringify(m.selector)}))`;
 		throw this.t.error(e, `${r.name}.${e.name.text} read as a value`, 'native');
+	},
+
+	/** A destructured property read (`const { x, y } = cgPoint`, `const { hidden } = uiView`) routed through the same SDK lookup & `fromSwift` bridging as `property()`. */
+	swiftDestructuredNative(this: NativeAPI, source: ts.Type, key: string, value: string, targetType: string, el: ts.BindingElement): string | null {
+		if (isAppDeclaredProperty(source, key)) return null;
+		const r = this.receiverOfType(source);
+		if (!r) return null;
+		const struct = lookupStruct(r.module, r.name);
+		if (struct) {
+			const field = struct.fields[key];
+			return field ? this.fromSwift(`${value}.${key}`, field, el, targetType) : null;
+		}
+		const propName = r.name === 'UIImagePickerController' && key === 'allowsImageEditing' ? 'allowsEditing' : key;
+		const m = this.found(lookupMember(r.module, r.name, propName, false));
+		if (!m) return null;
+		const newer = m.kind === 'property' && m.introduced && parseFloat(m.introduced) > DEPLOYMENT && !this.t.availabilityChecked(parseFloat(m.introduced)) ? parseFloat(m.introduced) : 0;
+		const absent = newer ? this.t.undefinedValue(targetType) : null;
+		if (!absent) this.checkAvailable(m, el, `${r.name}.${key}`);
+		if (absent && m.kind === 'property') {
+			const read = this.fromSwift(`${value}.${m.swift}`, m.type, el, targetType);
+			return `{ () -> ${targetType} in if #available(iOS ${newer}, *) { return ${read} } else { return ${absent} } }()`;
+		}
+		if (m.kind === 'property') return this.fromSwift(`${value}.${m.swift}`, m.type, el, targetType);
+		if (m.kind === 'method' && !m.params.length) return this.fromSwift(`${value}.${m.swift}()`, m.returns, el, targetType);
+		return null;
 	},
 
 	/** When a property access reads a 0-arg native method (which `property()` invokes directly), return its result type. */

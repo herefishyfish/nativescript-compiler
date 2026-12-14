@@ -8,6 +8,7 @@ import type { Translator } from './translator.ts';
 import { rethrowUnlessRefused } from '../semantics/refusals.ts';
 import { isMixinOwnMember } from '../semantics/classes.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
+import { inheritedKitOwner, isAppDeclaredProperty } from '../semantics/destructuring.ts';
 import { isGlobalThisSymbol } from '../semantics/globals.ts';
 
 export const KIT = KIT_APPLE_SOURCES;
@@ -148,7 +149,38 @@ export class CoreAPI extends KitTypes {
 			const decl = c.getNonNullableType(c.getTypeAtLocation(e)).getSymbol()?.declarations?.[0];
 			if (decl && (ts.isInterfaceDeclaration(decl) || ts.isTypeLiteralNode(decl)) && isCoreDeclaration(decl)) return null;
 		}
+		const fromType = this.swiftOwnerOfType(c.getTypeAtLocation(e), e);
+		if (fromType) return fromType;
+		// An interface core's typings declare (`Screen.mainScreen: ScreenMetrics`) where the kit's member holds its class (`MainScreen`).
+		// Or a shape (`Utils.ios: { collections: {…} }`) where the kit's member holds an object of its class, or a type itself (`collections.Type`).
 		let type = c.getNonNullableType(c.getTypeAtLocation(e));
+		if (type.isIntersection()) type = type.types.find((u) => (u.getSymbol()?.flags ?? 0) & ts.SymbolFlags.Class && isCoreDeclaration(u.getSymbol()?.declarations?.[0])) ?? type;
+		const sym = type.getSymbol();
+		if (sym && !this.t.compiledCounterpart(sym) && isCoreDeclaration(sym.declarations?.[0]) && this.t.type(type, e) !== 'EventData') {
+			const name = sym.flags & ts.SymbolFlags.Class ? this.platformClass(coreSymbolName(sym)) : coreSymbolName(sym);
+			if (!this.index.has(name) && sym.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.TypeLiteral) && ts.isPropertyAccessExpression(e)) {
+				const outer = this.owner(e.expression);
+				const held =
+					outer &&
+					kitMember(this.index, outer.name, e.name.text)
+						?.type.replace(/[?!]$/, '')
+						.replace(/^NativeScriptKit\./, '');
+				if (held && this.index.has(held)) return { name: held, isStatic: false };
+				const meta = held && /^([\w.]+)\.Type$/.exec(held)?.[1];
+				if (meta && this.index.has(meta)) return { name: meta, isStatic: true };
+			}
+		}
+		return null;
+	}
+
+	/** The kit class an instance of `rawType` resolves to, or null. */
+	private swiftOwnerOfType(rawType: ts.Type, where?: ts.Node, includeSubclasses = false): { name: string; isStatic: false } | null {
+		const c = this.t.checker;
+		let type = c.getNonNullableType(rawType);
+		if (this.t.library) {
+			const decl = type.getSymbol()?.declarations?.[0];
+			if (decl && (ts.isInterfaceDeclaration(decl) || ts.isTypeLiteralNode(decl)) && isCoreDeclaration(decl)) return null;
+		}
 		// `View & { extra?: … }`: the core class.
 		if (type.isIntersection()) type = type.types.find((u) => (u.getSymbol()?.flags ?? 0) & ts.SymbolFlags.Class && isCoreDeclaration(u.getSymbol()?.declarations?.[0])) ?? type;
 		const sym = type.getSymbol();
@@ -173,25 +205,12 @@ export class CoreAPI extends KitTypes {
 			if (kitClass && [...kitClass.members.values()].some((ms) => ms.some((m) => m.kind === 'var' && m.type === 'Any?'))) {
 				return { name: sym.name, isStatic: false };
 			}
+			if (includeSubclasses) return inheritedKitOwner(shimDecl, (cls) => this.t.kitRootOf(cls), (n) => this.index.has(n));
 			return null;
 		}
 		// Core's event data types are the kit's one EventData, whose members the translator reads directly.
-		if (this.t.type(type, e) === 'EventData') return null;
+		if (this.t.type(type, where) === 'EventData') return null;
 		const name = sym.flags & ts.SymbolFlags.Class ? this.platformClass(coreSymbolName(sym)) : coreSymbolName(sym);
-		// An interface core's typings declare (`Screen.mainScreen: ScreenMetrics`) where the kit's member holds its class (`MainScreen`).
-		// Or a shape (`Utils.ios: { collections: {…} }`) where the kit's member holds an object of its class, or a type itself (`collections.Type`).
-		if (!this.index.has(name) && sym.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.TypeLiteral) && ts.isPropertyAccessExpression(e)) {
-			const outer = this.owner(e.expression);
-			const held =
-				outer &&
-				kitMember(this.index, outer.name, e.name.text)
-					?.type.replace(/[?!]$/, '')
-					.replace(/^NativeScriptKit\./, '');
-			if (held && this.index.has(held)) return { name: held, isStatic: false };
-			const meta = held && /^([\w.]+)\.Type$/.exec(held)?.[1];
-			if (meta && this.index.has(meta)) return { name: meta, isStatic: true };
-		}
-		// A shape core's typings declare (`{ unit: 'dip'; value: number }`) that the kit has no type for (or only an adapter-owned class of the same name, such as Angular's `HttpResponse` vs core's `HttpResponse` interface): read as any object is.
 		if (sym.flags & ts.SymbolFlags.ValueModule) return null;
 		const kitEntry = this.index.get(name);
 		if (!kitEntry || (!(sym.flags & ts.SymbolFlags.Class) && kitEntry.adapter)) return null;
@@ -435,6 +454,22 @@ export class CoreAPI extends KitTypes {
 		const read = isUntyped(spelledType(m.type.trim())) && untyped && ['String', 'Double', 'Bool'].includes(t.typeOf(e)) ? 'Any?' : t.typeOf(e);
 		const optional = (inChain || /[?!]$/.test(m.type.trim())) && !isUntyped(spelledType(read)) && !read.endsWith('?') && (t.readOptional(e) || (!t.lenient && t.states.nilKept(e)));
 		return this.fromKit(this.t.marks.memberOf(recv, '.', name), inChain ? m.type.replace(/[?!]?$/, '?') : m.type, optional ? optionalType(read) : read);
+	}
+
+	/** A destructured core property read (`const { ios, parent, customProp } = view`), routed through the same kit resolution & `fromKit` rules as `property()`. */
+	swiftDestructuredCore(source: ts.Type, key: string, value: string, targetType: string, el: ts.BindingElement): string | null {
+		const owner = this.swiftOwnerOfType(source, el, true);
+		if (!owner) return null;
+		if (isAppDeclaredProperty(source, key, true)) return null;
+		const t = this.t;
+		if (NATIVE_MEMBERS.has(key) && this.isView(owner.name) && !kitMember(this.index, owner.name, key)) return `${value}.nativeView`;
+		const m = kitMember(this.index, owner.name, key);
+		if (this.isView(owner.name) && !m) {
+			return t.fromAnyCode(this.isViewProperty(owner.name, key) ? `${value}.get(${JSON.stringify(key)})` : `${value}[jsKey: ${JSON.stringify(key)}]`, targetType, true);
+		}
+		if (!m) return kitMember(this.index, owner.name, 'jsExpando') ? t.fromAnyCode(`${value}[jsKey: ${JSON.stringify(key)}]`, targetType, true) : null;
+		if (m.kind !== 'var') return null;
+		return this.fromKit(t.marks.memberOf(value, '.', key), m.type, targetType);
 	}
 
 	/** A constant core declares with a literal type (`CoreTypes.AnimationCurve.easeIn` is "easeIn"), as that literal. */

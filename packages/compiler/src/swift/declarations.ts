@@ -5,7 +5,7 @@ import type { Translator } from './translator.ts';
 import { prototypeAlias } from '../semantics/lang.ts';
 import { onlyNullOrPresent } from '../semantics/nullish.ts';
 import { redeclaredVar } from '../semantics/ast.ts';
-import { definedField, untypedResultField } from '../semantics/shapes.ts';
+import { untypedResultField } from '../semantics/shapes.ts';
 import { isKit, isNamed, isUntyped, spelledType } from '../semantics/types.ts';
 
 export const declarationsMethods = {
@@ -320,13 +320,9 @@ export const declarationsMethods = {
 			let fieldType: string | null = null;
 			const meets = this.states.bindingDefault(el);
 			if (ts.isObjectBindingPattern(name)) {
-				const key = (el.propertyName ?? el.name).getText();
-				const record = /^JSRecord<(.*)>$/.exec(this.typeOf(name).replace(/\?$/, ''));
-				const defined = definedField(this.states, () => this.shapeFacts(), name, key);
-				const eventKeyed = (_type || this.typeOf(name)).replace(/[?!]$/, '') === 'EventData' && !this.core.hasEventMember(key);
-				const nullishBinding = ts.isIdentifier(el.name) && (this.states.nullishHeld(el) || this.states.nullish().held.has(el));
-				read = nullishBinding ? this.fromAny(this.isAny(name) || isUntyped(spelledType(_type)) ? this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(key)})`) : `${value}[jsKey: ${swiftString(key)}]`, this.typeOf(el.name)) : meets === 'keyed' ? `${RT.jsField}(${value}, ${swiftString(key)})` : this.isAny(name) || isUntyped(spelledType(_type)) ? this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(key)})`) : defined ? this.fromAnyCode(`${value}[jsKey: ${swiftString(key)}]`, this.typeOf(defined.name!), true) : eventKeyed ? this.fromAnyCode(`${_type.endsWith('?') ? `${value}!` : value}[jsKey: ${swiftString(key)}]`, ts.isIdentifier(el.name) ? this.typeOf(el.name) : 'Any?', true) : record ? this.undefinedAs(`${value}[${swiftString(key)}]`, ts.isIdentifier(el.name) ? this.typeOf(el.name) : record[1]) : this.marks.tryIf(this.getterThrows(source, key), `${_type.endsWith('?') ? `${value}!` : value}.${this.throwingGetterRead(source, key) ?? ident(key)}`);
-				if (!nullishBinding && meets !== 'keyed' && !this.isAny(name) && !isUntyped(spelledType(_type)) && !defined && !eventKeyed && !record) fieldType = this.partType(name, el, k, source, _type);
+				const prop = this.swiftDestructuredProperty(name, el, value, source, _type);
+				read = prop.read;
+				if (prop.directField) fieldType = this.partType(name, el, k, source, _type);
 			} else if (isUntyped(spelledType(_type))) read = this.marks.ownTried(`${RT.jsGet}(${value}, "${k}")`);
 			else if (matchValue) read = this.undefinedAs(this.marks.orNil(this.marks.elementOf(value, k, '.values')), ts.isIdentifier(el.name) ? this.typeOf(el.name) : 'Any?');
 			else if (isTuple) read = `${value}.${k}`;

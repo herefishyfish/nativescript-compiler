@@ -18,6 +18,7 @@ import { isLibDeclaration, isWriteTarget, notIterable } from '../semantics/ast.t
 import { isStatic } from '../semantics/throws.ts';
 import { constClassExpr, declaredCallableName, declaredClassName } from '../semantics/classes.ts';
 import { isIndexableTypeParameter, isKit, isNamed, isUntyped, iterableAssertion, spelledType } from '../semantics/types.ts';
+import { planDestructuredProperty } from '../semantics/destructuring.ts';
 import { definedField } from '../semantics/shapes.ts';
 import { erasedField } from '../semantics/conversion.ts';
 import { programSymbolKey } from '../program/stable-names.ts';
@@ -232,7 +233,7 @@ export const accessMethods = {
 		}
 		const base = this.typeOf(target);
 		// An event's data beyond its name, object and value (a drawer's `side`): read by key.
-		if (isNamed(spelledType(base), 'EventData', false) && !(this.library ? ['eventName', 'object'] : ['value', 'item', 'eventName', 'object', 'index', 'view', 'type', 'state', 'deltaX', 'deltaY', 'scale', 'rotation', 'direction', 'action', 'newValue']).includes(name)) {
+		if (isNamed(spelledType(base), 'EventData', false) && !(this.core ? !!this.core.kitMember('EventData', name) : (this.library ? ['eventName', 'object'] : ['value', 'item', 'eventName', 'object', 'index', 'view', 'type', 'state', 'deltaX', 'deltaY', 'scale', 'rotation', 'direction', 'action', 'newValue']).includes(name))) {
 			if (this.library) {
 				const t = this.typeOf(e);
 				const code = `${RT.jsGet}(${this.expr(target)}, ${kotlinString(name)})`;
@@ -697,5 +698,65 @@ export const accessMethods = {
 		// A compound assignment or update reads the element first.
 		const set = ts.isBinaryExpression(e.parent) && e.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && e.parent.left === e;
 		return this.typeOf(e.expression).endsWith('?') || held ? this.present(read, e.argumentExpression, e.expression, set) : target;
+	},
+
+	/** Renders a destructured object property read on Kotlin from the shared `planDestructuredProperty` decision. */
+	kotlinDestructuredProperty(this: Translator, name: ts.ObjectBindingPattern, el: ts.BindingElement, value: string, source: ts.Type, type: string): { read: string; directField: boolean } {
+		const plan = planDestructuredProperty(
+			{
+				checker: this.checker,
+				states: this.states,
+				shapeFacts: () => this.shapeFacts(),
+				isAny: (n) => this.isAny(n),
+				typeOf: (n) => this.typeOf(n),
+				hasEventMember: (k) => (this.core ? !!this.core.kitMember('EventData', k) : (this.library ? ['eventName', 'object'] : ['value', 'item', 'eventName', 'object', 'index', 'view', 'type', 'state', 'deltaX', 'deltaY', 'scale', 'rotation', 'direction', 'action', 'newValue']).includes(k)),
+				eventValueKeys: ['value', 'item'],
+				allowEventObjectCast: !!this.generatedKit,
+			},
+			name,
+			el,
+			source,
+			type,
+		);
+		const t = this.typeOf(el.name);
+		const target = ts.isIdentifier(el.name) ? t : 'Any?';
+		const readTarget = plan.kind === 'typed' && plan.hasDefault && !isNullable(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+		switch (plan.kind) {
+			case 'nullish':
+				return { read: this.fromAny(`${RT.jsGet}(${value}, ${kotlinString(plan.key)})`, t), directField: false };
+			case 'keyed':
+				return { read: `${RT.jsField}(${value}, ${kotlinString(plan.key)})`, directField: false };
+			case 'untyped':
+				return { read: `${RT.jsGet}(${value}, ${kotlinString(plan.key)})`, directField: false };
+			case 'defined':
+				return { read: this.fromAnyCode(`${RT.jsGet}(${value}, ${kotlinString(plan.key)})`, this.typeOf(plan.node), true), directField: false };
+			case 'record': {
+				const sub = `${value}[${kotlinString(plan.key)}]`;
+				return { read: plan.keepOptional ? sub : this.undefinedAs(sub, ts.isIdentifier(el.name) ? t : plan.valueType), directField: false };
+			}
+			case 'stringLength':
+				return { read: `${value}.length.toDouble()`, directField: false };
+			case 'tupleLength':
+				return { read: `${plan.length}.0`, directField: false };
+			case 'interopValue':
+				return { read: `${value}.value`, directField: true };
+			case 'eventObject': {
+				if (!isUntyped(spelledType(readTarget)) && !/^Observable\??$/.test(readTarget)) {
+					return { read: isNullable(readTarget) ? `(${value}.\`object\` as? ${readTarget.replace(/\?$/, '')})` : `(${value}.\`object\` as ${readTarget})`, directField: false };
+				}
+				return { read: `${value}.\`object\``, directField: true };
+			}
+			case 'eventDynamic': {
+				const dynTarget = el.initializer && this.states.bindingDefault(el) !== 'never' && !isNullable(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+				const code = this.library ? `${RT.jsGet}(${value}, ${kotlinString(plan.key)})` : `${value}.jsGet(${kotlinString(plan.key)})`;
+				return { read: isUntyped(spelledType(dynTarget)) ? code : this.fromAnyCode(code, dynTarget, true), directField: false };
+			}
+			case 'eventValue':
+				return { read: isUntyped(spelledType(readTarget)) ? `${value}.${plan.key}` : this.fromAny(`${value}.${plan.key}`, readTarget), directField: false };
+			case 'typed': {
+				const bridged = this.core?.kotlinDestructuredCore?.(source, plan.key, value, readTarget, el) ?? this.native?.kotlinDestructuredNative?.(source, plan.key, value, readTarget) ?? null;
+				return bridged !== null ? { read: bridged, directField: false } : { read: `${value}.${ident(plan.key)}`, directField: true };
+			}
+		}
 	},
 };
