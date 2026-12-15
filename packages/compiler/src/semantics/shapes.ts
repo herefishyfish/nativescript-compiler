@@ -221,12 +221,19 @@ export function contextualLiteralType(e: ts.ObjectLiteralExpression, checker: ts
 
 /**
  * The contextual type an array literal may adopt: non-any/unknown/type-parameter, and compatible with its own
- * elements when non-empty (so an un-checked fallback hint like `string[]` on `names[0] ?? [Symbol()]` does not
- * overwrite `symbol[]`).
+ * elements when it sits on the fallback RHS of `??` or `||` (so an un-checked LHS hint like `string[]` on
+ * `names[0] ?? [Symbol()]` does not overwrite `symbol[]`, while explicit annotations like `const xs: T[] = [null]`
+ * keep their declared target type).
  */
 export function contextualArrayType(e: ts.ArrayLiteralExpression, context: ts.Type | undefined, checker: ts.TypeChecker): ts.Type | undefined {
 	if (!context || context.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) return undefined;
-	return !e.elements.length || checker.isTypeAssignableTo(checker.getTypeAtLocation(e), context) ? context : undefined;
+	let up: ts.Node = e;
+	while (ts.isParenthesizedExpression(up.parent)) up = up.parent;
+	const fallbackRhs =
+		ts.isBinaryExpression(up.parent) &&
+		up.parent.right === up &&
+		(up.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || up.parent.operatorToken.kind === ts.SyntaxKind.BarBarToken);
+	return !fallbackRhs || !e.elements.length || checker.isTypeAssignableTo(checker.getTypeAtLocation(e), context) ? context : undefined;
 }
 
 /**

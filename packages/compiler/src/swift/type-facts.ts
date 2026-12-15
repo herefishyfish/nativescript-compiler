@@ -463,9 +463,9 @@ export const typeFactsMethods = {
 		return z ? `${declared} = ${z}` : declared;
 	},
 	/** A declaration's type and initial value when no read can see it before its real value is assigned (`deadZoneBinding`). */
-	setBeforeRead(this: Translator, t: string): string {
+	setBeforeRead(this: Translator, t: string, present = false): string {
 		const z = this.zero(t);
-		if (z) return `${z === 'nil' ? t : this.lenientRef(t)} = ${z}`;
+		if (z) return `${z === 'nil' || present ? t : this.lenientRef(t)} = ${z}`;
 		return implicitType(t);
 	},
 	deferred(this: Translator, t: string): string {

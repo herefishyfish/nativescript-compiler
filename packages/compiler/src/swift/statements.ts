@@ -155,7 +155,7 @@ export const statementsMethods = {
 				if (!early) continue;
 				this.forwardDeclared.add(d);
 				const t = this.typeOf(d.name);
-				forward.push(`${this.indent}var ${ident(d.name.text)}: ${d.initializer && deadZoneBinding(d) ? this.setBeforeRead(t) : this.deferred(t)}`);
+				forward.push(`${this.indent}var ${ident(d.name.text)}: ${d.initializer && deadZoneBinding(d) ? this.setBeforeRead(t, this.madePresent(d)) : this.deferred(t)}`);
 			}
 		});
 		return forward;
