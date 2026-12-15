@@ -726,8 +726,14 @@ export const accessMethods = {
 				return { read: this.fromAny(`${RT.jsGet}(${value}, ${kotlinString(plan.key)})`, t), directField: false };
 			case 'keyed':
 				return { read: `${RT.jsField}(${value}, ${kotlinString(plan.key)})`, directField: false };
-			case 'untyped':
-				return { read: `${RT.jsGet}(${value}, ${kotlinString(plan.key)})`, directField: false };
+			case 'untyped': {
+				const raw = `${RT.jsGet}(${value}, ${kotlinString(plan.key)})`;
+				if (plan.convert && !isUntyped(spelledType(readTarget))) {
+					const ktWant = el.initializer && this.states.bindingDefault(el) !== 'never' && !isNullable(readTarget) ? optionalType(readTarget) : readTarget;
+					return { read: this.checkedBinding(el, raw, ktWant) ?? this.fromAny(raw, ktWant), directField: false };
+				}
+				return { read: raw, directField: false };
+			}
 			case 'defined':
 				return { read: this.fromAnyCode(`${RT.jsGet}(${value}, ${kotlinString(plan.key)})`, this.typeOf(plan.node), true), directField: false };
 			case 'record': {
@@ -738,6 +744,12 @@ export const accessMethods = {
 				return { read: `${value}.length.toDouble()`, directField: false };
 			case 'tupleLength':
 				return { read: `${plan.length}.0`, directField: false };
+			case 'arrayIndex': {
+				const ktElem = `${value}.element(${plan.index}.0)`;
+				const ktWant = el.initializer && this.states.bindingDefault(el) !== 'never' && !isNullable(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+				if (isUntyped(spelledType(plan.elemType)) && !isUntyped(spelledType(ktWant))) return { read: this.fromAny(ktElem, ktWant), directField: false };
+				return { read: !isNullable(ktWant) && !isUntyped(spelledType(ktWant)) ? this.undefinedAs(ktElem, ktWant) : ktElem, directField: false };
+			}
 			case 'interopValue':
 				return { read: `${value}.value`, directField: true };
 			case 'eventObject': {

@@ -134,7 +134,7 @@ export const classesMethods = {
 	/** Whether calling a function value throws: one naming a function declaration throws as its body does; any other may. */
 	valueThrows(this: Translator, e: ts.Expression): boolean {
 		const decl = ts.isIdentifier(e) ? this.resolve(e)?.valueDeclaration : undefined;
-		return !(decl && ts.isFunctionDeclaration(decl) && decl.body && !decl.getSourceFile().isDeclarationFile && !isAsync(decl) && !decl.asteriskToken && !this.throwsInfo.fn(decl));
+		return !(decl && ts.isFunctionDeclaration(decl) && decl.body && !decl.getSourceFile().isDeclarationFile && (!isAsync(decl) || !!decl.asteriskToken) && !this.throwsInfo.fn(decl));
 	},
 
 	/** An expression written as a runtime helper that cannot throw: a class read through `.constructor` (library mode), `Object.prototype.toString.call(x)`. */

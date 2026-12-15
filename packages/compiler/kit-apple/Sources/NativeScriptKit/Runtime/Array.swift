@@ -50,6 +50,9 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     @usableFromInline final var jsHoles: Set<Int>?
     /// True only once a hole sentinel (`jsHoleNumber`/`jsHoleString`) may exist in `held`; dense arrays skip sentinel bit-pattern checks on every read.
     @usableFromInline final var mayHaveHoles = false
+    /// Logical length and out-of-line elements when `length` or an index jumps far past `held.count` (sparse array tail).
+    @usableFromInline final var sparseLength: Int?
+    @usableFromInline final var sparseElements: [Int: Element]?
     public final var jsTracker: JSTracker?
 
     public init() { held = [] }
@@ -109,6 +112,7 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
 
     /// `storage.count`, which a view reads from its typed array without reading the elements.
     @inlinable @inline(__always) final var heldCount: Int {
+        if let s = sparseLength { return s }
         let n = held.count
         if JSArray.viewable && n == 0 { return viewCount() }
         return n
@@ -122,6 +126,11 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
 
     @inlinable @inline(__always) final func read(_ index: Int) -> Element {
         if let source = shared { return JSArray.viewed(source.jsElement(at: index)) }
+        if index >= held.count {
+            if let v = sparseElements?[index] { return jsTracker != nil ? jsReactive(v) : v }
+            if let hole = JSArray.hole { return hole }
+            outOfRange(index)
+        }
         if jsTracker != nil { return jsReactive(held[index]) }
         return held[index]
     }
@@ -204,11 +213,25 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
             do { try source.jsSetLength(n) } catch { jsReportUncaught(jsCaught(error)) }
             return
         }
-        if n < storage.count {
-            storage.removeLast(storage.count - n)
-            if jsHoles != nil {
-                jsHoles = jsHoles?.filter { $0 < n }
-                if jsHoles?.isEmpty == true { jsHoles = nil }
+        if n <= held.count {
+            sparseLength = nil
+            sparseElements = nil
+            if n < held.count {
+                held.removeLast(held.count - n)
+                if jsHoles != nil {
+                    jsHoles = jsHoles?.filter { $0 < n }
+                    if jsHoles?.isEmpty == true { jsHoles = nil }
+                }
+            }
+            trigger()
+        } else if sparseLength != nil || n - held.count > 65_536 {
+            guard JSArray.hole != nil else {
+                fatalError("JSArray<\(Element.self)>: length \(n) beyond \(held.count) needs an optional Element for the empty slots")
+            }
+            sparseLength = n
+            if let sp = sparseElements {
+                let kept = sp.filter { $0.key < n }
+                sparseElements = kept.isEmpty ? nil : kept
             }
             trigger()
         } else if n > storage.count {
@@ -228,6 +251,13 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
         }
     }
 
+    @usableFromInline final func writeSparse(_ i: Int, _ newValue: Element) {
+        var sp = sparseElements ?? [:]
+        sp[i] = newValue
+        sparseElements = sp
+        if i >= (sparseLength ?? held.count) { sparseLength = i + 1 }
+    }
+
     /// `a[i]` as JavaScript reads it: nil (undefined) unless `i` is an integer index in range of a slot that is not empty,
     /// or a key set outside the indexes (`a[-1] = v`).
     /// Inlinable: every typed element read goes through it, which the app's module then specializes.
@@ -243,7 +273,10 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
             }
             return elementOther(i)
         }
-        guard let k = Int(exactly: i), k >= 0, k < held.count else { return index(i) == nil ? nonIndexed(i) : nil }
+        guard let k = Int(exactly: i), k >= 0, k < held.count else {
+            if let k = Int(exactly: i), k >= held.count, let v = sparseElements?[k] { return jsTracker == nil ? v : jsReactive(v) }
+            return index(i) == nil ? nonIndexed(i) : nil
+        }
         if !JSArray.holdsNumbers && !JSArray.holdsStrings && jsHoles?.contains(k) == true { return nil }
         let e = jsTracker == nil ? held[k] : jsReactive(held[k])
         return (mayHaveHoles && JSArray.isHole(e)) ? nil : e
@@ -252,6 +285,10 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     /// `element(i)` past the elements this array holds: a view's element, a key outside the indexes, or undefined.
     @inlinable @inline(never) final func elementOther(_ i: Double) -> Element? {
         guard let k = Int(exactly: i), k >= 0, k < heldCount else { return index(i) == nil ? nonIndexed(i) : nil }
+        if sparseLength != nil && k >= held.count {
+            guard let v = sparseElements?[k] else { return nil }
+            return jsTracker == nil ? v : jsReactive(v)
+        }
         return read(k)
     }
 
@@ -291,10 +328,12 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
                     jsHoles?.remove(i)
                     if jsHoles?.isEmpty == true { jsHoles = nil }
                 }
-            } else if i == held.count {
+            } else if i == held.count && sparseLength == nil {
                 held.append(newValue)
             } else if i >= 4_294_967_295 {
                 return setNonIndexed(Double(i), newValue)
+            } else if i >= held.count && (sparseLength != nil || i - held.count > 65_536) {
+                writeSparse(i, newValue)
             } else if i > held.count {
                 let start = held.count
                 let hole = JSArray.hole
@@ -350,10 +389,12 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
                 jsHoles?.remove(i)
                 if jsHoles?.isEmpty == true { jsHoles = nil }
             }
-        } else if i == held.count {
+        } else if i == held.count && sparseLength == nil {
             held.append(newValue)
         } else if i >= 4_294_967_295 {
             return setNonIndexed(Double(i), newValue)
+        } else if i >= held.count && (sparseLength != nil || i - held.count > 65_536) {
+            writeSparse(i, newValue)
         } else if i > held.count {
             let start = held.count
             let hole = JSArray.hole
@@ -524,6 +565,20 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
             do { for item in items { try source.jsSetElement(JSArray.boxed(item), at: source.jsLength) } } catch { jsReportUncaught(jsCaught(error)) }
             return Double(source.jsLength)
         }
+        if let total = sparseLength {
+            if items.isEmpty { return Double(total) }
+            if total + items.count > 4_294_967_295 {
+                jsReportUncaught(JSRangeError("Invalid array length"))
+                return Double(total)
+            }
+            var idx = total
+            for item in items {
+                writeSparse(idx, item)
+                idx += 1
+            }
+            trigger()
+            return Double(sparseLength ?? idx)
+        }
         storage.append(contentsOf: items)
         trigger()
         return Double(storage.count)
@@ -536,6 +591,20 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
             let value = read(n - 1)
             setLength(n - 1)
             return value
+        }
+        if let total = sparseLength {
+            guard total > 0 else { return nil }
+            let last = total - 1
+            let value = sparseElements?.removeValue(forKey: last)
+            if last <= held.count {
+                sparseLength = nil
+                sparseElements = nil
+            } else {
+                sparseLength = last
+            }
+            trigger()
+            if let v = value { return jsTracker != nil ? jsReactive(v) : v }
+            return nil
         }
         guard !storage.isEmpty else { return nil }
         let value = storage.removeLast()
@@ -740,11 +809,25 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     /// `array.indexOf(value, fromIndex)` with `===` (NaN is never found; objects by identity).
     public final func indexOf(_ value: Element, _ fromIndex: Double = 0) -> Double {
         track()
+        if let total = sparseLength {
+            var k = jsRelativeIndex(fromIndex, total)
+            if k >= total { return -1 }
+            while k < held.count {
+                if !JSArray.isHole(held[k]) && jsHoles?.contains(k) != true && JSArray.strictEquals(held[k], value) { return Double(k) }
+                k += 1
+            }
+            if let sp = sparseElements {
+                for key in sp.keys.sorted() where key >= k && key < total {
+                    if let elem = sp[key], JSArray.strictEquals(elem, value) { return Double(key) }
+                }
+            }
+            return -1
+        }
         let elements = storage
         let length = elements.count
         var k = jsRelativeIndex(fromIndex, length)
         while k < length {
-            if JSArray.strictEquals(elements[k], value) { return Double(k) }
+            if !JSArray.isHole(elements[k]) && jsHoles?.contains(k) != true && JSArray.strictEquals(elements[k], value) { return Double(k) }
             k += 1
         }
         return -1
@@ -753,6 +836,24 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     /// `array.lastIndexOf(value, fromIndex)` with `===`.
     public final func lastIndexOf(_ value: Element, _ fromIndex: Double? = nil) -> Double {
         track()
+        if let total = sparseLength {
+            guard total > 0 else { return -1 }
+            let n = fromIndex.map(jsToIntegerOrInfinity) ?? Double(total - 1)
+            if n == -.infinity { return -1 }
+            let from = n >= 0 ? Int(Swift.min(n, Double(total - 1))) : jsClampedInt(Double(total) + n)
+            guard from >= 0 else { return -1 }
+            if let sp = sparseElements {
+                for key in sp.keys.sorted(by: >) where key <= from {
+                    if let elem = sp[key], JSArray.strictEquals(elem, value) { return Double(key) }
+                }
+            }
+            var k = Swift.min(from, held.count - 1)
+            while k >= 0 {
+                if !JSArray.isHole(held[k]) && jsHoles?.contains(k) != true && JSArray.strictEquals(held[k], value) { return Double(k) }
+                k -= 1
+            }
+            return -1
+        }
         let elements = storage
         let length = elements.count
         guard length > 0 else { return -1 }
@@ -760,7 +861,7 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
         if n == -.infinity { return -1 }
         var k = n >= 0 ? Int(Swift.min(n, Double(length - 1))) : jsClampedInt(Double(length) + n)
         while k >= 0 {
-            if JSArray.strictEquals(elements[k], value) { return Double(k) }
+            if !JSArray.isHole(elements[k]) && jsHoles?.contains(k) != true && JSArray.strictEquals(elements[k], value) { return Double(k) }
             k -= 1
         }
         return -1
@@ -769,6 +870,25 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     /// `array.includes(value, fromIndex)` with SameValueZero (NaN is found).
     public final func includes(_ value: Element, _ fromIndex: Double = 0) -> Bool {
         track()
+        if let total = sparseLength {
+            var k = jsRelativeIndex(fromIndex, total)
+            if k >= total { return false }
+            let searchingUndefined = (value as Any?) == nil
+            while k < held.count {
+                let isHole = JSArray.isHole(held[k]) || jsHoles?.contains(k) == true
+                if isHole ? searchingUndefined : JSArray.sameValueZero(held[k], value) { return true }
+                k += 1
+            }
+            if let sp = sparseElements {
+                if searchingUndefined && (total - Swift.max(k, held.count)) > sp.count { return true }
+                for key in sp.keys.sorted() where key >= k && key < total {
+                    if let elem = sp[key], JSArray.sameValueZero(elem, value) { return true }
+                }
+            } else if searchingUndefined && k < total {
+                return true
+            }
+            return false
+        }
         let elements = storage
         let length = elements.count
         var k = jsRelativeIndex(fromIndex, length)
@@ -1167,18 +1287,26 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     public final func jsElement(at index: Int) -> Any? {
         if let source = shared { return source.jsElement(at: index) }
         track()
+        if index >= held.count {
+            return sparseElements?[index].flatMap { JSArray.untyped(jsTracker != nil ? jsReactive($0) : $0) }
+        }
         return index >= 0 && index < storage.count && !JSArray.isHole(storage[index]) && jsHoles?.contains(index) != true ? JSArray.untyped(read(index)) : nil
     }
 
     public final func jsHasElement(at index: Int) -> Bool {
         if let source = shared { return source.jsHasElement(at: index) }
         track()
+        if index >= held.count { return sparseElements?[index] != nil }
         return index >= 0 && index < storage.count && !JSArray.isHole(storage[index]) && jsHoles?.contains(index) != true
     }
 
     public final func jsDeleteElement(at index: Int) {
         if let source = shared {
             source.jsDeleteElement(at: index)
+            return
+        }
+        if index >= held.count {
+            if sparseElements?.removeValue(forKey: index) != nil { trigger() }
             return
         }
         guard index >= 0, index < held.count, let hole = JSArray.hole else { return }

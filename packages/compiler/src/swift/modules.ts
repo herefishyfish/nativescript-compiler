@@ -928,7 +928,7 @@ ${members.join('\n')}
 	/** `code`'s object as the shape class `name`: the one view of it, or in library code and for a class written without a view mode, a new object read from its keys. */
 	viewOf(this: Translator, name: string, code: string): string {
 		if (name === 'Any') return code;
-		if (this.shapes.named(name)?.fields.some((f) => f.accessor)) return `(${code} as! ${name})`;
+		if (this.shapes.named(name)?.fields.some((f) => f.accessor)) return `${name}.jsView(${code})`;
 		if ((this.library && !resultShapeNamed(this, name)) || this.unviewable.has(name) || (this.shapesWritten.has(name) && !this.viewed.has(name))) return `${name}(jsObject: ${code})`;
 		this.viewed.add(name);
 		return `${name}.jsView(${code})`;

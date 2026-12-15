@@ -215,24 +215,34 @@ export const conversionMethods = {
 	accessorClass(this: Translator, name: string, fields: ShapeField[]): string {
 		const params: string[] = [];
 		const body: string[] = [];
+		const viewArgs: string[] = [];
 		for (const f of fields) {
 			const n = ident(f.name);
 			const a = f.accessor;
 			if (!a) {
 				params.push(`var ${n}: ${f.type}${holdsNil(heldOf(spelledType(f.type))) ? ' = null' : ''}`);
+				viewArgs.push(`${n} = ${this.fromAny(`${RT.jsField}(o, ${kotlinString(f.name)})`, f.type, f.name)}`);
 				continue;
 			}
 			const ak = n.replace(/`/g, '');
-			if (a.get) params.push(`private val __get_${ak}: (${name}) -> ${f.type}`);
-			if (a.set) params.push(`private val __set_${ak}: (${name}, ${a.value}) -> Unit`);
+			if (a.get) {
+				params.push(`private val __get_${ak}: (${name}) -> ${f.type}`);
+				viewArgs.push(`__get_${ak} = { ${this.fromAny(`${RT.jsGet}(o, ${kotlinString(f.name)})`, f.type, f.name)} }`);
+			}
+			if (a.set) {
+				params.push(`private val __set_${ak}: (${name}, ${a.value}) -> Unit`);
+				viewArgs.push(`__set_${ak} = { _, __v -> ${RT.jsSet}(o, ${kotlinString(f.name)}, ${RT.jsBox}(__v)) }`);
+			}
 			body.push(`    ${a.set ? 'var' : 'val'} ${n}: ${f.type}`, `        get() = ${a.get ? `__get_${ak}(this)` : 'null'}`);
 			if (a.set) body.push(`        set(v) { __set_${ak}(this, v${a.get ? '' : '!!'}) }`);
 		}
-		const lines = [`class ${name}(${[...params, 'private val jsOrder: List<String>? = null'].join(', ')}) : JSDynamic, JSAccessorKeyed {`, ...body];
-		lines.push(`    override val jsKeys: List<String> get() = jsOrder ?: listOf(${fields.map((f) => kotlinString(f.name)).join(', ')})`);
+		const lines = [`class ${name}(${[...params, 'private val jsOrder: List<String>? = null', 'private val jsRoot: JSDynamic? = null'].join(', ')}) : JSDynamic, JSAccessorKeyed, JSViewing {`, ...body];
+		lines.push('    override val jsViewRoot: JSDynamic? get() = jsRoot');
+		lines.push('    companion object {', `        fun jsView(o: Any?): ${name} = (o as? ${name}) ?: ${name}(${[...viewArgs, `jsRoot = ${RT.jsViewRootOf}(o)`].join(', ')})`, '    }');
+		lines.push(`    override val jsKeys: List<String> get() = jsRoot?.jsKeys ?: jsOrder ?: listOf(${fields.map((f) => kotlinString(f.name)).join(', ')})`);
 		lines.push('    override val jsClassName: String? get() = null');
-		lines.push(`    override fun jsGet(key: String): Any? = when (key) {`, ...fields.map((f) => `        ${kotlinString(f.name)} -> this.${ident(f.name)}`), '        else -> null', '    }');
-		lines.push(`    override fun jsSet(key: String, value: Any?) {`, '        when (key) {');
+		lines.push(`    override fun jsGet(key: String): Any? {`, `        if (jsRoot != null) return ${RT.jsGet}(jsRoot, key)`, '        return when (key) {', ...fields.map((f) => `            ${kotlinString(f.name)} -> this.${ident(f.name)}`), '            else -> null', '        }', '    }');
+		lines.push(`    override fun jsSet(key: String, value: Any?) {`, `        if (jsRoot != null) { ${RT.jsSet}(jsRoot, key, value); return }`, '        when (key) {');
 		for (const f of fields) if (!f.accessor || f.accessor.set) lines.push(`            ${kotlinString(f.name)} -> this.${ident(f.name)} = ${this.fromAny(this.marks.pureCode('value'), f.type, f.name)}`);
 		lines.push('            else -> {}', '        }', '    }');
 		lines.push('    override fun jsAccessorKind(key: String): String? = when (key) {');
@@ -266,9 +276,10 @@ export const conversionMethods = {
 			out.push({ conformance: 'JSToPrimitive', lines: [`    override fun jsToPrimitive(hint: String): Any? = ${RT.jsOrdinaryToPrimitive}(hint, ${own(valueOf)}, ${own(toStr)})`] });
 		}
 		if (fields.some((f) => f.symbol && f.name === 'jsToStringTag' && !f.accessor && f.type === 'String')) out.push({ conformance: 'JSToStringTag', lines: [] });
-		const symbolIter = fields.find((x) => x.name === 'jsSymbolIterator');
-		if (symbolIter) {
-			const ret = functionTypeParts(symbolIter.type.replace(/^\((.*)\)\?$/, '$1'))?.ret ?? 'Any?';
+		const symbolIter = fields.find((x) => x.name === 'jsSymbolIterator' && !x.accessor);
+		const symbolIterParts = symbolIter && !holdsNil(heldOf(spelledType(symbolIter.type))) ? functionTypeParts(symbolIter.type) : null;
+		if (symbolIter && symbolIterParts && symbolIterParts.params.length === 0) {
+			const ret = symbolIterParts.ret;
 			const rawExpr = ret === 'Unit' ? 'kotlin.run { jsSymbolIterator(); null }' : 'jsSymbolIterator()';
 			const anyExpr = /^JS(?:Iterator|Generator)<.*>$/.test(ret) || ret === 'JSIteratorProtocol' ? 'jsSymbolIterator()' : `${RT.jsIteratorResult}(${rawExpr})`;
 			out.push({
@@ -276,7 +287,14 @@ export const conversionMethods = {
 				lines: [`    override fun jsAnyIterator(): JSIteratorProtocol = ${anyExpr}`, `    override fun jsRawIterator(): Any? = ${rawExpr}`],
 			});
 		}
-		if (fields.some((f) => f.name === 'jsSymbolAsyncIterator')) out.push({ conformance: 'JSAsyncIterableValue', lines: ['    override fun jsAnyAsyncIterator(): JSAsyncIteratorProtocol = jsSymbolAsyncIterator() as JSAsyncIteratorProtocol'] });
+		const symbolAsyncIter = fields.find((x) => x.name === 'jsSymbolAsyncIterator' && !x.accessor);
+		const symbolAsyncParts = symbolAsyncIter && !holdsNil(heldOf(spelledType(symbolAsyncIter.type))) ? functionTypeParts(symbolAsyncIter.type) : null;
+		if (symbolAsyncIter && symbolAsyncParts && symbolAsyncParts.params.length === 0) {
+			const ret = symbolAsyncParts.ret;
+			const rawExpr = ret === 'Unit' ? 'kotlin.run { jsSymbolAsyncIterator(); null }' : 'jsSymbolAsyncIterator()';
+			const anyExpr = /^JS(?:AsyncIterator|AsyncGenerator)<.*>$/.test(ret) || ret === 'JSAsyncIteratorProtocol' ? 'jsSymbolAsyncIterator()' : `${RT.jsAsyncIteratorResult}(${rawExpr})`;
+			out.push({ conformance: 'JSAsyncIterableValue', lines: [`    override fun jsAnyAsyncIterator(): JSAsyncIteratorProtocol = ${anyExpr}`] });
+		}
 		return out;
 	},
 

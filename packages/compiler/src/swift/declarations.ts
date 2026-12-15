@@ -335,7 +335,7 @@ export const declarationsMethods = {
 				const firstKey = firstProp && (ts.isIdentifier(firstProp) || ts.isStringLiteral(firstProp)) ? swiftString(firstProp.text) : 'nil';
 				const rawEl = /^JSArray<Any\?>[?!]?$/.test(_type) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k);
 				read = this.marks.ownTried(`${RT.jsDestructured}(${rawEl}, ${firstKey})`);
-			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && isOptional(this.partType(name, el, k, source, _type) ?? '') ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
+			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (/^JSArray<.*\?>[?!]?$/.test(_type) || (meets !== 'element' && isOptional(this.partType(name, el, k, source, _type) ?? '')) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
 			let initTarget: string | undefined;
 			if (el.initializer && meets !== 'never') {
 				const target = meets === 'keyed' ? 'Any?' : ts.isIdentifier(el.name) ? this.typeOf(el.name) : (this.partType(name, el, k, source, _type) ?? this.typeOf(el.name));

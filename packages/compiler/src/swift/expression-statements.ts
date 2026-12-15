@@ -60,7 +60,10 @@ export const exprStatementsMethods = {
 		const type = untyped ? 'Any?' : literal ? this.typeOf(bare) : this.typeOf(right);
 		const lines = [untyped ? `let ${value}: Any? = ${this.tryPrefix(right)}${this.dynamicObject(bare as ts.ObjectLiteralExpression)}` : literal ? `let ${value} = ${this.marks.tryBefore(this.tryPrefix(right), this.expr(bare))}` : `let ${value}: ${type} = ${this.marks.tryBefore(this.tryPrefix(right), this.coerce(right, type))}`];
 		this.assignParts(pattern, value, type, this.checker.getTypeAtLocation(right), lines);
-		return asValue ? `{ () ${throws ? 'throws ' : ''}-> ${type} in ${lines.join('; ')}; return ${value} }()` : this.marks.blockCode(`do { ${lines.join('; ')} }`);
+		const needsTry = throws || lines.some((l) => /\btry\b/.test(l));
+		if (!asValue) return this.marks.blockCode(`do { ${lines.join('; ')} }`);
+		const iife = `{ () ${needsTry ? 'throws ' : ''}-> ${type} in ${lines.join('; ')}; return ${value} }()`;
+		return needsTry && !throws ? this.marks.tryCode(iife) : iife;
 	},
 
 	assignParts(this: Translator, pattern: ts.ArrayLiteralExpression | ts.ObjectLiteralExpression, value: string, type: string, source: ts.Type, lines: string[]): void {
@@ -161,7 +164,7 @@ export const exprStatementsMethods = {
 			const part = prop && this.checker.getTypeOfSymbolAtLocation(prop, pattern);
 			const record = /^JSRecord<(.*)>\??$/.exec(type)?.[1];
 			if (untyped || !part) write(target, this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(key)})`), 'Any?', part);
-			else if (record) write(target, `${value}[${swiftString(key)}]`, optionalType(record), part);
+			else if (record) write(target, `${type.endsWith('?') ? `${value}!` : value}[${swiftString(key)}]`, optionalType(record), part);
 			else {
 				const pt = this.type(part, pattern);
 				const d = prop!.valueDeclaration ?? prop!.declarations?.[0];

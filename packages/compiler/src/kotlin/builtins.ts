@@ -3,15 +3,16 @@ import ts from 'typescript';
 import { MATH, MATH_OF_SPREAD } from './library.ts';
 import { mathFunction } from '../semantics/apis/math.ts';
 import type { Translator } from './translator.ts';
-import { arrayMember, typedFlatPlan } from '../semantics/apis/array.ts';
+import { arrayCallbackShape, arrayMember, typedFlatPlan } from '../semantics/apis/array.ts';
 import { collectionMember } from '../semantics/apis/mapset.ts';
 import { argumentRunsConversion, numberMember } from '../semantics/apis/number.ts';
 import { promiseMember } from '../semantics/apis/promise.ts';
 import { regexpStringMember } from '../semantics/apis/regexp.ts';
 import { stringMember } from '../semantics/apis/string.ts';
-import { cast, functionTypeParts, ident, isFunctionType, isNullable, isThisParameter, optionalType, splitTopLevel, undefinedAbsent, RT, adaptOf } from './syntax.ts';
+import { cast, functionTypeParts, ident, isFunctionType, isNullable, isThisParameter, kotlinString, optionalType, splitTopLevel, undefinedAbsent, RT, adaptOf } from './syntax.ts';
 import { assertedPattern, boxedReplacement, nullishAssignTarget, spreadsArrays } from '../semantics/lang.ts';
 import { callbackArity } from '../semantics/ast.ts';
+import { isLibGlobal } from '../semantics/globals.ts';
 import { literalPattern, patternGroups } from '../semantics/regexp.ts';
 import { elementStoreOf } from '../semantics/placement.ts';
 import { isPromiseType, returnsPromise } from '../semantics/spelled.ts';
@@ -177,10 +178,15 @@ export const builtinMethods = {
 			case 'forEach':
 			case 'flatMap': {
 				const f = e.arguments[0];
-				const arity = ts.isArrowFunction(f) || ts.isFunctionExpression(f) ? Math.max(1, f.parameters.filter((q) => !isThisParameter(q)).length) : this.functionArity(f);
+				const literal = ts.isArrowFunction(f) || ts.isFunctionExpression(f);
+				const isLibBool = ts.isIdentifier(f) && f.text === 'Boolean' && isLibGlobal(this, f);
+				const cbShape = arrayCallbackShape(f, name, this.checker, this.isAny(f), (d) => this.readsArguments(d), isLibBool);
+				if (cbShape.kind === 'nonCallable') {
+					return this.ignoringThisArg(e, target, () => `${RT.jsCallMethod}(${t}, ${kotlinString(name)}, ${this.coerce(f, 'Any?')})`);
+				}
+				const arity = literal ? Math.max(1, f.parameters.filter((q) => !isThisParameter(q)).length) : this.functionArity(f);
 				// Library mode: map's result is the element type the call gives, so a function value can be adapted to it.
 				// So is `map<U>(…)`'s, whose U the callback's results are held as, and one of a function held untyped (a union of function types).
-				const literal = ts.isArrowFunction(f) || ts.isFunctionExpression(f);
 				const fnParts0 = !literal ? functionTypeParts(this.typeOf(f).replace(/^\((.*)\)\?$/, '$1')) : null;
 				const hasSingleRest = !!fnParts0 && fnParts0.params.length === 1 && /^JSArray</.test(fnParts0.params[0]) && !element.startsWith('JSArray<');
 				const mapped =
@@ -190,7 +196,7 @@ export const builtinMethods = {
 								.replace(/^JSArray<(.*)>$/, '$1')
 						: null;
 				// A literal declaring no parameters still takes the element: the runtime's overloads start at one.
-				const bare = (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && !f.parameters.length ? this.returnTypeOf(f) : null;
+				const bare = literal && !f.parameters.length ? this.returnTypeOf(f) : null;
 				const ret = name === 'forEach' ? 'Unit' : ['map', 'flatMap'].includes(name) ? (mapped ?? bare) : 'Boolean';
 				const out =
 					name === 'forEach'
@@ -202,6 +208,13 @@ export const builtinMethods = {
 							: name === 'flatMap'
 								? undefined
 								: 'Boolean';
+				if (cbShape.kind === 'readsArguments') {
+					const cbRet = this.returnTypeOf(cbShape.decl);
+					const rawCall = `${ts.isIdentifier(f) ? this.expr(f) : `(${this.expr(f)})`}(${RT.jsArrayOf}<Any?>(__e, __i, __a))`;
+					if (cbShape.isPredicate) return this.ignoringThisArg(e, target, () => `${t}.${name}({ __e: ${element}, __i: Double, __a: JSArray<${element}> -> ${cbRet === 'Unit' ? `kotlin.run { ${rawCall}; false }` : `${RT.jsTruthy}(${rawCall})`} })`);
+					if (name === 'forEach') return this.ignoringThisArg(e, target, () => `${t}.${name}({ __e: ${element}, __i: Double, __a: JSArray<${element}> -> ${rawCall}; Unit })`);
+					if (name === 'map') return this.ignoringThisArg(e, target, () => `${t}.${name}({ __e: ${element}, __i: Double, __a: JSArray<${element}> -> ${this.convert(rawCall, cbRet, out ?? 'Any?')} })`);
+				}
 				const adapted = (out && this.optionalElementChoice(f, target, element, [element, 'Double', `JSArray<${element}>`], [0], out)) || this.optionalElementCallback(f, target, element, [element, 'Double', `JSArray<${element}>`], [0]);
 				if (adapted) return this.ignoringThisArg(e, target, () => `${t}.${name}(${adapted})`);
 				const params = [element, 'Double', `JSArray<${element}>`].slice(0, Math.min(3, arity));
@@ -210,6 +223,15 @@ export const builtinMethods = {
 					const names = params.map((_, k) => `__p${k}`);
 					const truthy = () => `${this.fn(f, `(${params.join(', ')}) -> Any?`)}.let { __f -> ${adaptOf(params.length)}<${[...params, 'Boolean'].join(', ')}>(__f) { ${names.join(', ')} -> ${RT.jsTruthy}(__f(${names.join(', ')})) } }`;
 					return this.ignoringThisArg(e, target, () => `${t}.${name}(${truthy()})`);
+				}
+				// A typed non-literal predicate returning a non-Boolean value (`function cb(v, i, a): number`) decides by its truthiness.
+				if (!literal && cbShape.kind === 'truthyPredicate') {
+					const pTypes = [element, 'Double', `JSArray<${element}>`].slice(0, Math.max(1, cbShape.arity));
+					const pNames = pTypes.map((_, k) => `__e${k}`);
+					const callArgs = pNames.slice(0, cbShape.arity);
+					const fnExpr = this.fn(f, `(${callArgs.map((_, k) => pTypes[k]).join(', ')}) -> ${cbShape.isVoid ? 'Unit' : 'Any?'}`);
+					const callExpr = `(${fnExpr})(${callArgs.join(', ')})`;
+					return this.ignoringThisArg(e, target, () => `${t}.${name}({ ${pTypes.map((pt, k) => `${pNames[k]}: ${pt}`).join(', ')} -> ${cbShape.isVoid ? `kotlin.run { ${callExpr}; false }` : `${RT.jsTruthy}(${callExpr})`} })`);
 				}
 				// A literal declaring types for an untyped array's elements is adapted to the slot (`closure`), which needs its result.
 				const adapts =

@@ -187,9 +187,16 @@ export const objectClassesMethods = {
 	 * closure the literal gives, with the object as `this`.
 	 */
 	accessorClass(this: Translator, name: string, fields: ShapeField[]): string {
-		const lines = [`final class ${name}: JSDynamic, JSAccessorKeyed {`, NONISOLATED_DEINIT];
+		const lines = [`final class ${name}: JSDynamic, JSAccessorKeyed, JSViewing {`, NONISOLATED_DEINIT];
 		const params: string[] = [];
 		const inits: string[] = [];
+		const viewArgs: string[] = [];
+		const fieldRead = (f: ShapeField, raw: string) =>
+			['String', 'Double', 'Bool'].includes(f.type)
+				? `${lenientReader(f.type)}(${raw})`
+				: f.type === 'JSSymbol'
+					? `((${raw} as? JSSymbol) ?? JSSymbol(""))`
+					: this.reportedRead(this.fromAnyValue(raw, f.type), this.getterSlot(f.type));
 		for (const f of fields) {
 			const n = ident(f.name);
 			if (!f.accessor) {
@@ -197,6 +204,7 @@ export const objectClassesMethods = {
 				this.declare(f.name, { kind: 'var', type: f.type });
 				params.push(`${f.name === 'self' ? '`self` __self' : n}: ${isFunctionHeld(heldOf(spelledType(f.type))) ? '@escaping ' : ''}${f.type}${holdsNil(heldOf(spelledType(f.type))) ? ' = nil' : ''}`);
 				inits.push(`        self.${n} = ${f.name === 'self' ? '__self' : n}`);
+				viewArgs.push(`${label(f.name)}: ${fieldRead(f, `${RT.jsField}(value, ${swiftString(f.name)})`)}`);
 				continue;
 			}
 			const a = f.accessor;
@@ -207,23 +215,29 @@ export const objectClassesMethods = {
 				lines.push(`    private let __get_${ak}: ${getType}`);
 				params.push(`__get_${ak}: @escaping ${getType}`);
 				inits.push(`        self.__get_${ak} = __get_${ak}`);
+				const rawGet = a.throws ? `try ${RT.jsGet}(value, ${swiftString(f.name)})` : `${RT.jsField}(value, ${swiftString(f.name)})`;
+				viewArgs.push(`__get_${ak}: { _ ${a.throws ? 'throws ' : ''}-> ${f.type} in ${fieldRead(f, rawGet)} }`);
 			}
 			if (a.set) {
 				lines.push(`    private let __set_${ak}: ${setType}`);
 				params.push(`__set_${ak}: @escaping ${setType}`);
 				inits.push(`        self.__set_${ak} = __set_${ak}`);
+				viewArgs.push(`__set_${ak}: { _, __v in _ = ${RT.jsReported} { try ${RT.jsSet}(value, ${swiftString(f.name)}, ${this.boxedField('__v', a.value)}) } }`);
 			}
 			const get = a.get ? (a.set && a.throws ? `${RT.jsReported} { try __get_${ak}(self) } ?? ${this.undefinedValue(f.type) ?? `${RT.jsNativeZero}(${metatype(f.type)})`}` : this.marks.tryIf(a.throws, `__get_${ak}(self)`)) : 'nil';
 			if (a.set) lines.push(`    var ${n}: ${f.type} {`, `        get { ${get} }`, `        set { __set_${ak}(self, newValue${a.get ? '' : '!'}) }`, '    }');
 			else lines.push(`    var ${n}: ${f.type} {`, `        get${a.throws ? ' throws' : ''} { ${get} }`, '    }');
 			this.declare(f.name, { kind: 'var', type: f.type, throws: !a.set && !!a.throws });
 		}
-		lines.push('    private let jsOrder: [String]?');
-		lines.push(`    init(${[...params, 'jsOrder: [String]? = nil'].join(', ')}) {`, ...inits, '        self.jsOrder = jsOrder', '    }');
-		lines.push(`    var jsKeys: [String] { jsOrder ?? [${fields.map((f) => swiftString(f.name)).join(', ')}] }`);
+		lines.push('    private let jsOrder: [String]?', '    private let jsRoot: JSDynamic?', '    var jsViewRoot: JSDynamic? { jsRoot }');
+		lines.push(`    init(${[...params, 'jsOrder: [String]? = nil', 'jsRoot: JSDynamic? = nil'].join(', ')}) {`, ...inits, '        self.jsOrder = jsOrder', '        self.jsRoot = jsRoot', '    }');
+		lines.push(`    static func jsView(_ value: Any?) -> ${name} {`, `        if let existing = value as? ${name} { return existing }`, `        return ${name}(${[...viewArgs, `jsRoot: ${RT.jsViewRootOf}(value)`].join(', ')})`, '    }');
+		lines.push(`    var jsKeys: [String] { jsRoot?.jsKeys ?? jsOrder ?? [${fields.map((f) => swiftString(f.name)).join(', ')}] }`);
 		lines.push('    var jsClassName: String? { nil }');
-		lines.push('    subscript(jsKey key: String) -> Any? {', '        get {', '            switch key {');
-		this.declareInit([...params, 'jsOrder: [String]? = nil'].join(', '), false);
+		lines.push('    subscript(jsKey key: String) -> Any? {', '        get {', '            if let __r = jsRoot { return __r[jsKey: key] }', '            switch key {');
+		this.declareInit([...params, 'jsOrder: [String]? = nil', 'jsRoot: JSDynamic? = nil'].join(', '), false);
+		this.declare('jsView', { kind: 'func', mods: 'static ', params: '_ value: Any?', type: name });
+		this.declare('jsViewRoot', { kind: 'var', type: 'JSDynamic?' });
 		this.declare('jsKeys', { kind: 'var', type: '[String]' });
 		this.declare('jsClassName', { kind: 'var', type: 'String?' });
 		this.declare('subscript', { kind: 'subscript', params: 'jsKey key: String', type: 'Any?' });
@@ -234,7 +248,7 @@ export const objectClassesMethods = {
 				fields.map((f) => f.name),
 			);
 		for (const f of fields) lines.push(`            case ${swiftString(f.name)}: return ${f.accessor?.throws ? `(try? self.${ident(f.name)}) ?? nil` : this.boxedField(`self.${ident(f.name)}`, f.type)}`);
-		lines.push('            default: return nil', '            }', '        }', '        set {', '            switch key {');
+		lines.push('            default: return nil', '            }', '        }', '        set {', '            if let __r = jsRoot { __r[jsKey: key] = newValue; return }', '            switch key {');
 		for (const f of fields) if (!f.accessor || f.accessor.set) lines.push(`            case ${swiftString(f.name)}: ${this.storeFromAny(`self.${ident(f.name)}`, f.type, f.name)}`);
 		lines.push('            default: break', '            }', '        }', '    }');
 		lines.push('    func jsAccessorKind(_ key: String) -> String? {', '        switch key {');
@@ -267,11 +281,12 @@ export const objectClassesMethods = {
 			out.push({ conformance: 'JSToPrimitive', lines: [`    func jsToPrimitive(_ hint: String) throws -> Any? { ${body} }`], members: [['jsToPrimitive', { kind: 'func', params: '_ hint: String', throws: true, type: 'Any?' }]] });
 		}
 		if (fields.some((f) => f.symbol && f.name === 'jsToStringTag' && !f.accessor && f.type === 'String')) out.push({ conformance: 'JSToStringTag', lines: [], members: [] });
-		const iterField = fields.find((f) => f.name === 'jsSymbolIterator');
-		if (iterField) {
-			const iterRet = functionParts(iterField.type.replace(/^\((.*)\)\?$/, '$1'))?.result ?? 'Any?';
+		const iterField = fields.find((f) => f.name === 'jsSymbolIterator' && !f.accessor);
+		const iterParts = iterField && !holdsNil(heldOf(spelledType(iterField.type))) ? functionParts(iterField.type) : null;
+		if (iterField && iterParts && iterParts.params.length === 0) {
+			const iterRet = iterParts.result;
 			const rawCall = this.marks.tryIf(/\bthrows\b/.test(iterField.type), 'jsSymbolIterator()');
-			const anyBody = iterRet === 'Void' ? `${rawCall}; return try ${RT.jsIteratorResult}(nil)` : /^JS(?:Iterator|Generator)<.*>$/.test(iterRet) || iterRet === 'JSIteratorProtocol' ? (this.lenient ? `try ${RT.jsIterated}(jsSymbolIterator(), "Result of the Symbol.iterator method is not an object")` : rawCall) : `try ${RT.jsIteratorResult}(jsSymbolIterator())`;
+			const anyBody = iterRet === 'Void' ? `${rawCall}; return try ${RT.jsIteratorResult}(nil)` : /^JS(?:Iterator|Generator)<.*>$/.test(iterRet) || iterRet === 'JSIteratorProtocol' ? (this.lenient ? `try ${RT.jsIterated}(jsSymbolIterator(), "Result of the Symbol.iterator method is not an object")` : rawCall) : `try ${RT.jsIteratorResult}(${rawCall})`;
 			const rawBody = iterRet === 'Void' ? `${rawCall}; return nil` : `return ${this.convert(rawCall, iterRet, 'Any?')}`;
 			out.push({
 				conformance: 'JSIterableValue',
@@ -282,7 +297,14 @@ export const objectClassesMethods = {
 				],
 			});
 		}
-		if (fields.some((f) => f.name === 'jsSymbolAsyncIterator')) out.push({ conformance: 'JSAsyncIterableValue', lines: ['    func jsAnyAsyncIterator() throws -> JSAsyncIteratorProtocol { try jsSymbolAsyncIterator() }'], members: [['jsAnyAsyncIterator', { kind: 'func', params: '', throws: true, type: 'JSAsyncIteratorProtocol' }]] });
+		const asyncIterField = fields.find((f) => f.name === 'jsSymbolAsyncIterator' && !f.accessor);
+		const asyncIterParts = asyncIterField && !holdsNil(heldOf(spelledType(asyncIterField.type))) ? functionParts(asyncIterField.type) : null;
+		if (asyncIterField && asyncIterParts && asyncIterParts.params.length === 0) {
+			const asyncRet = asyncIterParts.result;
+			const rawCall = this.marks.tryIf(/\bthrows\b/.test(asyncIterField.type), 'jsSymbolAsyncIterator()');
+			const anyBody = asyncRet === 'Void' ? `${rawCall}; return try ${RT.jsAsyncIteratorResult}(nil)` : /^JS(?:AsyncIterator|AsyncGenerator)<.*>$/.test(asyncRet) || asyncRet === 'JSAsyncIteratorProtocol' ? rawCall : `try ${RT.jsAsyncIteratorResult}(${rawCall})`;
+			out.push({ conformance: 'JSAsyncIterableValue', lines: [`    func jsAnyAsyncIterator() throws -> JSAsyncIteratorProtocol { ${anyBody} }`], members: [['jsAnyAsyncIterator', { kind: 'func', params: '', throws: true, type: 'JSAsyncIteratorProtocol' }]] });
+		}
 		return out;
 	},
 

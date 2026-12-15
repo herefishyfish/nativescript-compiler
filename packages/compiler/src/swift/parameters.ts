@@ -1,6 +1,6 @@
 // Parameters as Swift: their types, defaults and the prelude a function body starts with.
 import ts from 'typescript';
-import { assignsTo, ident, implicitType, isFunctionType, isOptional, nullishType, optionalType, swiftString, RT } from './syntax.ts';
+import { assignsTo, ident, implicitType, isFunctionType, isOptional, nullishType, optionalElementsType, optionalType, swiftString, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { boundNames, hasModifier } from '../semantics/ast.ts';
 import { hasUntypedOverrideParam } from '../semantics/classes.ts';
@@ -253,7 +253,11 @@ export const parametersMethods = {
 				push(p, `${i}let ${name} = try ${ts.isArrayBindingPattern(p.name) || keyText ? `${RT.jsDestructured}(${name}, ${keyText ?? 'nil'})` : `${RT.jsObjectRequired}(${name})`}`);
 			}
 			// A destructured parameter the body assigns binds variables.
-			if (!ts.isIdentifier(p.name)) push(p, this.bindTo(p.name, name, isUntyped(spelledType(this.paramType(p))) ? 'Any?' : '', 'body' in fn && !!fn.body && boundNames(p.name).some((b) => assignsTo(fn.body!, this.checker.getSymbolAtLocation(b), this.checker))));
+			if (!ts.isIdentifier(p.name)) {
+				const ptParam = this.paramType(p);
+				const heldParam = isUntyped(spelledType(ptParam)) ? 'Any?' : /^JSArray<.*\?>[?!]?$/.test(ptParam) ? ptParam : this.states.optionalElements(p) ? optionalElementsType(ptParam) : '';
+				push(p, this.bindTo(p.name, name, heldParam, 'body' in fn && !!fn.body && boundNames(p.name).some((b) => assignsTo(fn.body!, this.checker.getSymbolAtLocation(b), this.checker))));
+			}
 		});
 		return lines;
 	},

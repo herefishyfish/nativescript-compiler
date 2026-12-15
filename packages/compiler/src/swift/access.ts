@@ -873,18 +873,29 @@ export const accessMethods = {
 			}
 			case 'keyed':
 				return { read: `${RT.jsField}(${value}, ${swiftString(plan.key)})`, directField: false };
-			case 'untyped':
-				return { read: this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(plan.key)})`), directField: false };
+			case 'untyped': {
+				const swRaw = this.marks.ownTried(`${RT.jsGet}(${value}, ${swiftString(plan.key)})`);
+				if (!plan.convert || isUntyped(spelledType(readTarget))) return { read: swRaw, directField: false };
+				const swWant = el.initializer && this.states.bindingDefault(el) !== 'never' && !isOptional(readTarget) ? optionalType(readTarget) : readTarget;
+				return { read: this.checkedBinding(el, swRaw, swWant) ?? this.fromAny(swRaw, swWant), directField: false };
+			}
 			case 'defined':
 				return { read: this.fromAnyCode(`${value}[jsKey: ${swiftString(plan.key)}]`, this.typeOf(plan.node), true), directField: false };
 			case 'record': {
-				const sub = `${value}[${swiftString(plan.key)}]`;
+				const sub = `${recv}[${swiftString(plan.key)}]`;
 				return { read: plan.keepOptional ? sub : this.undefinedAs(sub, ts.isIdentifier(el.name) ? target : plan.valueType), directField: false };
 			}
 			case 'stringLength':
 				return { read: `Double(${recv}.utf16.count)`, directField: false };
 			case 'tupleLength':
 				return { read: `Double(${plan.length})`, directField: false };
+			case 'arrayIndex': {
+				const swElem = this.marks.elementOf(recv, plan.index);
+				const swWant = el.initializer && this.states.bindingDefault(el) !== 'never' && !isOptional(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+				if (isUntyped(spelledType(plan.elemType)) && !isUntyped(spelledType(swWant))) return { read: this.fromAny(this.marks.orNil(swElem), swWant), directField: false };
+				if (!isOptional(swWant) && !isUntyped(spelledType(swWant))) return { read: this.undefinedAs(swElem, swWant), directField: false };
+				return { read: isUntyped(spelledType(plan.elemType)) ? this.marks.orNil(swElem) : swElem, directField: false };
+			}
 			case 'interopValue':
 				return { read: isUntyped(spelledType(readTarget)) ? `${recv}.value` : this.fromAnyCode(`${recv}.value`, readTarget, true), directField: false };
 			case 'eventObject': {

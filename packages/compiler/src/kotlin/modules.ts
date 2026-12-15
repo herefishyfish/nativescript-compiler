@@ -757,7 +757,7 @@ export const modulesMethods = {
 	},
 	/** `code`'s object as the shape class `name`: the one view of it, or in library code and for a class written without a view mode, a new object read from its keys. */
 	viewOf(this: Translator, name: string, code: string): string {
-		if (this.shapes.named(name)?.fields.some((f) => f.accessor)) return `${RT.jsUnchecked}<${name}>(${code})`;
+		if (this.shapes.named(name)?.fields.some((f) => f.accessor)) return `${name}.jsView(${code})`;
 		if ((this.library && !resultShapeNamed(this, name)) || this.unviewable.has(name) || (this.shapesWritten.has(name) && !this.viewed.has(name))) return `${name}.fromJS(${code})`;
 		this.viewed.add(name);
 		return `${name}.jsView(${code})`;

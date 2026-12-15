@@ -161,7 +161,7 @@ export const functionsMethods = {
 		this.availability.push(0);
 		this.statementTypes.set(this.availability.length, types);
 		const ret = this.returnTypeOf(fn);
-		const throws = !isAsync(fn) && this.throwsInfo.fn(fn) ? ' throws' : '';
+		const throws = (!isAsync(fn) || !!fn.asteriskToken) && this.throwsInfo.fn(fn) ? ' throws' : '';
 		const widened = ts.isMethodDeclaration(fn) && !base ? this.hierarchyExtras(fn).map((p) => p.decl) : [];
 		const params = [this.params(fn, false), ...extraParams, ...widened].filter(Boolean).join(', ');
 		const keepPromise = !this.library && /^JSPromise<.+>$/.test(ret) && !this.mayReturnUndefined(fn);
@@ -331,7 +331,7 @@ export const functionsMethods = {
 		const ownRet = this.returnTypeOf(fn);
 		const keepPromise = !this.library && /^JSPromise<.+>$/.test(ownRet) && !this.mayReturnUndefined(fn);
 		const ret = this.inNativeClass(fn) || keepPromise ? ownRet : this.lenientRef(ownRet);
-		const throws = !isAsync(fn) && this.throwsInfo.fn(fn);
+		const throws = (!isAsync(fn) || !!(fn as ts.FunctionLikeDeclaration).asteriskToken) && this.throwsInfo.fn(fn);
 		const pad = this.indent + '    ';
 		const binds = fn.parameters
 			.map((p, k) => {
@@ -389,7 +389,7 @@ export const functionsMethods = {
 		if (ts.isFunctionExpression(fn) && ((this.library && this.readsArguments(fn)) || (methodValues(this, fn) && isMethodValue(fn)))) return this.methodValue(fn);
 		// A callback whose slot returns void returns nothing, whatever its expression body evaluates to.
 		const ret = this.closureResult(fn).target;
-		const throws = !isAsync(fn) && this.throwsInfo.fn(fn) ? 'throws ' : '';
+		const throws = (!isAsync(fn) || !!(fn as ts.FunctionLikeDeclaration).asteriskToken) && this.throwsInfo.fn(fn) ? 'throws ' : '';
 		// A function expression's name is only for itself: one that never refers to itself is an anonymous function.
 		if (fn.name && refersTo(fn.body, this.checker.getSymbolAtLocation(fn.name), this.checker)) {
 			this.refuseNamedGenerator(fn);

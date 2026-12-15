@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { cast, ident, kotlinString, splitTopLevel, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { capturedIn, continuesTo, containsJump } from '../semantics/ast.ts';
-import { iteratedType, iteratesCheckedResult, redeclaredBeside } from '../semantics/lang.ts';
+import { asyncIteratorExpr, iteratedType, iteratesCheckedResult, redeclaredBeside } from '../semantics/lang.ts';
 import { isBuiltinIterable } from '../semantics/classes.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
 
@@ -130,14 +130,7 @@ export const loopsMethods = {
 		if (isKit(spelledType(t), 'JSAsyncIterable')) return `${code}.jsAsyncIterator()`;
 		if (isUntyped(spelledType(t)) || t === 'Any') return `${RT.jsAsyncIteratorOf}(${code})`;
 		const el = this.elementTypeOf(e);
-		if (
-			this.checker
-				.getTypeAtLocation(e)
-				.getProperties()
-				.some((p) => p.escapedName.toString().startsWith('__@asyncIterator@'))
-		)
-			return `JSAsyncIteratorAdapter<${el}>(${code}.jsSymbolAsyncIterator())`;
-		return `JSAsyncFromSyncIterator<${el}>(${this.iteratorCode(e)})`;
+		return asyncIteratorExpr(e, this.checker, code, el, RT.jsAsyncIteratorOf, () => this.iteratorCode(e));
 	},
 
 	/** The iterator `yield*` delegates to. */

@@ -147,6 +147,7 @@ const SHARED = [
 	'jsIterator',
 	'jsIteratorOf',
 	'jsIteratorResult',
+	'jsAsyncIteratorResult',
 	'jsJSONParse',
 	'jsJoinSeparator',
 	'jsKey',

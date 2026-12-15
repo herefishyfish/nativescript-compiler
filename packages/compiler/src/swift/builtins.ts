@@ -4,13 +4,13 @@ import ts from 'typescript';
 import { MATH, MATH_OF_SPREAD, isTypedArrayType } from './library.ts';
 import { mathFunction } from '../semantics/apis/math.ts';
 import type { Translator } from './translator.ts';
-import { arrayMember, typedFlatPlan } from '../semantics/apis/array.ts';
+import { arrayCallbackShape, arrayMember, typedFlatPlan } from '../semantics/apis/array.ts';
 import { collectionMember } from '../semantics/apis/mapset.ts';
 import { argumentRunsConversion, numberMember } from '../semantics/apis/number.ts';
 import { promiseMember } from '../semantics/apis/promise.ts';
 import { regexpStringMember } from '../semantics/apis/regexp.ts';
 import { stringMember } from '../semantics/apis/string.ts';
-import { functionParts, heldType, ident, isNullish, isOptional, lenientReader, nullishType, optionalElementsType, optionalType, splitTopLevel, undefinedAbsent, RT } from './syntax.ts';
+import { functionParts, heldType, ident, isNullish, isOptional, lenientReader, nullishType, optionalElementsType, optionalType, splitTopLevel, swiftString, undefinedAbsent, RT } from './syntax.ts';
 import { assertedPattern, boxedReplacement, nullishAssignTarget, spreadsArrays } from '../semantics/lang.ts';
 import { literalPattern, patternGroups } from '../semantics/regexp.ts';
 import { ELEMENT_CALLBACKS } from '../semantics/forms/flow.ts';
@@ -28,7 +28,10 @@ export const builtinMethods = {
 		}
 		const ofSpread = MATH_OF_SPREAD[m.op];
 		if (ofSpread && e.arguments.some(ts.isSpreadElement)) return `${ofSpread}(values: ${this.packed(e.arguments, 'JSArray<Double>')}.storage)`;
-		const a = e.arguments.map((x) => this.coerce(x, 'Double'));
+		const a = e.arguments.map((x) => {
+			const c = this.coerce(x, 'Double');
+			return /^-?\d+$/.test(c) ? `${c}.0` : c;
+		});
 		if (!m.arity && !m.rest) return MATH[m.op];
 		return `${MATH[m.op]}(${(m.rest ? a : Array.from({ length: m.arity }, (_, k) => a[k] ?? '.nan')).join(', ')})`;
 	},
@@ -305,8 +308,12 @@ export const builtinMethods = {
 			case 'flatMap': {
 				const callback = e.arguments[0];
 				const call = () => {
-					if (ts.isIdentifier(callback) && callback.text === 'Boolean' && isLibGlobal(this, callback)) return `${t}.${name}({ (__e: ${el}) -> Bool in ${RT.jsTruthy}(__e) })`;
-					if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback) && this.isAny(callback)) {
+					const isLibBool = ts.isIdentifier(callback) && callback.text === 'Boolean' && isLibGlobal(this, callback);
+					if (isLibBool) return `${t}.${name}({ (__e: ${el}) -> Bool in ${RT.jsTruthy}(__e) })`;
+					const isLiteral = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
+					const cbShape = arrayCallbackShape(callback, name, this.checker, this.isAny(callback), (d) => this.readsArguments(d), isLibBool);
+					if (cbShape.kind === 'nonCallable') return this.marks.tryCode(`${RT.jsCallMethod}(${t}, ${swiftString(name)}, ${this.coerce(callback, 'Any?')})`);
+					if (!isLiteral && this.isAny(callback)) {
 						const callCode = this.marks.tryCode(`${RT.jsCall}(${this.expr(callback)}, __e, __i, __a)`);
 						if (['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(name)) return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Bool in ${RT.jsTruthy}(${callCode}) })`;
 						if (name === 'forEach') return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Void in _ = ${callCode} })`;
@@ -315,25 +322,34 @@ export const builtinMethods = {
 							return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> ${out} in ${isUntyped(spelledType(out)) ? callCode : this.fromAnyCode(callCode, out, true)} })`;
 						}
 					}
-					const result = this.checker.getTypeAtLocation(callback).getCallSignatures()[0]?.getReturnType();
+					if (cbShape.kind === 'readsArguments') {
+						const throwing = this.valueThrows(callback);
+						const rawCall = `${throwing ? 'try ' : ''}(${this.fn(callback)})(JSArray<Any?>([__e, __i, __a]))`;
+						const swRet = this.returnTypeOf(cbShape.decl);
+						if (cbShape.isPredicate) return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) ${throwing ? 'throws ' : ''}-> Bool in ${swRet === 'Void' ? `${rawCall}; return false` : `${RT.jsTruthy}(${rawCall})`} })`;
+						if (name === 'forEach') return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) ${throwing ? 'throws ' : ''}-> Void in ${swRet === 'Void' ? rawCall : `_ = ${rawCall}`} })`;
+						if (name === 'map') {
+							const mapOut = /^JSArray<(.*)>[?!]?$/.exec(this.typeOf(e))?.[1] ?? 'Any?';
+							return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) ${throwing ? 'throws ' : ''}-> ${mapOut} in ${this.convert(rawCall, swRet, mapOut)} })`;
+						}
+					}
 					// A predicate returning any value (`labels.find((l) => GROUPS[l])`) decides by its truthiness.
-					if (['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(name) && result && !(result.flags & ts.TypeFlags.BooleanLike)) {
-						if ((ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && isUntyped(spelledType(el))) {
+					if (cbShape.kind === 'truthyPredicate') {
+						if (isLiteral && isUntyped(spelledType(el))) {
 							const adapted = this.literalCallbackAdapter(callback, [el, 'Double', `JSArray<${el}>`], ['__e', '__i', '__a'], 'Bool', { minArity: 1, wrapResult: (c) => `${RT.jsTruthy}(${c})` });
 							if (adapted) return `${t}.${name}(${adapted})`;
 						}
-						const arity = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback) ? Math.min(3, callback.parameters.length) : 1;
-						const params = ['__e', '__i', '__a'].slice(0, Math.max(1, arity));
+						const params = ['__e', '__i', '__a'].slice(0, Math.max(1, cbShape.arity));
 						const types = [el, 'Double', `JSArray<${el}>`];
-						const throwing = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback) ? this.throwsInfo.fn(callback) : this.valueThrows(callback);
-						return `${t}.${name}({ (${params.map((p, k) => `${p}: ${types[k]}`).join(', ')}) ${throwing ? 'throws ' : ''}-> Bool in ${RT.jsTruthy}(${throwing ? 'try ' : ''}(${this.fn(callback)})(${params.join(', ')})) })`;
+						const throwing = isLiteral ? this.throwsInfo.fn(callback) : this.valueThrows(callback);
+						const callExpr = `${throwing ? 'try ' : ''}(${this.fn(callback)})(${params.slice(0, cbShape.arity).join(', ')})`;
+						return `${t}.${name}({ (${params.map((p, k) => `${p}: ${types[k]}`).join(', ')}) ${throwing ? 'throws ' : ''}-> Bool in ${cbShape.isVoid ? `${callExpr}; return false` : `${RT.jsTruthy}(${callExpr})`} })`;
 					}
 					const out = name === 'forEach' ? 'Void' : name === 'map' ? /^JSArray<(.*)>$/.exec(this.typeOf(e))?.[1] : name === 'flatMap' ? undefined : 'Bool';
 					const adapted = (out && this.optionalElementChoice(callback, target, el, [el, 'Double', `JSArray<${el}>`], [0], out)) || this.optionalElementCallback(callback, target, el, [el, 'Double', `JSArray<${el}>`], [0]);
 					if (adapted) return `${t}.${name}(${adapted})`;
 					// A function value taking elements of another Swift type (an untyped array's): each element converted.
 					// A built-in conversion (`map(Number)`) is written as a closure of the element already.
-					const isLiteral = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
 					const literal = isLiteral && (isUntyped(spelledType(el)) || isOptional(el)) ? this.literalCallbackAdapter(callback, [el, 'Double', `JSArray<${el}>`], ['__e', '__i', '__a']) : null;
 					if (literal) return `${t}.${name}(${literal})`;
 					const held = isLiteral ? null : !(ts.isIdentifier(callback) && this.builtinConstructorValue(callback, this.resolve(callback)?.declarations?.[0])) ? functionParts(this.functionValueOf(callback)) : null;

@@ -180,6 +180,18 @@ export const exprStatementsMethods = {
 					assign(to, element(k), init, k);
 					return;
 				}
+				const restTarget = ts.skipOuterExpressions(x.expression, ts.OuterExpressionKinds.Parentheses);
+				if (ts.isArrayLiteralExpression(restTarget) || ts.isObjectLiteralExpression(restTarget)) {
+					const restCode = untyped
+						? `${RT.jsCallMethod}(${value}, "slice", ${k}.0)`
+						: pairLike
+							? `${RT.jsArrayOf}<Any?>(${tupleArgs!.slice(k).map((_, j) => `${value}.${fields[k + j]}`).join(', ')})`
+							: `${value}.slice(${k}.0)`;
+					const tmp = this.fresh('__d');
+					out.push(`val ${tmp} = ${restCode}`);
+					this.assignPattern(restTarget, tmp, untyped || pairLike ? null : source, out);
+					return;
+				}
 				const want = this.typeOf(x.expression);
 				let rest: string;
 				if (untyped) rest = this.fromAnyCode(`${RT.jsCallMethod}(${value}, "slice", ${k}.0)`, want, true);

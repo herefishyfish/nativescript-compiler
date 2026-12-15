@@ -168,6 +168,34 @@ export function iteratesCheckedResult(e: ts.Expression, checker: ts.TypeChecker,
 	return !!d && ts.isMethodDeclaration(d) && !!d.body && !/^JS(Iterator|Generator)<.*>$/.test(spelled(d));
 }
 
+const DIRECT_ASYNC_ITERATOR = new Set(['AsyncGenerator', 'AsyncIterator', 'AsyncIterableIterator', 'AsyncIteratorObject']);
+
+/**
+ * How `e` provides an async iterator when its type carries `[Symbol.asyncIterator]`:
+ * `'direct'` when the property is a callable method returning a known async iterator type,
+ * `'dynamic'` when it may be non-callable, nullish, or return a plain object, and `'none'` otherwise.
+ */
+export function asyncIteratorKind(e: ts.Expression, checker: ts.TypeChecker): 'direct' | 'dynamic' | 'none' {
+	const prop = checker
+		.getTypeAtLocation(e)
+		.getProperties()
+		.find((p) => p.escapedName.toString().startsWith('__@asyncIterator@'));
+	if (!prop) return 'none';
+	const sigs = checker.getTypeOfSymbolAtLocation(prop, e).getCallSignatures();
+	if (sigs.length !== 1) return 'dynamic';
+	const ret = sigs[0].getReturnType();
+	const name = (ret.aliasSymbol ?? ret.getSymbol())?.getName() ?? '';
+	return DIRECT_ASYNC_ITERATOR.has(name) ? 'direct' : 'dynamic';
+}
+
+/** Emits the async iterator expression for `e`, falling back to `JSAsyncFromSyncIterator` when `[Symbol.asyncIterator]` is absent. */
+export function asyncIteratorExpr(e: ts.Expression, checker: ts.TypeChecker, code: string, el: string, asyncOf: string, syncIter: () => string): string {
+	const kind = asyncIteratorKind(e, checker);
+	if (kind === 'none') return `JSAsyncFromSyncIterator<${el}>(${syncIter()})`;
+	if (kind === 'direct') return `JSAsyncIteratorAdapter<${el}>(${code}.jsSymbolAsyncIterator())`;
+	return el === 'Any?' ? `${asyncOf}(${code})` : `JSAsyncIteratorAdapter<${el}>(${asyncOf}(${code}))`;
+}
+
 const ITERATING_SCRIPT = new Set(['Generator', 'Iterator', 'IterableIterator', 'IteratorObject', 'Iterable', 'AsyncGenerator', 'AsyncIterator', 'AsyncIterableIterator', 'AsyncIteratorObject', 'AsyncIterable']);
 const ITERATING_BUILTIN = new Set(['Array', 'ReadonlyArray', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'String', 'ArrayIterator', 'MapIterator', 'SetIterator', 'StringIterator', 'RegExpStringIterator', 'TemplateStringsArray', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array']);
 

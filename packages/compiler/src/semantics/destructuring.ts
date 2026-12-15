@@ -10,11 +10,12 @@ import type { ValueStates } from './states/value-states.ts';
 export type DestructuredReadPlan =
 	| { kind: 'nullish'; key: string; untypedSource: boolean }
 	| { kind: 'keyed'; key: string }
-	| { kind: 'untyped'; key: string }
+	| { kind: 'untyped'; key: string; convert: boolean }
 	| { kind: 'defined'; key: string; node: ts.Node }
 	| { kind: 'record'; key: string; valueType: string; keepOptional: boolean }
 	| { kind: 'stringLength' }
 	| { kind: 'tupleLength'; length: number }
+	| { kind: 'arrayIndex'; index: number; elemType: string }
 	| { kind: 'interopValue' }
 	| { kind: 'eventObject' }
 	| { kind: 'eventDynamic'; key: string }
@@ -66,13 +67,25 @@ export function planDestructuredProperty(
 	const nullishBinding = ts.isIdentifier(el.name) && (ctx.states.nullishHeld(el) || ctx.states.nullish().held.has(el));
 	if (nullishBinding) return { kind: 'nullish', key, untypedSource };
 	if (meets === 'keyed') return { kind: 'keyed', key };
-	if (untypedSource) return { kind: 'untyped', key };
+	if (untypedSource) return { kind: 'untyped', key, convert: false };
 	const defined = definedField(ctx.states, ctx.shapeFacts, name, key);
 	if (defined) return { kind: 'defined', key, node: defined.name! };
 	const patternType = ctx.typeOf(name).replace(/[?!]$/, '');
 	const record = /^JSRecord<(.*)>$/.exec(patternType);
 	if (record) return { kind: 'record', key, valueType: record[1], keepOptional: hasDefault };
 	const base = (heldType || ctx.typeOf(name)).replace(/[?!]$/, '');
+	if (
+		(source.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void | ts.TypeFlags.Never)) !== 0 ||
+		base === 'Unit' ||
+		base === 'Void' ||
+		base === 'Nothing' ||
+		base === 'Never' ||
+		base === 'JSNull'
+	) {
+		return { kind: 'untyped', key, convert: true };
+	}
+	const arrayMatch = /^JSArray<(.*)>$/.exec(base);
+	if (arrayMatch && /^\d+$/.test(key)) return { kind: 'arrayIndex', index: Number(key), elemType: arrayMatch[1] };
 	if (key === 'length' && base === 'String') return { kind: 'stringLength' };
 	if (key === 'length' && (base.startsWith('Pair<') || base.startsWith('Triple<'))) {
 		return { kind: 'tupleLength', length: base.startsWith('Pair<') ? 2 : 3 };

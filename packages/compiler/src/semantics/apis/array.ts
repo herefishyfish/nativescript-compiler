@@ -89,3 +89,34 @@ export function typedFlatPlan(e: ts.CallExpression, element: string, untyped: bo
 	const levels = Math.min(Number(ts.isNumericLiteral(arg) ? arg.text : NaN), /^(JSArray<)*/.exec(element)![0].length / 8);
 	return levels >= 1 ? { kind: 'chain', suffix: '.flat()'.repeat(levels) } : { kind: 'depth', arg, untyped: false };
 }
+
+export type ArrayCallbackShape =
+	| { kind: 'nonCallable' }
+	| { kind: 'readsArguments'; decl: ts.FunctionLikeDeclaration; isPredicate: boolean }
+	| { kind: 'truthyPredicate'; arity: number; isVoid: boolean }
+	| { kind: 'normal' };
+
+/** Shared classification of an Array HOF callback (`nonCallable`, `readsArguments`, `truthyPredicate`, or `normal`). */
+export function arrayCallbackShape(
+	callback: ts.Expression,
+	method: string,
+	checker: ts.TypeChecker,
+	isAny: boolean,
+	readsArguments: (fn: ts.FunctionLikeDeclaration) => boolean,
+	isLibBoolean: boolean,
+): ArrayCallbackShape {
+	const isLiteral = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
+	const sig = checker.getTypeAtLocation(callback).getCallSignatures()[0];
+	if (!isLiteral && !isAny && !sig) return { kind: 'nonCallable' };
+	const isPredicate = ['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(method);
+	const decl = sig?.getDeclaration();
+	if (!isLiteral && decl && (ts.isFunctionDeclaration(decl) || ts.isFunctionExpression(decl) || ts.isMethodDeclaration(decl) || ts.isArrowFunction(decl)) && !decl.getSourceFile().isDeclarationFile && readsArguments(decl)) {
+		return { kind: 'readsArguments', decl, isPredicate };
+	}
+	const ret = sig?.getReturnType();
+	if (isPredicate && ret && !(ret.flags & ts.TypeFlags.BooleanLike) && !isLibBoolean) {
+		const rawArity = isLiteral ? callback.parameters.length : (sig?.getParameters().filter((p) => p.name !== 'this').length ?? 1);
+		return { kind: 'truthyPredicate', arity: Math.min(3, rawArity), isVoid: !!(ret.flags & ts.TypeFlags.Void) };
+	}
+	return { kind: 'normal' };
+}
