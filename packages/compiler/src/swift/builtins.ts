@@ -793,7 +793,7 @@ export const builtinMethods = {
 					const call = this.marks.tryCode(`(${onFulfilled})(${ignores || (f as ts.ArrowFunction).parameters.length ? '__v' : ''})`);
 					return `${t}.thenAdopt({ (__v: ${value}) throws -> JSPromise<${resPromise}> in let __r: Any? = ${call}; return ${RT.jsPromiseOf}(__r) { ${resPromise === 'Void' ? '_ in ()' : this.presentFromAny('$0', resPromise)} } })`;
 				}
-				const optCallback = (node: ts.Expression | undefined) => !!node && !isNullish(node) && !ts.isArrowFunction(node) && !ts.isFunctionExpression(node) && (this.isAny(node) ? !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null : this.typeOf(node).endsWith('?') || !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null);
+				const optCallback = (node: ts.Expression | undefined) => !!node && !isNullish(node) && !ts.isArrowFunction(node) && !ts.isFunctionExpression(node) && (this.isAny(node) ? !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null : isOptional(this.typeOf(node)) || !!this.states.nullishHeld(node) || this.states.nullishRead(node) !== null);
 				if (optCallback(f)) {
 					const res = this.typeOf(e).replace(/[?!]$/, '').replace(/^JSPromise<(.*)>$/, '$1') || 'Any?';
 					const retT = adopt ? `JSPromise<${res}>` : res;

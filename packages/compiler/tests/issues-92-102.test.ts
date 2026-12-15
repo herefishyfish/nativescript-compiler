@@ -409,3 +409,16 @@ export function desc(item: ActionItemDef): string | undefined {
 	}).module(dtsProg.files.find((f) => f.fileName === '/virtual-lib/use.ts')!).code;
 	assert.ok(swDts.includes('let accessibilityDescription: String? ='), `expected optional String? local for .d.ts counterpart nullable return:\n${swDts}`);
 });
+
+test('Swift Promise.then does not treat non-optional Any?-returning callback as optional', () => {
+	const src = `
+export function run(x: number): Promise<any> {
+	function countdown(v: any): any {
+		return v;
+	}
+	return Promise.resolve(x).then(countdown);
+}
+`;
+	const sw = translateSwift({ 'index.ts': src });
+	assert.ok(!sw.includes('if let __f = countdown'), `must not optional-bind non-optional callback:\n${sw}`);
+});

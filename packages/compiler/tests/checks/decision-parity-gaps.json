@@ -2,6 +2,30 @@
 	"$comment": "Differences tests/checks/decision-parity.ts finds that a ledger gap (src/semantics/ledger.ts) names: `<case>|<file:line node kind>|<question>` -> the gap. A difference not listed fails; an entry no case shows any more fails the full set. Each goes when its gap is reconciled.",
 	"gaps": {
 		"1188-namespace-function-reading-this|tests/diff/cases/1188-namespace-function-reading-this.ts:25 CallExpression|types.heldType": "undefinedResultsWidened",
-		"1188-namespace-function-reading-this|tests/diff/cases/1188-namespace-function-reading-this.ts:25 CallExpression|states.heldType": "undefinedResultsWidened"
+		"1188-namespace-function-reading-this|tests/diff/cases/1188-namespace-function-reading-this.ts:25 CallExpression|states.heldType": "undefinedResultsWidened",
+		"153-function-or-untyped|tests/diff/cases/153-function-or-untyped.ts:14 Identifier|types.heldType": "checkedParameters",
+		"153-function-or-untyped|tests/diff/cases/153-function-or-untyped.ts:14 Identifier|states.heldOptional": "checkedParameters",
+		"153-function-or-untyped|tests/diff/cases/153-function-or-untyped.ts:14 Identifier|states.missingAtRead": "checkedParameters",
+		"2000-library-loop-binding-reassigned-maybe-null|tests/diff/cases/2000-library-loop-binding-reassigned-maybe-null.ts:39 PropertyAccessExpression|types.heldType": "checkedParameters",
+		"2000-library-loop-binding-reassigned-maybe-null|tests/diff/cases/2000-library-loop-binding-reassigned-maybe-null.ts:39 PropertyAccessExpression|states.heldType": "checkedParameters",
+		"2041-library-null-and-primitive-variable|tests/diff/cases/2041-library-null-and-primitive-variable.ts:22 Identifier|types.heldType": "checkedParameters",
+		"2041-library-null-and-primitive-variable|tests/diff/cases/2041-library-null-and-primitive-variable.ts:22 Identifier|states.heldType": "checkedParameters",
+		"361-unset-declarations-library|tests/diff/cases/361-unset-declarations-library.ts:69 Identifier|types.heldType": "checkedParameters",
+		"361-unset-declarations-library|tests/diff/cases/361-unset-declarations-library.ts:69 Identifier|states.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:14 Identifier|types.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:14 Identifier|states.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:18 Identifier|types.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:18 Identifier|states.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:19 Identifier|types.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:19 Identifier|states.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:22 Identifier|types.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:22 Identifier|states.heldOptional": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:22 Identifier|states.missingAtRead": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:33 Identifier|types.heldType": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:33 Identifier|states.heldOptional": "checkedParameters",
+		"54-css-transform|tests/diff/cases/54-css-transform.ts:33 Identifier|states.missingAtRead": "checkedParameters",
+		"77-match-arrays|tests/diff/cases/77-match-arrays.ts:8 Identifier|types.typeOf": "checkedParameters",
+		"77-match-arrays|tests/diff/cases/77-match-arrays.ts:9 Identifier|types.heldType": "checkedParameters",
+		"77-match-arrays|tests/diff/cases/77-match-arrays.ts:9 Identifier|states.heldType": "checkedParameters"
 	}
 }

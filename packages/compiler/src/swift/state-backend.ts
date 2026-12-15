@@ -144,7 +144,7 @@ export const stateBackendMethods = {
 		const inChain = ts.isOptionalChain(x) || ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p) || ts.isCallExpression(p)) && p.expression === x && !!p.questionDotToken);
 		const sym = ts.isIdentifier(x) && !inChain ? this.resolve(x) : undefined,
 			d = sym?.valueDeclaration;
-		const decided = !!sym && this.undefinedVars.has(sym) && !(d && ((ts.isVariableDeclaration(d) && this.heldUndefined(d)) || this.states.arrayPiece(d) || this.states.optionalObjectPiece(d)));
+		const decided = !!sym && this.undefinedVars.has(sym) && !(d && ((ts.isVariableDeclaration(d) && this.heldUndefined(d)) || this.states.arrayPiece(d) || this.states.optionalObjectPiece(d) || (!!this.library && ts.isBindingElement(d) && ts.isArrayBindingPattern(d.parent))));
 		const t = decided ? own : (this.declaredTypeOf(x) ?? own);
 		if (this.lenientField(x) && this.nullableRef(t) !== t) return this.nullableRef(t);
 		return this.loose(x) || this.optionalResult(x) || (ts.isIdentifier(x) && (this.unsetLenientVariable(x) || this.declaredOptional(x))) ? optionalType(t) : t;

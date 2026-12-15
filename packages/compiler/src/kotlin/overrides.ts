@@ -548,9 +548,9 @@ export const overridesMethods = {
 		return null;
 	},
 
-	/** A class whose objects script gives members it doesn't declare, or whose fields' decorators put accessors on its prototype, which keep what they like on the instance. */
+	/** A class whose objects script gives members it doesn't declare, a plugin's class, or one whose fields' decorators put accessors on its prototype. */
 	keepsAdded(this: Translator, cls: ts.ClassLikeDeclaration): boolean {
-		return this.givenUndeclared().has(cls) || cls.members.some((m) => prototypeDecorated(this, m));
+		return this.pluginFiles.has(cls.getSourceFile().fileName) || this.givenUndeclared().has(cls) || cls.members.some((m) => prototypeDecorated(this, m));
 	},
 
 	/** The program class's method `obj.m = …` writes over. */

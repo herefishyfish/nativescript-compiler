@@ -64,8 +64,8 @@ export interface AccessorPair {
  * Whether the program's class fields are assigned in the constructor (`useDefineForClassFields` off): the app's
  * configuration says so, or the code is checked and built as core is (lenient), which assigns them.
  */
-export function assignsClassFields(t: { readonly assignFields: boolean; readonly lenient: boolean }): boolean {
-	return t.assignFields || t.lenient;
+export function assignsClassFields(t: { readonly assignFields: boolean; readonly lenient: boolean; readonly lenientFiles?: ReadonlySet<string> }, file?: string): boolean {
+	return t.assignFields || t.lenient || (!!file && !!t.lenientFiles?.has(file));
 }
 
 const PARAMETER_PROPERTY = new Set([ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.ReadonlyKeyword]);

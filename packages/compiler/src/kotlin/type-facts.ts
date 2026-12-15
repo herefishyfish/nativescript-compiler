@@ -43,6 +43,7 @@ export const typeFactsMethods = {
 		const maybe = this.undefinedVars.get(sym) ?? (this.states.arrayPiece(decl) || this.states.optionalObjectPiece(decl) || this.states.optionalVariable(decl) ? optionalType(this.typeOf((decl as ts.BindingElement | ts.VariableDeclaration).name)) : null);
 		if (maybe) return maybe;
 		if (ts.isIdentifier(e) && this.unsetGroups(e) && !isNamed(spelledType(this.typeOf(decl)), 'JSMatch', false)) return this.isLenientDecl(decl) ? this.lenientRef('JSArray<String?>') : 'JSArray<String?>';
+		if (ts.isIdentifier(e) && this.unset.element(e)) return 'String?';
 		if (!(ts.isVariableDeclaration(decl) || ts.isParameter(decl) || ts.isPropertyDeclaration(decl) || ts.isPropertySignature(decl) || ts.isBindingElement(decl) || ts.isGetAccessorDeclaration(decl) || ts.isPropertyAssignment(decl) || ts.isShorthandPropertyAssignment(decl))) return null;
 		if (ts.isParameter(decl) && this.typeTested(decl)) return 'Any?';
 		if (this.library && this.untypedJavaFields().has(decl)) return 'Any?';

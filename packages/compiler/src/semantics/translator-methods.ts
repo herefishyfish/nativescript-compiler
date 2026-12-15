@@ -4,7 +4,7 @@ import ts from 'typescript';
 import type { StateBackend } from './states/value-states.ts';
 import { constClassExpr, isEventDataSymbol, inheritedMethod, programBase, redeclaredField, rootMethod, type LiteralClassBackend } from './classes.ts';
 import { isStatic, type Throws } from './throws.ts';
-import { definesRunTimeKey, emitInterfacesOf, keyOf, madeBit, memberPlanOf, shapePlanOfClass, type MadeKeys, type ShapeFacts, type ShapePlan } from './shapes.ts';
+import { definesRunTimeKey, keyOf, madeBit, memberPlanOf, shapePlanOfClass, type MadeKeys, type ShapeFacts, type ShapePlan } from './shapes.ts';
 import type { ValueStates } from './states/value-states.ts';
 import { declaresThis, isWriteTarget, notIterable, resolveSymbol, thisNodes } from './ast.ts';
 import { augmentedPropertyRead, ignoresThisArg, implementedInterfaces, iterationThrows, thisArgCall, untypedNarrowedId, withoutThisArg, WELL_KNOWN_MEMBERS, type ThisArgUse } from './lang.ts';
@@ -321,8 +321,8 @@ export const frontMethods = traceMethods('front', {
 	},
 
 	/** A class's layout (semantics/class-plan.ts): its base, constructor, parameter properties, super call, accessors and own conversions. */
-	classPlan(this: Front & { readonly assignFields: boolean; readonly lenient: boolean; symbolMember(name: ts.PropertyName): { member: string } | null }, cls: ts.ClassLikeDeclaration): ClassPlan {
-		return classPlanOf(cls, this.checker, (name) => this.symbolMember(name)?.member ?? null, assignsClassFields(this));
+	classPlan(this: Front & { readonly assignFields: boolean; readonly lenient: boolean; readonly lenientFiles?: ReadonlySet<string>; symbolMember(name: ts.PropertyName): { member: string } | null }, cls: ts.ClassLikeDeclaration): ClassPlan {
+		return classPlanOf(cls, this.checker, (name) => this.symbolMember(name)?.member ?? null, assignsClassFields(this, cls.getSourceFile().fileName));
 	},
 
 	/** A class's accessors paired into properties (`ClassPlan.accessors`); one named by a symbol no native property can be named by is refused. */
@@ -798,11 +798,6 @@ export const frontMethods = traceMethods('front', {
 		const optArrFrom = /^JSArray<(.+)\?>\?$/.exec(from)?.[1];
 		const optArray = optArrFrom && to === `JSArray<${optArrFrom}>` ? optArrFrom : undefined;
 		return { from, to, shapeArray, optArray };
-	},
-
-	/** The classes for a module's interfaces that translated code used; call after translating everything. */
-	interfacesOf(this: { readonly interfaces: ReadonlyMap<string, { file: string; code: () => string }>; readonly used: ReadonlySet<string> }, file: string, emitted?: Set<string>): string {
-		return emitInterfacesOf(this.interfaces, this.used, file, emitted);
 	},
 });
 export type FrontMethods = typeof frontMethods;

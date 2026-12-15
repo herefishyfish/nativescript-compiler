@@ -42,7 +42,7 @@ export const operatorsMethods = {
 		if (keyed || entry) {
 			this.subst.set(
 				e,
-				this.entryRead(e.left, () => this.binary(asOperation(e))),
+				this.entryRead(e.left, () => (keyed && untyped?.kind === 'numeric' ? numericThrowing(this, untyped, this.expr(e.left), e.right) : this.binary(asOperation(e)))),
 			);
 			try {
 				return this.assignment(e.left, e);

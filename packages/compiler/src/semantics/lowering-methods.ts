@@ -7,7 +7,7 @@ import { planEquality } from './lower.ts';
 import type { RuntimeColumn, SharedOp } from './runtime.ts';
 import { intersectionAliasMembers, isConstant } from './lang.ts';
 import { argumentSlot, nullishField, observerSlot, place, resultSlot, storeSlot, type AwaitSlot, type ElementStore, type ParamSlot, type PlacementBackend, type ResultSlot, type Store, type StoreSlot } from './placement.ts';
-import type { ShapeMap } from './shapes.ts';
+import { emitInterfacesOf, type ShapeMap } from './shapes.ts';
 import type { ValueStates } from './states/value-states.ts';
 import type { Ledger } from './ledger.ts';
 
@@ -358,6 +358,11 @@ export const loweringMethods = {
 			this.interfaceFieldsCache.set(owner, fields);
 		}
 		return fields.find((f) => f.name === prop)?.type;
+	},
+
+	/** The classes for a module's interfaces that translated code used; call after translating everything. */
+	interfacesOf(this: { readonly interfaces: ReadonlyMap<string, { file: string; code: () => string }>; readonly used: ReadonlySet<string> }, file: string, emitted?: Set<string>): string {
+		return emitInterfacesOf(this.interfaces, this.used, file, emitted);
 	},
 };
 

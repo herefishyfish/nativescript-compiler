@@ -445,7 +445,7 @@ export const typesMethods = {
 			const pd = parameterDeclOf(n, this.checker);
 			if (pd) {
 				if (isUntyped(spelledType(declared)) && pd.dotDotDotToken) return 'JSArray<Any?>';
-				if (!this.library && !isThisParameter(pd) && (declared === 'Unit' || declared === 'Unit?')) return 'Any?';
+				if (!this.library && this.ledger.checkedParameters && !isThisParameter(pd) && (declared === 'Unit' || declared === 'Unit?')) return 'Any?';
 			}
 		}
 		const own = ts.isPropertySignature(n) || ts.isPropertyDeclaration(n) ? n : (n.parent as ts.NamedDeclaration | undefined)?.name === n ? n.parent : undefined;
@@ -538,7 +538,7 @@ export const typesMethods = {
 	 * declarations do. Kotlin declares it nullable, and a read unwraps it unless it only tests or passes the value on.
 	 */
 	lenientRef(this: Translator, t: string): string {
-		return this.lenient && !t.endsWith('?') && !['Nothing', 'JSSymbol', 'JSBigInt'].includes(t) && this.isObjectType(t) ? optionalType(t) : t;
+		return this.lenient && !t.endsWith('?') && !['Nothing', 'JSSymbol', 'JSBigInt'].includes(t) && this.isObjectType(t) && (!/^(Pair|Triple)</.test(t) || !this.ledger.tuplesBeyondThree) ? optionalType(t) : t;
 	},
 
 	/** A variable, parameter or field the program declares, in lenient code. */

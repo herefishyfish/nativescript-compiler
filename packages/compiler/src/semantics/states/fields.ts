@@ -160,7 +160,7 @@ export const fieldsMethods = {
 	 */
 	widenedField(this: ValueStates, d: ts.Declaration): boolean {
 		const b = this.backend;
-		if (b.library || b.lenient || !fieldLike(d)) return false;
+		if (b.library || b.lenient || !fieldLike(d) || !this.appCode(d)) return false;
 		let found = this.widenedFieldSet.get(d);
 		if (found !== undefined) return found;
 		if (selfStaticSentinelField(d, this.checker)) {
