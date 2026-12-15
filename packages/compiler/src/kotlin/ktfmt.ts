@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { cacheDir } from '../driver/paths.ts';
@@ -9,6 +9,10 @@ import { cacheDir } from '../driver/paths.ts';
 const VERSION = '0.64';
 const SHA256 = '5b3d5286fd2defcc7dc8e28c21ddf156cc6b2d8682bdcd929ce4333e7a6201f2';
 const JAR = cacheDir('ktfmt', `ktfmt-${VERSION}-with-dependencies.jar`);
+const URLS = [
+	`https://repo1.maven.org/maven2/com/facebook/ktfmt/${VERSION}/ktfmt-${VERSION}-with-dependencies.jar`,
+	`https://maven-central.storage-download.googleapis.com/maven2/com/facebook/ktfmt/${VERSION}/ktfmt-${VERSION}-with-dependencies.jar`,
+];
 
 /** Cache fingerprint for the active Kotlin formatter configuration. */
 export function ktfmtFingerprint(): string {
@@ -21,17 +25,19 @@ function ktfmtJar(fetch: boolean): string | null {
 		if (!fetch) return null;
 		mkdirSync(dirname(JAR), { recursive: true });
 		const part = `${JAR}.part`;
-		try {
-			execFileSync('curl', ['-sfL', '-o', part, `https://repo1.maven.org/maven2/com/facebook/ktfmt/${VERSION}/ktfmt-${VERSION}-with-dependencies.jar`], { stdio: 'ignore' });
-		} catch {
+		for (const url of URLS) {
+			try {
+				execFileSync('curl', ['-sfL', '--retry', '3', '--retry-delay', '2', '--connect-timeout', '15', '--max-time', '120', '-o', part, url], { stdio: 'ignore' });
+				if (createHash('sha256').update(readFileSync(part)).digest('hex') === SHA256) {
+					renameSync(part, JAR);
+					return JAR;
+				}
+			} catch {
+				// try next mirror
+			}
 			rmSync(part, { force: true });
-			return null;
 		}
-		if (createHash('sha256').update(readFileSync(part)).digest('hex') !== SHA256) {
-			rmSync(part, { force: true });
-			return null;
-		}
-		execFileSync('mv', [part, JAR]);
+		return null;
 	}
 	return JAR;
 }
