@@ -33,14 +33,14 @@ on:
         default: 'main'
         type: string
       dist_tag:
-        description: 'npm dist-tag'
+        description: 'Primary npm dist-tag (defaults to latest while pre-1.0 so compiler + all 7 adapters stay in sync)'
         required: true
-        default: 'alpha'
+        default: 'latest'
         type: choice
         options:
+          - latest
           - alpha
           - next
-          - latest
       scope:
         description: 'Which packages to publish'
         required: true
@@ -308,8 +308,8 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Update npm (required for OIDC trusted publishing)
-        run: npm install -g npm@^11.5.1
+      - name: Update npm (required for OIDC trusted publishing & dist-tag)
+        run: npm install -g npm@^11.21.0
 
       - name: Download generated kits & Angular kit-index fragment
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -397,8 +397,25 @@ jobs:
             fi
             echo "Publishing ${PKG}@${VERSION} (${TAG})..."
             if npm publish "$TGZ" --access public --tag "$TAG"; then
-              echo "✓ Published ${PKG}@${VERSION}"
+              echo "✓ Published ${PKG}@${VERSION} (tag: ${TAG})"
               PUBLISHED+=("$PKG")
+              # Keep alpha and latest in sync while packages are pre-release (best-effort; requires "Allow npm dist-tag" on npmjs.com OIDC settings).
+              SECONDARY_TAG=""
+              if [[ "$TAG" == "latest" && "$VERSION" == *-alpha.* ]]; then
+                SECONDARY_TAG="alpha"
+              elif [[ "$TAG" != "latest" ]]; then
+                CURRENT_LATEST="$(npm view "$PKG" dist-tags.latest 2>/dev/null || true)"
+                if [[ -z "$CURRENT_LATEST" || "$CURRENT_LATEST" == *-* ]]; then
+                  SECONDARY_TAG="latest"
+                fi
+              fi
+              if [[ -n "$SECONDARY_TAG" ]]; then
+                if npm dist-tag add "${PKG}@${VERSION}" "$SECONDARY_TAG" >/dev/null 2>&1; then
+                  echo "✓ Updated ${PKG} dist-tag '${SECONDARY_TAG}' -> ${VERSION}"
+                else
+                  echo "::warning::Could not auto-update '${SECONDARY_TAG}' dist-tag for ${PKG}@${VERSION} via OIDC (enable 'Allow npm dist-tag' in npmjs.com Trusted Publisher settings, or run: npm dist-tag add ${PKG}@${VERSION} ${SECONDARY_TAG})"
+                fi
+              fi
             else
               echo "::error::Failed to publish ${PKG}@${VERSION}"
               FAILED+=("${PKG} (publish failed)")
@@ -448,23 +465,17 @@ jobs:
 
           cat release-notes.md
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          if ! git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
-            git tag -a "$TAG_NAME" -m "Release ${TAG_NAME}"
-            git push origin "$TAG_NAME"
-          fi
-
           PRERELEASE_FLAG=""
           if [[ "$VERSION" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
 
+          # Use the GitHub Releases API (--target $GITHUB_SHA) rather than `git push origin <tag>`,
+          # so concurrent workflow edits on main never trip GitHub App `workflows` push restrictions.
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release edit "$TAG_NAME" --title "$TAG_NAME" --notes-file release-notes.md $PRERELEASE_FLAG
           else
-            gh release create "$TAG_NAME" --title "$TAG_NAME" --notes-file release-notes.md $PRERELEASE_FLAG
+            gh release create "$TAG_NAME" --target "${{ github.sha }}" --title "$TAG_NAME" --notes-file release-notes.md $PRERELEASE_FLAG
           fi
 
       - name: Dry-run summary & changelog preview
