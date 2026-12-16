@@ -749,7 +749,7 @@ private fun jsHasKeyOf(target: Any?, key: String): Boolean = if (target is JSErr
     is JSExpando -> if (jsIsSymbolKey(key)) target.jsExpando?.has(key) == true || target.jsHasDeclaredSymbol(key) || target.jsSymbolMethod(key) != null || ViewMixinHooks.nativeSetterMethod(key) != null || JSPrototypes.hasSymbol(target.javaClass, key) else jsExpandoHas(target, key) || key in target.jsKeys || target.jsHasMember(key) || JSPrototypes.objectPrototype.has(key)
     is JSDynamic -> if (jsIsSymbolKey(key)) target.jsHasDeclaredSymbol(key) || JSPrototypes.hasSymbol(target.javaClass, key) else key in target.jsKeys || target.jsHasMember(key) || JSPrototypes.objectPrototype.has(key)
     is JSArray<*> -> key == "length" || (jsArrayIndex(key)?.let { it < target.size && target.jsHoles?.get(it.toInt()) != true } ?: (target.jsProperties?.has(key) == true))
-    is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && target is JSMethod) || jsFunctionProperties(target, false)?.has(key) == true || JSPrototypes.customPrototypeOf(target).let { p -> p != null && p !== JSNull && jsHasKeyOf(jsIdentity(p), key) }
+    is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && target is JSMethod && target.constructible) || jsFunctionProperties(target, false)?.has(key) == true || JSPrototypes.customPrototypeOf(target).let { p -> p != null && p !== JSNull && jsHasKeyOf(jsIdentity(p), key) }
     null, JSNull, is String, is Number, is Boolean -> false
     // A Java object (a native view): its methods and fields, as NativeScript's runtime exposes them.
     else -> !jsIsSymbolKey(key) && ((target is Class<*> && JSPrototypes.staticMember(target, key) != null) || (!target.javaClass.name.startsWith("org.nativescript.kit.") && jsJavaHas(target, key)))
@@ -1293,9 +1293,9 @@ val jsBooleanConstructor: JSFunction by lazy {
     }
 }
 
-val jsFunctionCallMethod: JSMethod by lazy { JSMethod(1) { self, a -> jsCallMethod(self, "call", *a) } }
-val jsFunctionApplyMethod: JSMethod by lazy { JSMethod(2) { self, a -> jsCallMethod(self, "apply", *a) } }
-val jsFunctionBindMethod: JSMethod by lazy { JSMethod(1) { self, a -> jsCallMethod(self, "bind", *a) } }
+val jsFunctionCallMethod: JSMethod by lazy { JSMethod(1) { self, a -> jsCallMethod(self, "call", *a) }.also { it.constructible = false } }
+val jsFunctionApplyMethod: JSMethod by lazy { JSMethod(2) { self, a -> jsCallMethod(self, "apply", *a) }.also { it.constructible = false } }
+val jsFunctionBindMethod: JSMethod by lazy { JSMethod(1) { self, a -> jsCallMethod(self, "bind", *a) }.also { it.constructible = false } }
 
 /** `value.constructor` of a typed object: its own member of that name, else its class. */
 fun jsConstructorOf(target: Any?): Any? = when (target) {
@@ -1420,11 +1420,10 @@ internal fun jsFunctionGet(f: Any, key: String): Any? {
     jsFunctionProperties(f, false)?.let { if (it.has(key)) return it.get(key, f) }
     // A declared function's reference (`::f`) carries its name; a lambda carries none.
     if (key == "name") return ((f as? JSFunction)?.original ?: f).let { (it as? JSMethod)?.name?.ifEmpty { null } ?: (it as? kotlin.reflect.KCallable<*>)?.name }
-    if (key == "prototype" && f is JSMethod) {
-        val own = jsFunctionProperties(f, true)!!
+    if (key == "prototype" && f is JSMethod && f.constructible) {
         val proto = JSObject()
         proto.defineProperty("constructor", JSPropertyDescriptor(value = f, hasValue = true, enumerable = false, writable = true, configurable = true))
-        own.defineProperty("prototype", JSPropertyDescriptor(value = proto, hasValue = true, enumerable = false, writable = true, configurable = false))
+        jsFunctionProperties(f, true)?.defineProperty("prototype", JSPropertyDescriptor(value = proto, hasValue = true, enumerable = false, writable = true, configurable = false))
         return proto
     }
     if (key == "call") return jsFunctionCallMethod

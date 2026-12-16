@@ -191,12 +191,23 @@ export const objectClassesMethods = {
 		const params: string[] = [];
 		const inits: string[] = [];
 		const viewArgs: string[] = [];
-		const fieldRead = (f: ShapeField, raw: string) =>
-			['String', 'Double', 'Bool'].includes(f.type)
-				? `${lenientReader(f.type)}(${raw})`
-				: f.type === 'JSSymbol'
-					? `((${raw} as? JSSymbol) ?? JSSymbol(""))`
-					: this.reportedRead(this.fromAnyValue(raw, f.type), this.getterSlot(f.type));
+		const fieldRead = (f: ShapeField, raw: string, canThrow = false) => {
+			if (['String', 'Double', 'Bool'].includes(f.type)) return `${lenientReader(f.type)}(${raw})`;
+			if (f.type === 'JSSymbol') return `((${raw} as? JSSymbol) ?? JSSymbol(""))`;
+			let v = this.lenient && !isOptional(f.type) ? this.fromAnyOrZeroValue(raw, f.type) : this.fromAnyValue(raw, f.type);
+			if (this.lenient && !isOptional(f.type)) {
+				const present = this.presentValue(v, f.type);
+				if (present.code !== v.code) v = this.marks.tried(present.code);
+			}
+			if (canThrow) return v.code;
+			if (!isOptional(f.type)) {
+				const c = this.checkedCastIn(v);
+				const fallback = this.undefinedValue(f.type) ?? `${RT.jsNativeZero}(${metatype(f.type)})`;
+				if (c.mark?.op === 'try') return `(${RT.jsReported} { ${v.code} } ?? ${fallback})`;
+				if (c.throws && (c.mark?.op === 'converted' || (c.mark?.op === 'cast' && c.mark.checked))) return `(${RT.jsReported} { try ${v.code} } ?? ${fallback})`;
+			}
+			return this.reportedRead(v, this.getterSlot(f.type));
+		};
 		for (const f of fields) {
 			const n = ident(f.name);
 			if (!f.accessor) {
@@ -216,7 +227,7 @@ export const objectClassesMethods = {
 				params.push(`__get_${ak}: @escaping ${getType}`);
 				inits.push(`        self.__get_${ak} = __get_${ak}`);
 				const rawGet = a.throws ? `try ${RT.jsGet}(value, ${swiftString(f.name)})` : `${RT.jsField}(value, ${swiftString(f.name)})`;
-				viewArgs.push(`__get_${ak}: { _ ${a.throws ? 'throws ' : ''}-> ${f.type} in ${fieldRead(f, rawGet)} }`);
+				viewArgs.push(`__get_${ak}: { _ ${a.throws ? 'throws ' : ''}-> ${f.type} in ${fieldRead(f, rawGet, !!a.throws)} }`);
 			}
 			if (a.set) {
 				lines.push(`    private let __set_${ak}: ${setType}`);

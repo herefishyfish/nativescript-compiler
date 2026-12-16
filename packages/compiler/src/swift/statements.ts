@@ -61,6 +61,7 @@ export const statementsMethods = {
 		// What follows a read of a null receiver never runs.
 		const throwsAt = list.findIndex((s) => !ts.isFunctionDeclaration(s) && leadingNeverRead(s, this.checker));
 		const rest = list.filter((s, k) => !ts.isFunctionDeclaration(s) && (throwsAt < 0 || k < throwsAt));
+		const localDecls = this.localDeclarationsOf(fns);
 		const thisFns = !this.library ? fns.filter((fn) => fn.name && fn.body && this.takesThis(fn)) : [];
 		const thisDecls = thisFns.map((fn) => {
 			const local = ident(`__fn_${fn.name!.text}`);
@@ -69,7 +70,7 @@ export const statementsMethods = {
 		});
 		const fnBodies = fns.map((s) => this.stmt(s)).filter(Boolean);
 		const thisInits = thisFns.map((fn) => `${this.indent}${this.thisFunctionLocals.get(fn)!} = ${this.thisFunctionValue(fn, ident(fn.name!.text))}`);
-		const out = [...forward, ...this.localDeclarationsOf(fns), ...thisDecls, ...fnBodies, ...thisInits];
+		const out = [...forward, ...localDecls, ...thisDecls, ...fnBodies, ...thisInits];
 		for (const s of rest) {
 			const code = this.stmt(s);
 			if (code) out.push(code);

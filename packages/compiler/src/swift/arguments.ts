@@ -273,6 +273,11 @@ export const argumentsMethods = {
 		const held = ts.isCallExpression(e) && this.isClosureValue(e.expression);
 		const missing = restAt >= 0 || !decl || ts.isJSDocSignature(decl) ? undefined : (count === undefined || held) && (held || ts.isFunctionTypeNode(decl) || ts.isCallSignatureDeclaration(decl) || ts.isArrowFunction(decl) || ts.isFunctionExpression(decl)) ? 'empty' : (ts.isMethodDeclaration(decl) || ts.isMethodSignature(decl) || ts.isFunctionDeclaration(decl) || ts.isConstructorDeclaration(decl)) && !decl.getSourceFile().isDeclarationFile && !this.readsArguments(decl) ? 'undefined' : undefined;
 		for (let k = covered; missing && k < params.length; k++) {
+			const pdecl = params[k].valueDeclaration;
+			if (pdecl && ts.isParameter(pdecl) && pdecl.dotDotDotToken) {
+				const pt = this.checker.getTypeOfSymbolAtLocation(params[k], e);
+				if (this.checker.isTupleType(pt) && !((pt as ts.TypeReference).target as ts.TupleType).hasRestElement && !this.checker.getTypeArguments(pt as ts.TypeReference).length) continue;
+			}
 			const slot = this.missingSlot(e, params[k], k, missing);
 			if (!slot) break;
 			out.push(this.missingArgument(slot));

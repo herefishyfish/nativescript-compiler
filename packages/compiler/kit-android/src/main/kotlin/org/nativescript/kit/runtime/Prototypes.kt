@@ -272,7 +272,7 @@ fun jsHasOwn(target: Any?, key: String): Boolean = when (val v = jsBox(target)) 
     is JSDynamic -> key in v.jsKeys
     is JSArray<*> -> key == "length" || (jsArrayIndex(key)?.let { it < v.storage.size && v.jsHoles?.get(it.toInt()) != true } ?: (v.jsProperties?.has(key) == true))
     is String -> key == "length" || (jsArrayIndex(key)?.let { it < v.length } ?: false)
-    is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && v is JSMethod) || jsFunctionProperties(v, false)?.has(key) == true
+    is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && v is JSMethod && v.constructible) || jsFunctionProperties(v, false)?.has(key) == true
     else -> false
 }
 

@@ -374,6 +374,7 @@ class JSPropertyDescriptor(
 class JSMethod(val call: (Any?, Array<out Any?>) -> Any?) : Function<Any?> {
     var length = 0
     var name = ""
+    var constructible = true
     internal var call0: ((Any?) -> Any?)? = null
     internal var call1: ((Any?, Any?) -> Any?)? = null
     constructor(length: Int, call: (Any?, Array<out Any?>) -> Any?) : this(call) { this.length = length }
@@ -456,7 +457,7 @@ fun jsCallMethod(target: Any?, key: String, vararg args: Any?): Any? {
         val given = args.drop(1)
         val orig = (target as? JSFunction)?.original
         val method = target as? JSMethod ?: (target as? JSMethodHolder)?.method ?: orig as? JSMethod ?: (orig as? JSMethodHolder)?.method
-        return JSMethod { _, a -> if (method != null) jsBox(method.call(self, (given + a).toTypedArray())) else jsCall(target, *(given + a).toTypedArray()) }
+        return JSMethod { _, a -> if (method != null) jsBox(method.call(self, (given + a).toTypedArray())) else jsCall(target, *(given + a).toTypedArray()) }.also { it.constructible = false }
     }
     if ((key == "call" || key == "apply") && jsIsFunction(target)) {
         val rest = if (key == "call") args.drop(1) else (jsBox(args.getOrNull(1)) as? JSArray<*>)?.storage?.toList() ?: listOf()
