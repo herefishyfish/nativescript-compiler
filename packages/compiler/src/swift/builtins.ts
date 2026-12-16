@@ -738,7 +738,13 @@ export const builtinMethods = {
 		} finally {
 			this.skippedPreludeParams = prevSkipped;
 		}
-		const src = !ts.isIdentifier(p.name) && p.initializer ? `${RT.jsNullishCoalesce}(${reason}, ${this.coerce(p.initializer, 'Any?')})` : reason;
+		let src = reason;
+		if (!ts.isIdentifier(p.name) && p.initializer) {
+			const rhs = this.coerce(p.initializer, 'Any?');
+			const rhsClean = this.marks.afterTry(rhs) ?? rhs;
+			const expr = `(${RT.jsFlat}(${reason}) ?? ${rhsClean})`;
+			src = rhsClean !== rhs || this.throwsInfo.expr(p.initializer) || /\btry\s/.test(rhsClean) ? this.marks.ownTried(expr) : expr;
+		}
 		const bind = this.nested(() => this.bindTo(p.name, ts.isIdentifier(p.name) ? this.fromAny(reason, this.typeOf(p.name)) : src, ts.isIdentifier(p.name) ? '' : 'Any?', false));
 		return `{ (${reason}: Any?) ${this.throwsInfo.fn(e) ? 'throws ' : ''}-> ${ret} in\n${bind}${body.slice(1)}`;
 	},

@@ -362,15 +362,19 @@ export const declarationsMethods = {
 				const lhsAny = this.isAny(name) || isUntyped(spelledType(_type)) || /^JSArray<Any\?>[?!]?$/.test(_type) || meets === 'keyed';
 				const initT = this.typeOf(el.initializer).replace(/[?!]$/, '');
 				const targetBase = target.replace(/[?!]$/, '');
-				const mismatch = !ts.isIdentifier(el.name) && (lhsAny || isUntyped(spelledType(target)) || (initT !== targetBase && !isUntyped(spelledType(initT))));
+				const literalFits =
+					(ts.isObjectLiteralExpression(el.initializer) && this.isObjectShape(targetBase)) ||
+					(ts.isArrayLiteralExpression(el.initializer) && isKit(spelledType(targetBase), 'JSArray'));
+				const mismatch = !ts.isIdentifier(el.name) && (lhsAny || isUntyped(spelledType(target)) || (!literalFits && initT !== targetBase && !isUntyped(spelledType(initT))));
 				if (mismatch) {
 					coalescedAny = true;
 					initTarget = 'Any?';
-					const lhsCode = lhsAny ? read : `(${read} as Any?)`;
+					const lhsClean = this.marks.afterTry(read) ?? read;
 					const rhsCode = this.coerce(el.initializer, 'Any?');
-					const initThrows = this.throwsInfo.expr(el.initializer) || /\btry\s/.test(rhsCode);
-					const lhsClean = initThrows ? (this.marks.afterTry(lhsCode) ?? lhsCode) : lhsCode;
-					read = initThrows ? this.marks.ownTried(`${RT.jsNullishCoalesce}(${lhsClean}, ${rhsCode})`) : this.marks.leading(`${RT.jsNullishCoalesce}(${lhsCode}, ${rhsCode})`, read);
+					const rhsClean = this.marks.afterTry(rhsCode) ?? rhsCode;
+					const anyThrows = lhsClean !== read || rhsClean !== rhsCode || this.throwsInfo.expr(el.initializer) || /\btry\s/.test(rhsClean);
+					const expr = `(${RT.jsFlat}(${lhsClean}) ?? ${rhsClean})`;
+					read = anyThrows ? this.marks.ownTried(expr) : expr;
 				} else {
 					const fallback = this.coerce(el.initializer, target);
 					// A default of another type makes the binding untyped: a typed field's value is then held as script holds it (a function boxed).
