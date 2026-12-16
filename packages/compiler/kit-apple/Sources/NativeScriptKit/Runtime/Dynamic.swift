@@ -18,6 +18,9 @@ public func jsDelete(_ object: Any?, _ key: String) throws -> Bool {
     case let o as JSObject:
         if !o.delete(key) { throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Object>")) }
         return true
+    case let fn as JSFunctionObject:
+        if !fn.deleteOwn(key) { throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Function>")) }
+        return true
     case let r as JSRecordWrapper: return try jsDelete(r.jsRecordObject, key)
     case let d as JSDynamic where jsRestriction(d) >= 2 && d.jsKeys.contains(key):
         throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Object>"))
@@ -316,8 +319,27 @@ public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
     case let r as JSRecordWrapper: return r.jsRecordObject.descriptor(key)
     case let expando as JSExpando where expando.jsExpando?.has(key) == true: return expando.jsExpando!.descriptor(key)
     case let function as JSFunctionObject: return function.ownDescriptor(key)
+    case is JSFunction, is JSMethod:
+        switch key {
+        case "name": return JSObject([("value", ""), ("writable", false), ("enumerable", false), ("configurable", true)])
+        case "length": return JSObject([("value", 0.0), ("writable", false), ("enumerable", false), ("configurable", true)])
+        default: return nil
+        }
     case let error as JSError where error.hasOwnProp(key): return error.ownDescriptor(key)
-    case let array as JSArrayProtocol where key != "length" && jsArrayIndex(key) == nil: return jsSideProperties(array, create: false)?.descriptor(key)
+    case let array as JSArrayProtocol:
+        if key == "length" { return JSObject([("value", Double(array.jsLength)), ("writable", jsRestriction(array) < 3), ("enumerable", false), ("configurable", false)]) }
+        if let rawIdx = jsArrayIndex(key), let idx = Int(exactly: rawIdx), idx < array.jsLength, array.jsHasElement(at: idx) {
+            let level = jsRestriction(array)
+            return JSObject([("value", array.jsElement(at: idx)), ("writable", level < 3), ("enumerable", true), ("configurable", level < 2)])
+        }
+        return jsSideProperties(array, create: false)?.descriptor(key)
+    case let string as String:
+        let units = JSStringUnits(string)
+        if key == "length" { return JSObject([("value", Double(units.count)), ("writable", false), ("enumerable", false), ("configurable", false)]) }
+        if let rawIdx = jsArrayIndex(key), let idx = Int(exactly: rawIdx), idx < units.count {
+            return JSObject([("value", String(decoding: [units[idx]], as: UTF16.self)), ("writable", false), ("enumerable", true), ("configurable", false)])
+        }
+        return nil
     case let definable as JSDefinable where jsSideProperties(definable, create: false)?.has(key) == true:
         return jsSideProperties(definable, create: false)!.descriptor(key)
     case let dynamic as JSDynamic:

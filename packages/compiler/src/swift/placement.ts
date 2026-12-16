@@ -928,11 +928,24 @@ export const placementMethods = {
 		if (this.lenient && ['Double', 'String', 'Bool'].includes(source) && target.endsWith('?') && this.classNamed(target.slice(0, -1))) {
 			return `((${this.expr(e)} as Any?) as? ${target.slice(0, -1)})`;
 		}
-		// Lenient app assigning a string where a plugin's iOS enum or numeric field compiles as Double (`xAxis.labelTextAlign = 'center'`, `params['id']`).
-		if (this.lenientApp && (source === 'String' || source === 'String?') && (target === 'Double' || target === 'Double?')) {
+		// String, boolean, or symbol coerced to a numeric/string slot (e.g. `arr.includes(x, "1")`, `arr.includes(x, true)`, `s.repeat(Symbol())`).
+		if ((source === 'String' || source === 'String?') && (target === 'Double' || target === 'Double?')) {
 			if (source === 'String?' && target === 'Double?') return `(${this.expr(e)}).map { ${RT.jsNumberFromString}($0) }`;
 			if (source === 'String?') return `${RT.jsNumberFromString}(${this.expr(e)} ?? "")`;
 			return `${RT.jsNumberFromString}(${this.expr(e)})`;
+		}
+		if ((source === 'Bool' || source === 'Bool?') && (target === 'Double' || target === 'Double?')) {
+			if (source === 'Bool?' && target === 'Double?') return `(${this.expr(e)}).map { $0 ? 1.0 : 0.0 }`;
+			if (source === 'Bool?') return `((${this.expr(e)}) == true ? 1.0 : 0.0)`;
+			return `((${this.expr(e)}) ? 1.0 : 0.0)`;
+		}
+		if ((source === 'JSSymbol' || source === 'JSSymbol?') && (target === 'Double' || target === 'Double?')) {
+			if (target === 'Double?') return this.marks.ownTried(`(${this.expr(e)} as JSSymbol?).map { try ${RT.jsToNumberThrowing}($0) }`);
+			return this.marks.ownTried(`${RT.jsToNumberThrowing}(${this.expr(e)})`);
+		}
+		if ((source === 'JSSymbol' || source === 'JSSymbol?') && (target === 'String' || target === 'String?')) {
+			if (target === 'String?') return this.marks.ownTried(`(${this.expr(e)} as JSSymbol?).map { try ${RT.jsStringThrowing}($0) }`);
+			return this.marks.ownTried(`${RT.jsStringThrowing}(${this.expr(e)})`);
 		}
 		if (!this.library && /^JS(Map|Set)<.+>[?!]?$/.test(target) && this.classNamed(source.replace(/[?!]$/, '')) && !/^JS(Map|Set)</.test(source.replace(/[?!]$/, ''))) return this.fromAnyCode(this.expr(e), target);
 		if (!this.library && /^JS(?:Array|Record|Map|Nullish)<.+>[?!]?$/.test(source) && /^JS(?:Array|Record|Map|Nullish)<.+>[?!]?$/.test(target) && ['elements', 'view', 'nullish'].includes(structural(parseNativeType(source), parseNativeType(target), this.structuralFacts())?.step ?? '')) {

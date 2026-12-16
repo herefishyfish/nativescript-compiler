@@ -456,7 +456,19 @@ open class JSAsyncIterator<T> internal constructor(private val tag: String) : JS
     fun `return`(value: Any? = null): JSPromise<Any?> = jsReturnPromise(value) ?: JSPromise.resolve(jsIterResultObject(JSStep(value, true)))
     fun `throw`(error: Any?): JSPromise<Any?> = jsThrowPromise(error) ?: JSPromise.reject(error)
 
-    override fun jsGet(key: String): Any? = null
+    override fun jsGet(key: String): Any? = when (key) {
+        "next" -> JSMethod("next", 1) { s, a -> ((jsBox(s) as? JSAsyncIteratorProtocol) ?: this).jsNextPromise(a.getOrNull(0)) }.also { it.constructible = false }
+        "return" -> JSMethod("return", 1) { s, a ->
+            val target = (jsBox(s) as? JSAsyncIteratorProtocol) ?: this
+            target.jsReturnPromise(a.getOrNull(0)) ?: JSPromise.resolve(jsIterResultObject(JSStep(a.getOrNull(0), true)))
+        }.also { it.constructible = false }
+        "throw" -> JSMethod("throw", 1) { s, a ->
+            val target = (jsBox(s) as? JSAsyncIteratorProtocol) ?: this
+            target.jsThrowPromise(a.getOrNull(0)) ?: JSPromise.reject<Any?>(a.getOrNull(0))
+        }.also { it.constructible = false }
+        JSSymbol.asyncIterator.key -> JSMethod("[Symbol.asyncIterator]", 0) { s, _ -> s }.also { it.constructible = false }
+        else -> null
+    }
     override fun jsSet(key: String, value: Any?) {}
     override val jsKeys: List<String> get() = emptyList()
     override val jsClassName: String? get() = "Object"

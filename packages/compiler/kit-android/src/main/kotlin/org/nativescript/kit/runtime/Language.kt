@@ -540,8 +540,31 @@ fun jsOwnPropertyDescriptor(target: Any?, key: String): Any? = when (val v = jsB
     is JSRecord<*> -> v.obj.descriptor(key)
     is JSDefinable -> v.jsDefined?.descriptor(key) ?: (if (v is JSExpando) v.jsExpando?.descriptor(key) else null) ?: jsDeclaredDescriptor(v, key)
     is JSExpando -> v.jsExpando?.descriptor(key) ?: jsDeclaredDescriptor(v, key)
-    is JSArray<*> -> v.jsProperties?.descriptor(key)
-    is Function<*>, is JSFunction -> jsFunctionProperties(v, false)?.descriptor(key)
+    is JSArray<*> -> when {
+        key == "length" -> JSObject(listOf(Pair("value", v.length), Pair("writable", jsRestriction(v) < 3), Pair("enumerable", false), Pair("configurable", false)))
+        else -> {
+            val idx = jsArrayIndex(key)
+            if (idx != null && idx < v.storage.size && v.jsHoles?.get(idx.toInt()) != true) {
+                val level = jsRestriction(v)
+                JSObject(listOf(Pair("value", v.storage[idx.toInt()]), Pair("writable", level < 3), Pair("enumerable", true), Pair("configurable", level < 2)))
+            } else {
+                v.jsProperties?.descriptor(key)
+            }
+        }
+    }
+    is String -> when {
+        key == "length" -> JSObject(listOf(Pair("value", v.length.toDouble()), Pair("writable", false), Pair("enumerable", false), Pair("configurable", false)))
+        else -> {
+            val idx = jsArrayIndex(key)
+            if (idx != null && idx < v.length) JSObject(listOf(Pair("value", v[idx.toInt()].toString()), Pair("writable", false), Pair("enumerable", true), Pair("configurable", false))) else null
+        }
+    }
+    is Function<*>, is JSFunction -> jsFunctionProperties(v, false)?.descriptor(key) ?: when (key) {
+        "name" -> JSObject(listOf(Pair("value", jsFunctionGet(v, "name")), Pair("writable", false), Pair("enumerable", false), Pair("configurable", true)))
+        "length" -> JSObject(listOf(Pair("value", jsFunctionGet(v, "length")), Pair("writable", false), Pair("enumerable", false), Pair("configurable", true)))
+        "prototype" -> if (v is JSMethod && v.constructible) JSObject(listOf(Pair("value", jsFunctionGet(v, "prototype")), Pair("writable", true), Pair("enumerable", false), Pair("configurable", false))) else null
+        else -> null
+    }
     is JSError -> v.ownDescriptor(key) ?: jsDeclaredDescriptor(v, key)
     is JSDynamic -> jsDeclaredDescriptor(v, key)
     else -> null

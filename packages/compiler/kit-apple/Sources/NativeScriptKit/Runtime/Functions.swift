@@ -36,6 +36,7 @@ public final class JSFunctionObject: JSDynamic, CustomStringConvertible {
     public let constructible: Bool
     let body: JSMethod
     private var own: JSObject?
+    private var deletedBuiltins: Set<String>?
 
     /// The closure key this object is registered under, when it boxes a typed closure (`jsBoxedFunction`).
     nonisolated(unsafe) var identityKey: JSFunctionKey?
@@ -73,11 +74,23 @@ public final class JSFunctionObject: JSDynamic, CustomStringConvertible {
     /// `Object.defineProperty(fn, key, descriptor)`: an own property, an accessor's getter reading the function as `this`.
     func defineOwn(_ key: String, _ d: JSPropertyDescriptor) throws {
         let own = ownProperties()
-        if (key == "name" || key == "length") && !own.has(key) {
+        if (key == "name" || key == "length") && !own.has(key) && deletedBuiltins?.contains(key) != true {
             let initial: Any? = key == "name" ? name : Double(length)
             try own.defineProperty(key, JSPropertyDescriptor(value: initial, enumerable: false, writable: false, configurable: true))
         }
+        deletedBuiltins?.remove(key)
         try own.defineProperty(key, d)
+    }
+
+    func deleteOwn(_ key: String) -> Bool {
+        if let own, own.has(key) { return own.delete(key) }
+        if key == "name" || key == "length" {
+            if deletedBuiltins == nil { deletedBuiltins = [] }
+            deletedBuiltins?.insert(key)
+            return true
+        }
+        if key == "prototype" && constructible { return false }
+        return true
     }
 
     public subscript(jsKey key: String) -> Any? {
@@ -86,8 +99,8 @@ public final class JSFunctionObject: JSDynamic, CustomStringConvertible {
                 do { return try own.get(key, receiver: self) } catch { jsReportUncaught(jsCaught(error)); return nil }
             }
             switch key {
-            case "name": return name
-            case "length": return Double(length)
+            case "name": return deletedBuiltins?.contains("name") == true ? nil : name
+            case "length": return deletedBuiltins?.contains("length") == true ? nil : Double(length)
             case "prototype":
                 guard constructible else { return nil }
                 let own = ownProperties()
@@ -118,8 +131,26 @@ public final class JSFunctionObject: JSDynamic, CustomStringConvertible {
     }
 
     public var jsKeys: [String] { own?.keys ?? [] }
-    func hasOwn(_ key: String) -> Bool { key == "name" || key == "length" || (constructible && key == "prototype") || own?.has(key) == true }
-    func ownDescriptor(_ key: String) -> JSObject? { own?.descriptor(key) }
+    func hasOwn(_ key: String) -> Bool {
+        if let own, own.has(key) { return true }
+        if key == "name" || key == "length" { return deletedBuiltins?.contains(key) != true }
+        return constructible && key == "prototype"
+    }
+    func ownDescriptor(_ key: String) -> JSObject? {
+        if let d = own?.descriptor(key) { return d }
+        switch key {
+        case "name":
+            guard deletedBuiltins?.contains("name") != true else { return nil }
+            return JSObject([("value", name), ("writable", false), ("enumerable", false), ("configurable", true)])
+        case "length":
+            guard deletedBuiltins?.contains("length") != true else { return nil }
+            return JSObject([("value", Double(length)), ("writable", false), ("enumerable", false), ("configurable", true)])
+        case "prototype":
+            guard constructible else { return nil }
+            return JSObject([("value", self[jsKey: "prototype"]), ("writable", true), ("enumerable", false), ("configurable", false)])
+        default: return nil
+        }
+    }
     public var jsClassName: String? { nil }
     public var description: String { name.isEmpty ? "[Function (anonymous)]" : "[Function: \(name)]" }
 }

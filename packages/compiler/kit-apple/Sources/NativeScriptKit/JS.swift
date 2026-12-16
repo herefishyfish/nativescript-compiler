@@ -17,8 +17,11 @@ public func jsRound(_ value: Double) -> Double {
     return r == 0 && value.sign == .minus ? -0.0 : r
 }
 
-/// `s.includes(sub)`: true for an empty `sub`, as JavaScript has it.
-public func jsIncludes(_ s: String, _ sub: String) -> Bool { sub.isEmpty || s.contains(sub) }
+/// `s.includes(sub, position)`: true for an empty `sub`, as JavaScript has it.
+public func jsIncludes(_ s: String, _ sub: String, _ position: Double? = nil) -> Bool {
+    guard let pos = position else { return sub.isEmpty || s.contains(sub) }
+    return jsIndexOf(s, sub, pos) >= 0
+}
 
 /// `s.indexOf(sub)` in UTF-16 units, or -1.
 public func jsIndexOf(_ s: String, _ sub: String) -> Double {

@@ -807,7 +807,8 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     }
 
     /// `array.indexOf(value, fromIndex)` with `===` (NaN is never found; objects by identity).
-    public final func indexOf(_ value: Element, _ fromIndex: Double = 0) -> Double {
+    public final func indexOf(_ value: Element, _ fromIndex: Double? = nil) -> Double {
+        let fromIndex = fromIndex ?? 0
         track()
         if let total = sparseLength {
             var k = jsRelativeIndex(fromIndex, total)
@@ -868,7 +869,8 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     }
 
     /// `array.includes(value, fromIndex)` with SameValueZero (NaN is found).
-    public final func includes(_ value: Element, _ fromIndex: Double = 0) -> Bool {
+    public final func includes(_ value: Element, _ fromIndex: Double? = nil) -> Bool {
+        let fromIndex = fromIndex ?? 0
         track()
         if let total = sparseLength {
             var k = jsRelativeIndex(fromIndex, total)

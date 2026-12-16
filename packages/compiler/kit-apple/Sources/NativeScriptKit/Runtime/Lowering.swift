@@ -551,7 +551,7 @@ func jsStringMethod(_ s: String, _ key: String) -> JSMethod? {
         }
     case "slice": return { _, args in jsSlice(s, number(args, 0) ?? 0, number(args, 1)) }
     case "substring": return { _, args in jsSubstring(s, number(args, 0) ?? 0, number(args, 1)) }
-    case "includes": return { _, args in jsIncludes(s, jsToString(jsArg(args, 0))) }
+    case "includes": return { _, args in jsIncludes(s, jsToString(jsArg(args, 0)), number(args, 1)) }
     case "startsWith": return { _, args in jsStartsWith(s, jsToString(jsArg(args, 0)), number(args, 1)) }
     case "endsWith": return { _, args in jsEndsWith(s, jsToString(jsArg(args, 0)), number(args, 1)) }
     case "indexOf": return { _, args in jsIndexOf(s, jsToString(jsArg(args, 0)), number(args, 1)) }

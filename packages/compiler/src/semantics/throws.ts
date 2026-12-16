@@ -438,6 +438,7 @@ export class Throws {
 			}
 		}
 		if (ts.isVariableDeclaration(n) && ts.isArrayBindingPattern(n.name) && n.initializer && iterationThrows(c.getTypeAtLocation(n.initializer), c)) return true;
+		if (ts.isBindingElement(n) && ts.isArrayBindingPattern(n.name) && (this.untyped(n.name) || iterationThrows(c.getTypeAtLocation(n.name), c) || (!!n.initializer && (this.untyped(n.initializer) || iterationThrows(c.getTypeAtLocation(n.initializer), c))))) return true;
 		// A native collection (`indexPathsForVisibleRows`) is iterated as the runtime gives it, running no script.
 		const scriptIterable = (a: ts.Expression) => iterationThrows(c.getTypeAtLocation(a), c) && !(c.getTypeAtLocation(a).getSymbol()?.declarations ?? []).some((d) => isNativeDeclaration(d.getSourceFile()));
 		if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && n.arguments?.some(scriptIterable)) {
@@ -458,6 +459,20 @@ export class Throws {
 		}
 		// `new Array(x)` of an untyped x: a length that is no valid one is a RangeError.
 		if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && ts.isIdentifier(n.expression) && n.expression.text === 'Array' && n.arguments?.length === 1 && !isArrayLengthLiteral(n.arguments[0]) && (this.untyped(n.arguments[0]) || numberLike(c.getTypeAtLocation(n.arguments[0])))) return true;
+		// Passing a Symbol where a number or string parameter is expected throws TypeError in ToNumber/ToString.
+		if (ts.isCallExpression(n) && n.arguments.length) {
+			const sig = c.getResolvedSignature(n);
+			if (sig) {
+				const params = sig.getParameters();
+				for (let k = 0; k < n.arguments.length && k < params.length; k++) {
+					const at = c.getTypeAtLocation(n.arguments[k]);
+					const hasSym = (at.isUnion() ? at.types : [at]).some((t) => !!(t.flags & ts.TypeFlags.ESSymbolLike));
+					if (!hasSym) continue;
+					const pt = c.getNonNullableType(c.getTypeOfSymbolAtLocation(params[k], n));
+					if (pt.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike)) return true;
+				}
+			}
+		}
 		if (ts.isCallExpression(n) || ts.isNewExpression(n)) return this.callThrows(n);
 		if (ts.isTaggedTemplateExpression(n)) return !isStringRaw(n.tag, c) && this.tagThrows(n);
 		if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {

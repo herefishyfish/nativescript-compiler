@@ -227,11 +227,24 @@ export const conversionMethods = {
 			code = value.code;
 		if (to.replace(/[?!]$/, '') === 'Double' && /^[A-Z]\w*\.[A-Za-z_]\w*$/.test(code) && this.native.isEnumType(code.split('.')[0])) return `Double(${code}.rawValue)`;
 		if (from === to) return code;
-		// Lenient string-to-number and number-to-string coercion (`params['id']` stored in a `number` field, or a kit `String` property redeclared numeric).
+		// Lenient string/bool/symbol-to-number and number-to-string coercion.
 		if ((from === 'String' || from === 'String?') && (to === 'Double' || to === 'Double?')) {
 			if (from === 'String?' && to === 'Double?') return `(${code}).map { ${RT.jsNumberFromString}($0) }`;
 			if (from === 'String?') return `${RT.jsNumberFromString}(${code} ?? "")`;
 			return `${RT.jsNumberFromString}(${code})`;
+		}
+		if ((from === 'Bool' || from === 'Bool?') && (to === 'Double' || to === 'Double?')) {
+			if (from === 'Bool?' && to === 'Double?') return `(${code}).map { $0 ? 1.0 : 0.0 }`;
+			if (from === 'Bool?') return `((${code}) == true ? 1.0 : 0.0)`;
+			return `((${code}) ? 1.0 : 0.0)`;
+		}
+		if ((from === 'JSSymbol' || from === 'JSSymbol?') && (to === 'Double' || to === 'Double?')) {
+			if (to === 'Double?') return this.marks.ownTried(`(${code} as JSSymbol?).map { try ${RT.jsToNumberThrowing}($0) }`);
+			return this.marks.ownTried(`${RT.jsToNumberThrowing}(${code})`);
+		}
+		if ((from === 'JSSymbol' || from === 'JSSymbol?') && (to === 'String' || to === 'String?')) {
+			if (to === 'String?') return this.marks.ownTried(`(${code} as JSSymbol?).map { try ${RT.jsStringThrowing}($0) }`);
+			return this.marks.ownTried(`${RT.jsStringThrowing}(${code})`);
 		}
 		if ((from === 'Double' || from === 'Double?') && (to === 'String' || to === 'String?')) {
 			if (from === 'Double?' && to === 'String?') return `(${code}).map { ${RT.jsToString}($0) }`;

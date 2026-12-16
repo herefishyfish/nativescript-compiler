@@ -162,9 +162,13 @@ export const loopsMethods = {
 		const code = this.expr(e);
 		// Lenient code holds a generator a method returns implicitly unwrapped (`this.values()`): the generator itself.
 		if (/^JS(Iterator|Generator)</.test(t)) {
+			if (this.typeOf(e).endsWith('?')) return `${RT.jsIterated}(${code}, ${swiftString(notIterable(e))})`;
 			const decl = ts.isCallExpression(e) ? this.checker.getResolvedSignature(e)?.getDeclaration() : undefined;
 			const own = !!decl && !ts.isJSDocSignature(decl) && !decl.getSourceFile().isDeclarationFile && (ts.isMethodDeclaration(decl) || ts.isFunctionDeclaration(decl)) && !!decl.body;
-			return own && this.lenient && this.lenientRef(t) !== t ? `${RT.jsIterated}(${code}, ${swiftString(notIterable(e))})` : code;
+			if (own && this.lenient && this.lenientRef(t) !== t) return `${RT.jsIterated}(${code}, ${swiftString(notIterable(e))})`;
+			const d = ts.isIdentifier(e) ? this.resolve(e)?.valueDeclaration : undefined;
+			const iuoVar = !!d && ts.isVariableDeclaration(d) && (ts.isSourceFile(d.parent.parent.parent) || !d.initializer || this.forwardDeclared.has(d));
+			return iuoVar ? `(${code} as ${t})` : code;
 		}
 		// A match's groups; one that matched nothing is undefined, read as the string TypeScript types it.
 		if (t === 'JSMatch') return this.elementTypeOf(e) === 'String' && !this.unsetMatch(e) ? `${RT.jsIterator}(${code}.values.map { (s: String?) in s ?? "" })` : `${RT.jsIterator}(${code}.values)`;

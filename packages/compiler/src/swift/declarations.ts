@@ -291,9 +291,27 @@ export const declarationsMethods = {
 		const lines: string[] = [];
 		const source = this.checker.getTypeAtLocation(name);
 		const nonNullSource = this.checker.getNonNullableType(source);
-		const arrayValue = isKit(spelledType((_type || this.typeOf(name)).replace(/\?$/, '')), 'JSArray');
-		const isTuple = (this.checker.isTupleType(nonNullSource) || (nonNullSource.isUnion() && nonNullSource.types.every((u) => this.checker.isTupleType(u))) || (_type || this.typeOf(name)).replace(/[?!]$/, '').startsWith('(')) && !arrayValue;
+		const rawHeld = (_type || this.typeOf(name)).replace(/[?!]$/, '');
+		let arrayValue = isKit(spelledType(rawHeld), 'JSArray');
+		const isTuple = (this.checker.isTupleType(nonNullSource) || (nonNullSource.isUnion() && nonNullSource.types.every((u) => this.checker.isTupleType(u))) || rawHeld.startsWith('(')) && !arrayValue;
 		const matchValue = ts.isArrayBindingPattern(name) && /^JSMatch[?!]?$/.test(_type || this.typeOf(name));
+		if (ts.isArrayBindingPattern(name) && !isTuple && !arrayValue && !matchValue) {
+			const iterTmp = this.fresh('__arr');
+			const hasRest = name.elements.some((el) => ts.isBindingElement(el) && !!el.dotDotDotToken);
+			if (rawHeld === 'String') {
+				lines.push(`${i}let ${iterTmp}: JSArray<String> = JSArray(${RT.jsCodePoints}(${value}))`);
+				value = iterTmp;
+				_type = 'JSArray<String>';
+				arrayValue = true;
+			} else {
+				const iterExpr = /^JS(Iterator|Generator)</.test(rawHeld) ? value : isKit(spelledType(rawHeld), 'JSIterable') ? `${value}.jsIterator()` : `${RT.jsIteratorOf}(${value})`;
+				const stepped = hasRest ? (!isUntyped(spelledType(rawHeld)) && !iterExpr.startsWith(RT.jsIteratorOf) ? `JSArray((${iterExpr}.jsCollect()).map { $0 as Any? })` : `JSArray(${iterExpr}.jsCollect())`) : `${iterExpr}.jsTake(${name.elements.length})`;
+				lines.push(`${i}let ${iterTmp}: JSArray<Any?> = try ${stepped}`);
+				value = iterTmp;
+				_type = 'JSArray<Any?>';
+				arrayValue = true;
+			}
+		}
 		name.elements.forEach((el, k) => {
 			if (ts.isOmittedExpression(el)) return;
 			if (el.dotDotDotToken) {
@@ -337,15 +355,30 @@ export const declarationsMethods = {
 				read = this.marks.ownTried(`${RT.jsDestructured}(${rawEl}, ${firstKey})`);
 			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && (/^JSArray<.*\?>[?!]?$/.test(_type) || isOptional(this.partType(name, el, k, source, _type) ?? '')) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
 			let initTarget: string | undefined;
+			let coalescedAny = false;
 			if (el.initializer && meets !== 'never') {
 				const target = meets === 'keyed' ? 'Any?' : ts.isIdentifier(el.name) ? this.typeOf(el.name) : (this.partType(name, el, k, source, _type) ?? this.typeOf(el.name));
 				initTarget = target;
-				const fallback = this.coerce(el.initializer, target);
-				// A default of another type makes the binding untyped: a typed field's value is then held as script holds it (a function boxed).
-				if (fieldType && isUntyped(spelledType(target)) && !isUntyped(spelledType(fieldType))) read = this.convert(read, optionalType(fieldType), target);
-				const initThrows = this.throwsInfo.expr(el.initializer);
-				const lhs = initThrows ? (this.marks.afterTry(read) ?? read) : read;
-				read = initThrows ? this.marks.ownTried(`(${lhs} ?? ${fallback})`) : this.marks.leading(`(${read} ?? ${fallback})`, read);
+				const lhsAny = this.isAny(name) || isUntyped(spelledType(_type)) || /^JSArray<Any\?>[?!]?$/.test(_type) || meets === 'keyed';
+				const initT = this.typeOf(el.initializer).replace(/[?!]$/, '');
+				const targetBase = target.replace(/[?!]$/, '');
+				const mismatch = !ts.isIdentifier(el.name) && (lhsAny || isUntyped(spelledType(target)) || (initT !== targetBase && !isUntyped(spelledType(initT))));
+				if (mismatch) {
+					coalescedAny = true;
+					initTarget = 'Any?';
+					const lhsCode = lhsAny ? read : `(${read} as Any?)`;
+					const rhsCode = this.coerce(el.initializer, 'Any?');
+					const initThrows = this.throwsInfo.expr(el.initializer) || /\btry\s/.test(rhsCode);
+					const lhsClean = initThrows ? (this.marks.afterTry(lhsCode) ?? lhsCode) : lhsCode;
+					read = initThrows ? this.marks.ownTried(`${RT.jsNullishCoalesce}(${lhsClean}, ${rhsCode})`) : this.marks.leading(`${RT.jsNullishCoalesce}(${lhsCode}, ${rhsCode})`, read);
+				} else {
+					const fallback = this.coerce(el.initializer, target);
+					// A default of another type makes the binding untyped: a typed field's value is then held as script holds it (a function boxed).
+					if (fieldType && isUntyped(spelledType(target)) && !isUntyped(spelledType(fieldType))) read = this.convert(read, optionalType(fieldType), target);
+					const initThrows = this.throwsInfo.expr(el.initializer);
+					const lhs = initThrows ? (this.marks.afterTry(read) ?? read) : read;
+					read = initThrows ? this.marks.ownTried(`(${lhs} ?? ${fallback})`) : this.marks.leading(`(${read} ?? ${fallback})`, read);
+				}
 			}
 			if (ts.isIdentifier(el.name)) {
 				const t = this.typeOf(el.name);
@@ -392,11 +425,11 @@ export const declarationsMethods = {
 			} else {
 				const tmp = this.fresh('__d');
 				// A typed pattern's part of an untyped value is untyped too.
-				const untypedPart = (this.isAny(name) || isUntyped(spelledType(_type)) || meets === 'keyed') && !this.isAny(el.name);
+				const untypedPart = coalescedAny || ((this.isAny(name) || isUntyped(spelledType(_type)) || meets === 'keyed') && !this.isAny(el.name));
 				// Typed: an implicitly unwrapped field read into an untyped constant is an optional.
-				const part = el.initializer || untypedPart ? null : this.partType(name, el, k, source, _type);
+				const part = coalescedAny ? 'Any?' : el.initializer || untypedPart ? null : this.partType(name, el, k, source, _type);
 				const nestedType = untypedPart ? 'Any?' : initTarget && !isOptional(initTarget) && !initTarget.endsWith('!') && !isUntyped(spelledType(initTarget)) ? initTarget : '';
-				lines.push(`${i}let ${tmp}${part && !isUntyped(spelledType(part)) ? `: ${part}` : ''} = ${read}`, this.bindTo(el.name, tmp, nestedType, mutable));
+				lines.push(`${i}let ${tmp}${part ? `: ${part}` : ''} = ${read}`, this.bindTo(el.name, tmp, nestedType, mutable));
 			}
 		});
 		return lines.join('\n');

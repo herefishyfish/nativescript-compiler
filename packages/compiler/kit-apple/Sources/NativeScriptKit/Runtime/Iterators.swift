@@ -562,7 +562,21 @@ open class JSAsyncIterator<Element>: JSAsyncIterable<Element>, JSAsyncIteratorPr
     public func `throw`(_ error: Any?) -> JSPromise<Any?> { jsThrowPromise(error) ?? JSPromise<Any?>.reject(error) }
 
     public subscript(jsKey key: String) -> Any? {
-        get { nil }
+        get {
+            switch key {
+            case "next": return JSFunctionObject("next", 1) { this, arguments in ((jsFlat(this) as? JSAsyncIteratorProtocol) ?? self).jsNextPromise(jsArg(arguments, 0)) }
+            case "return": return JSFunctionObject("return", 1) { this, arguments in
+                let target = (jsFlat(this) as? JSAsyncIteratorProtocol) ?? self
+                return target.jsReturnPromise(jsArg(arguments, 0)) ?? JSPromise<Any?>.resolve(jsIterResultObject(JSStep(jsArg(arguments, 0), true)))
+            }
+            case "throw": return JSFunctionObject("throw", 1) { this, arguments in
+                let target = (jsFlat(this) as? JSAsyncIteratorProtocol) ?? self
+                return target.jsThrowPromise(jsArg(arguments, 0)) ?? JSPromise<Any?>.reject(jsArg(arguments, 0))
+            }
+            case JSSymbol.asyncIterator.key: return JSFunctionObject("[Symbol.asyncIterator]", 0) { this, _ in this }
+            default: return nil
+            }
+        }
         set {}
     }
     public var jsKeys: [String] { [] }

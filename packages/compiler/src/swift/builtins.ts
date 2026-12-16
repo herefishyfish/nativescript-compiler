@@ -536,7 +536,7 @@ export const builtinMethods = {
 			case 'toLocaleUpperCase':
 				return `${t}.uppercased()`;
 			case 'includes':
-				return `${RT.jsIncludes}(${t}, ${a[0]})`;
+				return `${RT.jsIncludes}(${t}, ${a[0]}${a[1] !== undefined ? `, ${a[1]}` : ''})`;
 			case 'startsWith':
 				return `${RT.jsStartsWith}(${t}, ${a[0]}, ${opt(1)})`;
 			case 'endsWith':
@@ -730,8 +730,16 @@ export const builtinMethods = {
 		if (this.isAny(p.name) && ts.isIdentifier(p.name) && typed === own) return this.closure(e);
 		const ret = typed;
 		const reason = this.fresh('__reason');
-		const body = this.functionBody(e, ret, this.indent);
-		const bind = this.nested(() => this.bindTo(p.name, ts.isIdentifier(p.name) ? this.fromAny(reason, this.typeOf(p.name)) : reason, '', false));
+		const prevSkipped = this.skippedPreludeParams;
+		if (!ts.isIdentifier(p.name)) this.skippedPreludeParams = new Set([...(prevSkipped ?? []), p]);
+		let body: string;
+		try {
+			body = this.functionBody(e, ret, this.indent);
+		} finally {
+			this.skippedPreludeParams = prevSkipped;
+		}
+		const src = !ts.isIdentifier(p.name) && p.initializer ? `${RT.jsNullishCoalesce}(${reason}, ${this.coerce(p.initializer, 'Any?')})` : reason;
+		const bind = this.nested(() => this.bindTo(p.name, ts.isIdentifier(p.name) ? this.fromAny(reason, this.typeOf(p.name)) : src, ts.isIdentifier(p.name) ? '' : 'Any?', false));
 		return `{ (${reason}: Any?) ${this.throwsInfo.fn(e) ? 'throws ' : ''}-> ${ret} in\n${bind}${body.slice(1)}`;
 	},
 

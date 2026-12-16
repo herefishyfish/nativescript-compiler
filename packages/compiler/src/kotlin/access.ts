@@ -577,8 +577,9 @@ export const accessMethods = {
 			return this.undefinedAs(this.maybeUndefined(e)!, rt);
 		}
 		if (t === 'JSMatch') {
-			const mq = q || (this.declaredTypeOf(e.expression)?.endsWith('?') ? '?' : '');
-			const read = `${uncheckedMatch(e.expression, this.checker) ? `(${target} ?: ${RT.jsCannotReadNull}(${this.keyText(key)}))` : target}${mq}.get(${this.toNumber(key)})`;
+			const nullable = this.typeOf(e.expression).endsWith('?') || !!this.declaredTypeOf(e.expression)?.endsWith('?') || this.marks.isNullableCode(target);
+			const recv = !q && (uncheckedMatch(e.expression, this.checker) || nullable) ? `(${target} ?: ${RT.jsCannotReadNull}(${this.keyText(key)}))` : target;
+			const read = `${recv}${q}.get(${this.toNumber(key)})`;
 			return this.typeOf(e).endsWith('?') ? read : this.undefinedAs(read, this.typeOf(e));
 		}
 		if ((t.startsWith('Pair<') || t.startsWith('Triple<')) && ts.isNumericLiteral(key)) {

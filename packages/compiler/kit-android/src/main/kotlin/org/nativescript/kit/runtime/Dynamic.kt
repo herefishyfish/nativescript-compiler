@@ -876,6 +876,25 @@ fun jsNew(cls: Any?, vararg args: Any?): Any? {
         return if (result != null && result !== JSNull && (jsTypeof(result) == "object" || jsIsFunction(result))) result else obj
     }
     val c = cls as? Class<*> ?: throw JSException(JSTypeError("${jsTypeof(cls)} is not a constructor"))
+    if (JSTypedArray::class.java.isAssignableFrom(c)) {
+        val a0 = args.getOrNull(0)
+        val a1 = args.getOrNull(1)?.let { if (it === JSNull) 0.0 else jsToNumberThrowing(it) }
+        val a2 = args.getOrNull(2)?.let { if (it === JSNull) 0.0 else jsToNumberThrowing(it) }
+        return when (c) {
+            JSInt8Array::class.java -> if (args.isEmpty()) JSInt8Array() else JSInt8Array.from(a0, a1, a2)
+            JSUint8Array::class.java -> if (args.isEmpty()) JSUint8Array() else JSUint8Array.from(a0, a1, a2)
+            JSUint8ClampedArray::class.java -> if (args.isEmpty()) JSUint8ClampedArray() else JSUint8ClampedArray.from(a0, a1, a2)
+            JSInt16Array::class.java -> if (args.isEmpty()) JSInt16Array() else JSInt16Array.from(a0, a1, a2)
+            JSUint16Array::class.java -> if (args.isEmpty()) JSUint16Array() else JSUint16Array.from(a0, a1, a2)
+            JSInt32Array::class.java -> if (args.isEmpty()) JSInt32Array() else JSInt32Array.from(a0, a1, a2)
+            JSUint32Array::class.java -> if (args.isEmpty()) JSUint32Array() else JSUint32Array.from(a0, a1, a2)
+            JSFloat32Array::class.java -> if (args.isEmpty()) JSFloat32Array() else JSFloat32Array.from(a0, a1, a2)
+            JSFloat64Array::class.java -> if (args.isEmpty()) JSFloat64Array() else JSFloat64Array.from(a0, a1, a2)
+            JSBigInt64Array::class.java -> if (args.isEmpty()) JSBigInt64Array() else JSBigInt64Array.from(a0, a1, a2)
+            JSBigUint64Array::class.java -> if (args.isEmpty()) JSBigUint64Array() else JSBigUint64Array.from(a0, a1, a2)
+            else -> throw JSException(JSTypeError("${c.name}: no constructor takes these ${args.size} arguments"))
+        }
+    }
     val chosen = membersOf(c).resolveConstructor(args)
         ?: throw JSException(JSTypeError("${c.name}: no constructor takes these ${args.size} arguments"))
     return try {

@@ -242,7 +242,8 @@ export function contextualArrayType(e: ts.ArrayLiteralExpression, context: ts.Ty
  * types (branded functions, class instances, interfaces) stay untyped `Any?`.
  */
 export function nonIdentifierShapeType(t: ts.Type, where?: ts.Node): 'Any?' | 'JSObject' | null {
-	if (!t.getProperties().some((p) => !p.name.startsWith('__@') && !/^[A-Za-z$][\w$]*$|^_[\w$]+$/.test(p.name))) return null;
+	const hasComputedAccessor = t.getProperties().some((p) => p.declarations?.some((d) => (ts.isGetAccessorDeclaration(d) || ts.isSetAccessorDeclaration(d)) && ts.isComputedPropertyName(d.name)));
+	if (!hasComputedAccessor && !t.getProperties().some((p) => !p.name.startsWith('__@') && !/^[A-Za-z$][\w$]*$|^_[\w$]+$/.test(p.name))) return null;
 	return t.getCallSignatures().length || !where || !ts.isObjectLiteralExpression(where) ? 'Any?' : 'JSObject';
 }
 
