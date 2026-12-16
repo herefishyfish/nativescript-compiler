@@ -46,7 +46,7 @@ const THROWING_BUILTINS = new Set([
 	'Generator.next',
 	'Generator.return',
 	'Generator.throw',
-	...['Int8', 'Uint8', 'Uint8Clamped', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap((t) => [`${t}Array.set`, `${t}Array.reduce`, `${t}Array.reduceRight`, `${t}Array.from`]),
+	...['Int8', 'Uint8', 'Uint8Clamped', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap((t) => [`${t}Array.set`, `${t}Array.reduce`, `${t}Array.reduceRight`, `${t}Array.from`, `${t}Array.with`]),
 	...['Int8', 'Uint8', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap((t) => [`DataView.get${t}`, `DataView.set${t}`]),
 	'Number.toLocaleString',
 	'BigInt.toLocaleString',
@@ -61,6 +61,10 @@ const THROWING_BUILTINS = new Set([
 	'DateTimeFormat.format',
 	'atob',
 	'btoa',
+	'encodeURI',
+	'encodeURIComponent',
+	'decodeURI',
+	'decodeURIComponent',
 	'Crypto.getRandomValues',
 	'TextDecoder.decode',
 	'Worker.postMessage',
@@ -439,6 +443,11 @@ export class Throws {
 		}
 		if (ts.isVariableDeclaration(n) && ts.isArrayBindingPattern(n.name) && n.initializer && iterationThrows(c.getTypeAtLocation(n.initializer), c)) return true;
 		if (ts.isBindingElement(n) && ts.isArrayBindingPattern(n.name) && (this.untyped(n.name) || iterationThrows(c.getTypeAtLocation(n.name), c) || (!!n.initializer && (this.untyped(n.initializer) || iterationThrows(c.getTypeAtLocation(n.initializer), c))))) return true;
+		if (ts.isBindingElement(n) && (ts.isObjectBindingPattern(n.name) || ts.isArrayBindingPattern(n.name)) && ts.isObjectBindingPattern(n.parent)) {
+			const prop = c.getNonNullableType(c.getTypeAtLocation(n.parent)).getProperty((n.propertyName ?? n.name).getText());
+			const pt = prop ? c.getTypeOfSymbolAtLocation(prop, n) : undefined;
+			if (pt && (pt.flags & (ts.TypeFlags.Null | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return true;
+		}
 		// A native collection (`indexPathsForVisibleRows`) is iterated as the runtime gives it, running no script.
 		const scriptIterable = (a: ts.Expression) => iterationThrows(c.getTypeAtLocation(a), c) && !(c.getTypeAtLocation(a).getSymbol()?.declarations ?? []).some((d) => isNativeDeclaration(d.getSourceFile()));
 		if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && n.arguments?.some(scriptIterable)) {
@@ -459,15 +468,16 @@ export class Throws {
 		}
 		// `new Array(x)` of an untyped x: a length that is no valid one is a RangeError.
 		if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && ts.isIdentifier(n.expression) && n.expression.text === 'Array' && n.arguments?.length === 1 && !isArrayLengthLiteral(n.arguments[0]) && (this.untyped(n.arguments[0]) || numberLike(c.getTypeAtLocation(n.arguments[0])))) return true;
-		// Passing a Symbol where a number or string parameter is expected throws TypeError in ToNumber/ToString.
+		// Passing a Symbol or object with throwing toString/valueOf/toPrimitive where a number or string parameter is expected throws in ToNumber/ToString.
 		if (ts.isCallExpression(n) && n.arguments.length) {
 			const sig = c.getResolvedSignature(n);
 			if (sig) {
 				const params = sig.getParameters();
 				for (let k = 0; k < n.arguments.length && k < params.length; k++) {
-					const at = c.getTypeAtLocation(n.arguments[k]);
+					const arg = n.arguments[k];
+					const at = c.getTypeAtLocation(arg);
 					const hasSym = (at.isUnion() ? at.types : [at]).some((t) => !!(t.flags & ts.TypeFlags.ESSymbolLike));
-					if (!hasSym) continue;
+					if (!hasSym && !this.objectConversionThrows(arg)) continue;
 					const pt = c.getNonNullableType(c.getTypeOfSymbolAtLocation(params[k], n));
 					if (pt.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike)) return true;
 				}

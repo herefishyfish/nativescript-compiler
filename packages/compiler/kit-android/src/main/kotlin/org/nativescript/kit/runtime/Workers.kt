@@ -346,6 +346,8 @@ fun jsStructuredClone(value: Any?, seen: java.util.IdentityHashMap<Any, Any?> = 
                 value.name == "RangeError" -> JSRangeError(value.message)
                 value.name == "SyntaxError" -> JSSyntaxError(value.message)
                 value.name == "ReferenceError" -> JSReferenceError(value.message)
+                value.name == "EvalError" -> JSEvalError(value.message)
+                value.name == "URIError" -> JSURIError(value.message)
                 else -> JSError(value.message)
             }
             copy.stack = value.stack

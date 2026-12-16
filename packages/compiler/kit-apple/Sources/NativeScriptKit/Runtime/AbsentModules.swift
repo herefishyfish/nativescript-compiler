@@ -73,6 +73,7 @@ public func jsSubclass(_ parent: Any?, _ name: String) -> JSFunctionObject {
             if flat is JSSyntaxError.Type { return JSSyntaxError(msg) }
             if flat is JSReferenceError.Type { return JSReferenceError(msg) }
             if flat is JSEvalError.Type { return JSEvalError(msg) }
+            if flat is JSURIError.Type { return JSURIError(msg) }
             return JSError(msg)
         }
         if flat as AnyObject === jsObjectBuiltin { return nil }

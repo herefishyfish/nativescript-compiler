@@ -489,8 +489,8 @@ export const declarationsMethods = {
 			}
 			if (el.initializer && meets !== 'never' && meets !== 'element') read = `(${read} ?: ${(meets !== 'keyed' && this.patternDefault(el.initializer, el, t)) || this.coerce(el.initializer, meets === 'keyed' || untypedField || t === 'Unit' ? 'Any?' : t)})`;
 			if (ts.isIdentifier(el.name)) {
-				const held = this.states.optionalObjectPiece(el) ? (mutable === 'assign' ? optionalType(t) : this.bindsOptional(el.name, t)) : t;
-				lines.push(declare(el.name, held, (this.isAny(name) || (isUntyped(spelledType(type)) && !tuple) || meets === 'keyed') && !isUntyped(spelledType(t)) ? (this.checkedBinding(el, read, held) ?? this.fromAny(read, held)) : read));
+				const held = t === 'Unit' && el.initializer ? 'Any?' : this.states.optionalObjectPiece(el) ? (mutable === 'assign' ? optionalType(t) : this.bindsOptional(el.name, t)) : t;
+				lines.push(declare(el.name, held, (this.isAny(name) || (isUntyped(spelledType(type)) && !tuple) || meets === 'keyed') && !isUntyped(spelledType(held)) ? (this.checkedBinding(el, read, held) ?? this.fromAny(read, held)) : read));
 			} else {
 				const tmp = this.fresh('__d');
 				// A typed pattern's part of an untyped value is untyped too.

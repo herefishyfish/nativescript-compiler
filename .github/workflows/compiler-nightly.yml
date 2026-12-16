@@ -135,11 +135,14 @@ jobs:
 
   swift-conformance:
     name: Swift conformance shard ${{ matrix.shard }}/2 (macOS)
+    needs: [release-checks]
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'nightly') ||
-      contains(github.event.pull_request.labels.*.name, 'test262') ||
-      contains(github.event.pull_request.labels.*.name, 'decision-parity')
+      always() && (
+        github.event_name != 'pull_request' ||
+        contains(github.event.pull_request.labels.*.name, 'nightly') ||
+        contains(github.event.pull_request.labels.*.name, 'test262') ||
+        contains(github.event.pull_request.labels.*.name, 'decision-parity')
+      )
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:

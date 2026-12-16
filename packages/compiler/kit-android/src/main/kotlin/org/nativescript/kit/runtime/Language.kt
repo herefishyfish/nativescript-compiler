@@ -273,8 +273,11 @@ class JSWeakSet<T>() : JSWeakCollection {
 
 /** `delete object[key]`. */
 fun jsDelete(target: Any?, key: String): Boolean = when (val v = jsIdentity(jsBox(target))) {
+    is Class<*> -> if (key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(v) != null) throw JSException(JSTypeError("Cannot delete property 'BYTES_PER_ELEMENT'")) else true
     is JSObject -> if (v.delete(key)) true else throw JSException(JSTypeError("Cannot delete property '$key' of #<Object>"))
     is JSRecord<*> -> jsDelete(v.obj, key)
+    is JSError -> if (v.deleteOwn(key)) true else throw JSException(JSTypeError("Cannot delete property '$key' of #<Error>"))
+    is JSTypedArray<*, *> -> if (v.isPrototype) v.deleteProtoOwn(key) else true
     is JSDynamic -> when {
         jsRestriction(v) >= 2 && key in v.jsKeys -> throw JSException(JSTypeError("Cannot delete property '$key' of #<Object>"))
         v is JSDeletable -> v.jsDelete(key)
@@ -282,6 +285,7 @@ fun jsDelete(target: Any?, key: String): Boolean = when (val v = jsIdentity(jsBo
     }
     is JSDeletable -> v.jsDelete(key)
     is JSArray<*> -> v.jsDeleteKey(key)
+    is Function<*>, is JSFunction -> jsFunctionDelete(v, key)
     else -> true
 }
 
@@ -415,11 +419,19 @@ fun <T : Any> jsMethodReceiver(self: Any?, own: T, cls: Class<*>): T = if (cls.i
 /** A method read from a prototype for an instance (`View.prototype._setMinWidthNative`): the instance is its `this`. */
 fun jsBoundTo(value: Any?, receiver: Any?): Any? = if (value is JSMethod) JSFunction { args -> value.call(receiver, args.toTypedArray()) } else value
 
+/** Whether `target` inherits from `Object.prototype` (any non-nullish value except `Object.create(null)`). */
+private fun jsInheritsObjectProto(target: Any?): Boolean {
+    val v = jsBox(target) ?: return false
+    if (v === JSNull) return false
+    if (v is JSObject && v.jsPrototype === JSNull) return false
+    return true
+}
+
 /** Zero-vararg exact-arity fast paths for `jsCallMethod` (0–3 arguments). */
 fun jsCallMethod(target: Any?, key: String): Any? {
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *JS_EMPTY_ARGS)
     var f = jsGet(target, key)
-    if (jsBox(f) == null && (jsBox(target) is JSDynamic || jsBox(target) is JSArray<*>) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
+    if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.invoke0(target))
     return jsCall(f)
 }
@@ -427,7 +439,7 @@ fun jsCallMethod(target: Any?, key: String): Any? {
 fun jsCallMethod(target: Any?, key: String, a0: Any?): Any? {
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *arrayOf(a0))
     var f = jsGet(target, key)
-    if (jsBox(f) == null && (jsBox(target) is JSDynamic || jsBox(target) is JSArray<*>) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
+    if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.invoke1(target, a0))
     return jsCall(f, a0)
 }
@@ -435,7 +447,7 @@ fun jsCallMethod(target: Any?, key: String, a0: Any?): Any? {
 fun jsCallMethod(target: Any?, key: String, a0: Any?, a1: Any?): Any? {
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *arrayOf(a0, a1))
     var f = jsGet(target, key)
-    if (jsBox(f) == null && (jsBox(target) is JSDynamic || jsBox(target) is JSArray<*>) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
+    if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.call(target, arrayOf(a0, a1)))
     return jsCall(f, a0, a1)
 }
@@ -443,7 +455,7 @@ fun jsCallMethod(target: Any?, key: String, a0: Any?, a1: Any?): Any? {
 fun jsCallMethod(target: Any?, key: String, a0: Any?, a1: Any?, a2: Any?): Any? {
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *arrayOf(a0, a1, a2))
     var f = jsGet(target, key)
-    if (jsBox(f) == null && (jsBox(target) is JSDynamic || jsBox(target) is JSArray<*>) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
+    if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.call(target, arrayOf(a0, a1, a2)))
     return jsCall(f, a0, a1, a2)
 }
@@ -467,7 +479,7 @@ fun jsCallMethod(target: Any?, key: String, vararg args: Any?): Any? {
     }
     var f = jsGet(target, key)
     // What every object inherits (`hasOwnProperty`), where the object has nothing of that name.
-    if (jsBox(f) == null && (jsBox(target) is JSDynamic || jsBox(target) is JSArray<*>) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
+    if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.call(target, args))
     return jsCall(f, *args)
 }
@@ -536,8 +548,16 @@ fun jsDefineProperties(target: Any?, descriptors: Any?): Any? {
 
 /** `Object.getOwnPropertyDescriptor(object, key)`. */
 fun jsOwnPropertyDescriptor(target: Any?, key: String): Any? = when (val v = jsBox(target)) {
+    is Class<*> -> if (key == "BYTES_PER_ELEMENT") jsTypedArrayClassBytesPerElement(v)?.let { JSObject(listOf(Pair("value", it), Pair("writable", false), Pair("enumerable", false), Pair("configurable", false))) } else null
     is JSObject -> v.descriptor(key)
     is JSRecord<*> -> v.obj.descriptor(key)
+    is JSError -> v.ownDescriptor(key) ?: (v as? JSExpando)?.jsExpando?.descriptor(key) ?: jsDeclaredDescriptor(v, key)
+    is JSTypedArray<*, *> -> when {
+        v.isPrototype && v.protoProps?.has(key) == true -> v.protoProps?.descriptor(key)
+        v.isPrototype && key == "BYTES_PER_ELEMENT" -> JSObject(listOf(Pair("value", v.BYTES_PER_ELEMENT), Pair("writable", false), Pair("enumerable", false), Pair("configurable", false)))
+        v.isPrototype && key == "constructor" && !v.deletedConstructor -> JSObject(listOf(Pair("value", v.javaClass), Pair("writable", true), Pair("enumerable", false), Pair("configurable", true)))
+        else -> jsDeclaredDescriptor(v, key)
+    }
     is JSDefinable -> v.jsDefined?.descriptor(key) ?: (if (v is JSExpando) v.jsExpando?.descriptor(key) else null) ?: jsDeclaredDescriptor(v, key)
     is JSExpando -> v.jsExpando?.descriptor(key) ?: jsDeclaredDescriptor(v, key)
     is JSArray<*> -> when {
@@ -559,13 +579,12 @@ fun jsOwnPropertyDescriptor(target: Any?, key: String): Any? = when (val v = jsB
             if (idx != null && idx < v.length) JSObject(listOf(Pair("value", v[idx.toInt()].toString()), Pair("writable", false), Pair("enumerable", true), Pair("configurable", false))) else null
         }
     }
-    is Function<*>, is JSFunction -> jsFunctionProperties(v, false)?.descriptor(key) ?: when (key) {
-        "name" -> JSObject(listOf(Pair("value", jsFunctionGet(v, "name")), Pair("writable", false), Pair("enumerable", false), Pair("configurable", true)))
-        "length" -> JSObject(listOf(Pair("value", jsFunctionGet(v, "length")), Pair("writable", false), Pair("enumerable", false), Pair("configurable", true)))
+    is Function<*>, is JSFunction -> jsFunctionProperties(v, false)?.descriptor(key) ?: if (jsFunctionIsDeleted(v, key)) null else when (key) {
+        "name" -> JSObject(listOf(Pair("value", jsFunctionGet(v, "name") ?: ""), Pair("writable", false), Pair("enumerable", false), Pair("configurable", true)))
+        "length" -> JSObject(listOf(Pair("value", jsFunctionGet(v, "length") ?: 0.0), Pair("writable", false), Pair("enumerable", false), Pair("configurable", true)))
         "prototype" -> if (v is JSMethod && v.constructible) JSObject(listOf(Pair("value", jsFunctionGet(v, "prototype")), Pair("writable", true), Pair("enumerable", false), Pair("configurable", false))) else null
         else -> null
     }
-    is JSError -> v.ownDescriptor(key) ?: jsDeclaredDescriptor(v, key)
     is JSDynamic -> jsDeclaredDescriptor(v, key)
     else -> null
 }
@@ -699,6 +718,8 @@ fun jsConstructorName(c: Class<*>): String = when {
     c == JSRangeError::class.java -> "RangeError"
     c == JSSyntaxError::class.java -> "SyntaxError"
     c == JSReferenceError::class.java -> "ReferenceError"
+    c == JSEvalError::class.java -> "EvalError"
+    c == JSURIError::class.java -> "URIError"
     c == JSAggregateError::class.java -> "AggregateError"
     Function::class.java.isAssignableFrom(c) || JSFunction::class.java.isAssignableFrom(c) -> "Function"
     else -> c.getAnnotation(JSClassName::class.java)?.name ?: c.simpleName

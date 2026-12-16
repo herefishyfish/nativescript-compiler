@@ -11,7 +11,7 @@ export const TYPED_ARRAYS: readonly string[] = ['Int8Array', 'Uint8Array', 'Uint
 export const BUFFER_TYPES: ReadonlySet<string> = new Set(['ArrayBuffer', ...TYPED_ARRAYS, 'DataView']);
 
 // No prototype: a name like `toString` is no error class.
-export const ERRORS: Readonly<Record<string, string>> = Object.assign(Object.create(null), { Error: 'JSError', TypeError: 'JSTypeError', RangeError: 'JSRangeError', SyntaxError: 'JSSyntaxError', ReferenceError: 'JSReferenceError', EvalError: 'JSEvalError', AggregateError: 'JSAggregateError' });
+export const ERRORS: Readonly<Record<string, string>> = Object.assign(Object.create(null), { Error: 'JSError', TypeError: 'JSTypeError', RangeError: 'JSRangeError', SyntaxError: 'JSSyntaxError', ReferenceError: 'JSReferenceError', EvalError: 'JSEvalError', URIError: 'JSURIError', AggregateError: 'JSAggregateError' });
 
 /** The kit error class for an `extends Error` / `extends globalThis.Error` base name, or undefined if not a built-in error. */
 export function errorClassName(baseName: string): string | undefined {

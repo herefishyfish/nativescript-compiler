@@ -402,6 +402,19 @@ public final class JSTypedArray<Kind: JSTypedArrayElement>: JSTypedArrayProtocol
     public static var BYTES_PER_ELEMENT: Double { Double(Kind.kind.bytesPerElement) }
     public var BYTES_PER_ELEMENT: Double { Self.BYTES_PER_ELEMENT }
 
+    /// `array.with(index, value)`: a copy with element `index` replaced by `value`.
+    public func with(_ index: Double, _ value: Kind.Value) throws -> JSTypedArray {
+        let raw = jsToIntegerOrInfinity(index)
+        let k = raw < 0 ? Double(count) + raw : raw
+        guard k >= 0, k < Double(count), let idx = Int(exactly: k) else {
+            throw JSException(JSRangeError("Invalid index : \(jsNumberToString(index))"))
+        }
+        let copy = JSTypedArray(buffer: JSArrayBuffer(byteCount: count * Self.stride), offset: 0, count: count)
+        if count > 0 { copy.base.copyMemory(from: base, byteCount: count * Self.stride) }
+        copy.put(value, idx)
+        return copy
+    }
+
     @inlinable public var length: Double { buffer.detached ? 0 : Double(count) }
     public var byteLength: Double { buffer.detached ? 0 : Double(count * Self.stride) }
     public func jsClone(buffer: JSArrayBuffer) -> AnyObject {
@@ -768,10 +781,28 @@ public final class JSTypedArray<Kind: JSTypedArrayElement>: JSTypedArrayProtocol
             case "byteOffset": return byteOffset
             case "buffer": return buffer
             case "BYTES_PER_ELEMENT": return BYTES_PER_ELEMENT
-            default: return jsArrayIndex(key).flatMap { self[jsIndex: Double($0)] }
+            case "constructor":
+                if let side = jsSideProperties(self, create: false) {
+                    if side.has("constructor") { return try? side.get("constructor", receiver: self) }
+                    if side.has("__deleted_constructor") { return nil }
+                }
+                return jsTypedArrayConstructor(Kind.kind)
+            default:
+                if let side = jsSideProperties(self, create: false), side.has(key) { return try? side.get(key, receiver: self) }
+                return jsArrayIndex(key).flatMap { self[jsIndex: Double($0)] }
             }
         }
         set {
+            if key == "BYTES_PER_ELEMENT" {
+                jsRefusedWrite = JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'"))
+                return
+            }
+            if key == "constructor", jsIsTypedArrayPrototype(self) {
+                let side = jsSideProperties(self, create: true)!
+                _ = side.delete("__deleted_constructor")
+                do { try side.put("constructor", newValue) } catch { jsRefusedWrite = JSException(jsCaught(error)) }
+                return
+            }
             // A numeric key converts the value, and what the conversion throws reaches the writer, even where no
             // element is written.
             guard let k = jsArrayIndex(key) else {
@@ -837,6 +868,36 @@ public final class JSTypedArray<Kind: JSTypedArrayElement>: JSTypedArrayProtocol
             }
         default: return nil
         }
+    }
+}
+
+func jsIsTypedArrayPrototype(_ value: AnyObject) -> Bool {
+    jsTypedArrayPrototypes.values.contains { $0 === value }
+}
+
+func jsTypedArrayClassBytesPerElement(_ cls: AnyClass) -> Double? {
+    switch cls {
+    case is JSInt8Array.Type, is JSUint8Array.Type, is JSUint8ClampedArray.Type: return 1
+    case is JSInt16Array.Type, is JSUint16Array.Type: return 2
+    case is JSInt32Array.Type, is JSUint32Array.Type, is JSFloat32Array.Type: return 4
+    case is JSFloat64Array.Type, is JSBigInt64Array.Type, is JSBigUint64Array.Type: return 8
+    default: return nil
+    }
+}
+
+func jsTypedArrayConstructor(_ kind: JSTypedArrayKind) -> AnyClass {
+    switch kind {
+    case .int8: return JSInt8Array.self
+    case .uint8: return JSUint8Array.self
+    case .uint8Clamped: return JSUint8ClampedArray.self
+    case .int16: return JSInt16Array.self
+    case .uint16: return JSUint16Array.self
+    case .int32: return JSInt32Array.self
+    case .uint32: return JSUint32Array.self
+    case .float32: return JSFloat32Array.self
+    case .float64: return JSFloat64Array.self
+    case .bigInt64: return JSBigInt64Array.self
+    case .bigUint64: return JSBigUint64Array.self
     }
 }
 

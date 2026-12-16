@@ -543,7 +543,7 @@ fun jsObjectCreate(proto: Any?, props: Any?): JSObject {
     return obj
 }
 
-fun jsGet(target: Any?, key: String): Any? = if (key == "constructor" && target != null && target !== JSNull && target !is JSObject && target !is Class<*>) jsConstructorOf(target) else when (target) {
+fun jsGet(target: Any?, key: String): Any? = if (key == "constructor" && target != null && target !== JSNull && target !is JSObject && target !is Class<*> && !(target is JSTypedArray<*, *> && target.isPrototype)) jsConstructorOf(target) else when (target) {
     null -> throw JSException(JSTypeError("Cannot read properties of undefined (reading '$key')"))
     JSNull -> throw JSException(JSTypeError("Cannot read properties of null (reading '$key')"))
     // What every object inherits (`{}.toString`), where the object has nothing of that name.
@@ -609,7 +609,7 @@ fun jsSet(target: Any?, key: String, value: Any?) {
         is Function<*>, is JSFunction -> if ((key == "length" || key == "name") && jsFunctionProperties(target, false)?.has(key) != true)
             throw JSException(JSTypeError("Cannot assign to read only property '$key' of function '${jsToString(target)}'"))
         else jsFunctionProperties(target, true)!!.put(key, value)
-        is Class<*> -> JSPrototypes.declareStatics(target, listOf(key to { value }))
+        is Class<*> -> if (key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(target) != null) throw JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'")) else JSPrototypes.declareStatics(target, listOf(key to { value }))
         is String, is Double, is Boolean, is JSSymbol, is JSBigInt, Unit -> {}
         else -> jsJavaSet(target, key, value)
     }
@@ -1415,11 +1415,39 @@ val jsObjectBuiltin: JSFunction = jsFunction(1) { a -> jsArg(a, 0).let { v -> if
     }
 }
 
+private val jsDeletedFunctionBuiltins = java.util.WeakHashMap<Any, MutableSet<String>>()
+
+internal fun jsFunctionIsDeleted(f: Any, key: String): Boolean = synchronized(jsDeletedFunctionBuiltins) {
+    jsDeletedFunctionBuiltins[f]?.contains(key) == true
+}
+
+internal fun jsFunctionDelete(f: Any, key: String): Boolean {
+    val props = jsFunctionProperties(f, false)
+    if (props != null && props.has(key)) {
+        if (!props.delete(key)) throw JSException(JSTypeError("Cannot delete property '$key' of #<Function>"))
+        if (key == "name" || key == "length") synchronized(jsDeletedFunctionBuiltins) {
+            jsDeletedFunctionBuiltins.getOrPut(f) { HashSet() }.add(key)
+        }
+        return true
+    }
+    if (key == "name" || key == "length") {
+        synchronized(jsDeletedFunctionBuiltins) {
+            jsDeletedFunctionBuiltins.getOrPut(f) { HashSet() }.add(key)
+        }
+        return true
+    }
+    if (key == "prototype" && f is JSMethod && f.constructible) {
+        throw JSException(JSTypeError("Cannot delete property 'prototype' of #<Function>"))
+    }
+    return true
+}
+
 /** `fn.key` of a function value: what script set on it, else its `length`. */
 internal fun jsFunctionGet(f: Any, key: String): Any? {
     jsFunctionProperties(f, false)?.let { if (it.has(key)) return it.get(key, f) }
-    // A declared function's reference (`::f`) carries its name; a lambda carries none.
-    if (key == "name") return ((f as? JSFunction)?.original ?: f).let { (it as? JSMethod)?.name?.ifEmpty { null } ?: (it as? kotlin.reflect.KCallable<*>)?.name }
+    if (jsFunctionIsDeleted(f, key)) return null
+    // A declared function's reference (`::f`) carries its name; a lambda carries empty string.
+    if (key == "name") return ((f as? JSFunction)?.original ?: f).let { (it as? JSMethod)?.name ?: (it as? kotlin.reflect.KCallable<*>)?.name ?: "" }
     if (key == "prototype" && f is JSMethod && f.constructible) {
         val proto = JSObject()
         proto.defineProperty("constructor", JSPropertyDescriptor(value = f, hasValue = true, enumerable = false, writable = true, configurable = true))

@@ -54,7 +54,21 @@ open class JSError(message: String = "", cause: Any? = null) : JSDynamic {
         }
     }
 
-    internal fun ownDescriptor(key: String): JSObject? = properties?.descriptor(key)
+    internal fun ownDescriptor(key: String): JSObject? {
+        properties?.descriptor(key)?.let { return it }
+        if (jsErrorOwns(this, key)) {
+            return JSObject(listOf(Pair("value", jsGet(key)), Pair("writable", true), Pair("enumerable", false), Pair("configurable", true)))
+        }
+        return null
+    }
+    internal fun deleteOwn(key: String): Boolean {
+        properties?.let { if (it.has(key) && !it.delete(key)) return false }
+        when (key) {
+            "message" -> { ownsMessage = false; message = "" }
+            "cause" -> { ownsCause = false; cause = null }
+        }
+        return true
+    }
     internal fun hasOwnProp(key: String): Boolean = properties?.has(key) == true
 
     override fun jsGet(key: String): Any? {
@@ -126,6 +140,10 @@ open class JSReferenceError(message: String = "", cause: Any? = null) : JSError(
 
 open class JSEvalError(message: String = "", cause: Any? = null) : JSError(message, cause) {
     init { name = "EvalError" }
+}
+
+open class JSURIError(message: String = "", cause: Any? = null) : JSError(message, cause) {
+    init { name = "URIError" }
 }
 
 open class JSAggregateError(var errors: JSArray<Any?>, message: String = "", cause: Any? = null) : JSError(message, cause) {

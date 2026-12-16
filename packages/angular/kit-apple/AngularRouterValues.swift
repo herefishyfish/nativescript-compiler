@@ -106,7 +106,10 @@ public final class UrlTree {
         var qParts: [String] = []
         for k in jsKeysOf(queryParams) {
             if let v = try? jsGet(queryParams, k), !jsIsNullish(v) {
-                qParts.append("\(jsEncodeURIComponent(k))=\(jsEncodeURIComponent(jsToString(v)))")
+                let ek = (try? jsEncodeURIComponent(k)) ?? k
+                let sv = jsToString(v)
+                let ev = (try? jsEncodeURIComponent(sv)) ?? sv
+                qParts.append("\(ek)=\(ev)")
             }
         }
         let q = qParts.isEmpty ? "" : "?\(qParts.joined(separator: "&"))"

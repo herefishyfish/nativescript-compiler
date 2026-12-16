@@ -1506,6 +1506,9 @@ public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
     case is JSNull:
         throw JSException(JSTypeError("Cannot set properties of null (setting '\(key)')"))
     case let cls as AnyClass:
+        if key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(cls) != nil {
+            throw JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'"))
+        }
         JSPrototypes.declareStatics(cls, [(key, { value })])
     case let function? where (key == "name" || key == "length") && jsIsFunction(function):
         throw JSException(JSTypeError("Cannot assign to read only property '\(key)' of function '\(jsToString(function))'"))

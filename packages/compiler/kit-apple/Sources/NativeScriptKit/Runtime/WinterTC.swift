@@ -498,10 +498,10 @@ public final class JSURLSearchParams: JSDynamic {
                     if let eq = str.firstIndex(of: "=") {
                         let k = String(str[..<eq]).replacingOccurrences(of: "+", with: " ")
                         let val = String(str[str.index(after: eq)...]).replacingOccurrences(of: "+", with: " ")
-                        entries.append((jsDecodeURIComponent(k), jsDecodeURIComponent(val)))
+                        entries.append(((try? jsDecodeURIComponent(k)) ?? k, (try? jsDecodeURIComponent(val)) ?? val))
                     } else {
                         let k = str.replacingOccurrences(of: "+", with: " ")
-                        entries.append((jsDecodeURIComponent(k), ""))
+                        entries.append(((try? jsDecodeURIComponent(k)) ?? k, ""))
                     }
                 }
             }
@@ -551,8 +551,8 @@ public final class JSURLSearchParams: JSDynamic {
 
     public func toString() -> String {
         entries.map { (k, v) in
-            let ek = jsEncodeURIComponent(k).replacingOccurrences(of: "%20", with: "+")
-            let ev = jsEncodeURIComponent(v).replacingOccurrences(of: "%20", with: "+")
+            let ek = ((try? jsEncodeURIComponent(k)) ?? k).replacingOccurrences(of: "%20", with: "+")
+            let ev = ((try? jsEncodeURIComponent(v)) ?? v).replacingOccurrences(of: "%20", with: "+")
             return "\(ek)=\(ev)"
         }.joined(separator: "&")
     }

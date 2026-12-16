@@ -230,7 +230,8 @@ public final class HttpClient {
 
     public func jsonp(_ url: String, _ callbackParam: String) -> RxObservable<Any?> {
         let sep = url.contains("?") ? "&" : "?"
-        return get("\(url)\(sep)\(jsEncodeURIComponent(callbackParam))=JSONP_CALLBACK")
+        let enc = (try? jsEncodeURIComponent(callbackParam)) ?? callbackParam
+        return get("\(url)\(sep)\(enc)=JSONP_CALLBACK")
     }
 }
 

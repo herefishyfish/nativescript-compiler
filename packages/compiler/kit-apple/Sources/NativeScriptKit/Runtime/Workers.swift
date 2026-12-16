@@ -748,6 +748,8 @@ func jsStructuredClone(_ value: Any?, seen: inout [ObjectIdentifier: Any?]) thro
             case "RangeError": copy = JSRangeError(err.message)
             case "SyntaxError": copy = JSSyntaxError(err.message)
             case "ReferenceError": copy = JSReferenceError(err.message)
+            case "EvalError": copy = JSEvalError(err.message)
+            case "URIError": copy = JSURIError(err.message)
             default: copy = JSError(err.message)
             }
         }

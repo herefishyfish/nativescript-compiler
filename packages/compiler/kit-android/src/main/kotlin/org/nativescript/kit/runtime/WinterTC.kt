@@ -594,7 +594,9 @@ class JSURLSearchParams(init: Any? = null) : JSDynamic {
                         val eq = part.indexOf('=')
                         val k = if (eq >= 0) part.substring(0, eq) else part
                         val valPart = if (eq >= 0) part.substring(eq + 1) else ""
-                        entries.add(jsDecodeURIComponent(k.replace('+', ' ')) to jsDecodeURIComponent(valPart.replace('+', ' ')))
+                        val dk = k.replace('+', ' ').let { try { jsDecodeURIComponent(it) } catch (_: JSException) { it } }
+                        val dv = valPart.replace('+', ' ').let { try { jsDecodeURIComponent(it) } catch (_: JSException) { it } }
+                        entries.add(dk to dv)
                     }
                 }
             }
@@ -642,7 +644,9 @@ class JSURLSearchParams(init: Any? = null) : JSDynamic {
     fun forEach(cb: Any?) { for ((k, v) in entries) jsCall(cb, v, k, this) }
 
     override fun toString(): String = entries.joinToString("&") { (k, v) ->
-        "${jsEncodeURIComponent(k).replace("%20", "+")}=${jsEncodeURIComponent(v).replace("%20", "+")}"
+        val ek = try { jsEncodeURIComponent(k) } catch (_: JSException) { k }
+        val ev = try { jsEncodeURIComponent(v) } catch (_: JSException) { v }
+        "${ek.replace("%20", "+")}=${ev.replace("%20", "+")}"
     }
 
     override val jsKeys: List<String> get() = emptyList()

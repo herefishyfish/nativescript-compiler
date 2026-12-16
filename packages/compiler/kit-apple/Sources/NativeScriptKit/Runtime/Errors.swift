@@ -65,7 +65,21 @@ open class JSError: JSDynamic, CustomStringConvertible {
         else if key == "cause", case .some(let v) = d.value { cause = v }
     }
 
-    func ownDescriptor(_ key: String) -> JSObject? { properties?.descriptor(key) }
+    func ownDescriptor(_ key: String) -> JSObject? {
+        if let d = properties?.descriptor(key) { return d }
+        if jsErrorOwns(self, key) {
+            return JSObject([("value", self[jsKey: key]), ("writable", true), ("enumerable", false), ("configurable", true)])
+        }
+        return nil
+    }
+    func deleteOwn(_ key: String) -> Bool {
+        if let properties, properties.has(key) {
+            if !properties.delete(key) { return false }
+        }
+        if key == "message" { ownsMessage = false; message = "" }
+        else if key == "cause" { ownsCause = false; cause = nil }
+        return true
+    }
     func hasOwnProp(_ key: String) -> Bool { properties?.has(key) == true }
 
     open subscript(jsKey key: String) -> Any? {
@@ -168,6 +182,15 @@ open class JSEvalError: JSError {
     public override init(_ message: String = "", cause: Any? = nil) {
         super.init(message, cause: cause)
         name = "EvalError"
+    }
+}
+
+/// JavaScript `URIError`.
+open class JSURIError: JSError {
+    nonisolated deinit {}
+    public override init(_ message: String = "", cause: Any? = nil) {
+        super.init(message, cause: cause)
+        name = "URIError"
     }
 }
 

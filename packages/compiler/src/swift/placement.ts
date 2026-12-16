@@ -959,7 +959,11 @@ export const placementMethods = {
 		// An object where a number or string is taken (`indexOf(x, { valueOf() { return 1 } })`): converted as script converts it, by its own valueOf or toString.
 		const object = source.replace(/[?!]$/, '');
 		const primitive = target.replace(/\?$/, '');
-		if ((primitive === 'Double' || primitive === 'String') && (this.isObjectShape(object) || this.classNamed(object))) return `${primitive === 'Double' ? RT.jsToNumber : RT.jsToString}(${this.expr(e)})`;
+		if ((primitive === 'Double' || primitive === 'String') && (this.isObjectShape(object) || this.classNamed(object))) {
+			const throwing = this.conversionThrows(e);
+			const fn = primitive === 'Double' ? (throwing ? RT.jsToNumberThrowing : RT.jsToNumber) : throwing ? RT.jsToStringThrowing : RT.jsToString;
+			return throwing ? this.marks.ownTried(`${fn}(${this.expr(e)})`) : `${fn}(${this.expr(e)})`;
+		}
 		const vdecl = ts.isIdentifier(bare) ? this.resolve(bare)?.valueDeclaration : undefined;
 		const erasedForOf = !!vdecl && ts.isVariableDeclaration(vdecl) && ts.isVariableDeclarationList(vdecl.parent) && ts.isForOfStatement(vdecl.parent.parent) && ts.isPropertyAccessExpression(vdecl.parent.parent.expression) && this.shapes.named(this.typeOf(vdecl.parent.parent.expression.expression).replace(/[?!]$/, ''))?.fields.find((f) => f.name === (vdecl.parent.parent as ts.ForOfStatement).expression.getText().split('.').pop())?.type?.includes('Any?');
 		const erasedShapeField = ts.isPropertyAccessExpression(bare) && this.shapes.named(this.typeOf(bare.expression).replace(/[?!]$/, ''))?.fields.find((f) => f.name === bare.name.text)?.type === 'Any?';

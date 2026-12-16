@@ -302,6 +302,9 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
     private val self: A get() = this as A
 
     val kind: JSTypedArrayKind get() = element.kind
+    internal var isPrototype: Boolean = false
+    internal var protoProps: JSObject? = null
+    internal var deletedConstructor: Boolean = false
     val BYTES_PER_ELEMENT: Double get() = stride.toDouble()
     val length: Double get() = count.toDouble()
     final override val byteLength: Double get() = (count * stride).toDouble()
@@ -590,11 +593,13 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
     }
 
     override fun jsAnyIterator(): JSIteratorProtocol = values()
+    fun jsSymbolIterator(): JSIterator<V> = values()
 
     /** `array.join(separator)`. */
     fun join(separator: String? = ","): String = (0 until count).joinToString(separator ?: ",") { element.string(value(it)) }
 
     override fun toString(): String = join()
+    fun toLocaleString(): String = join()
 
     // JSDynamic
 
@@ -608,10 +613,36 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
         "byteOffset" -> byteOffset
         "buffer" -> buffer
         "BYTES_PER_ELEMENT" -> BYTES_PER_ELEMENT
-        else -> jsArrayIndex(key)?.let { element(it.toDouble()) } ?: method(key)
+        "constructor" -> if (isPrototype) {
+            val p = protoProps
+            when {
+                p != null && p.has("constructor") -> p.get("constructor", this)
+                deletedConstructor -> null
+                else -> javaClass
+            }
+        } else javaClass
+        else -> (if (isPrototype) protoProps?.let { if (it.has(key)) it.get(key, this) else null } else null) ?: jsArrayIndex(key)?.let { element(it.toDouble()) } ?: method(key)
+    }
+
+    internal fun deleteProtoOwn(key: String): Boolean {
+        if (key == "BYTES_PER_ELEMENT") throw JSException(JSTypeError("Cannot delete property 'BYTES_PER_ELEMENT'"))
+        if (key == "constructor") {
+            protoProps?.delete("constructor")
+            deletedConstructor = true
+            return true
+        }
+        val p = protoProps
+        if (p != null && p.has(key) && !p.delete(key)) throw JSException(JSTypeError("Cannot delete property '$key'"))
+        return true
     }
 
     override fun jsSet(key: String, value: Any?) {
+        if (key == "BYTES_PER_ELEMENT") throw JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'"))
+        if (isPrototype && key == "constructor") {
+            deletedConstructor = false
+            (protoProps ?: JSObject().also { protoProps = it }).put("constructor", value)
+            return
+        }
         val k = jsArrayIndex(key)
         // A numeric key converts the value, and what the conversion throws reaches the writer, even where no element is written.
         if (k == null) { if (key == "-0" || jsNumberToString(jsToNumber(key)) == key) element.convert(value); return }
@@ -715,7 +746,7 @@ class JSInt8Array private constructor(layout: JSTypedArrayLayout) : JSNumberType
         /** `new Int8Array(x)` of an untyped value. */
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSInt8Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.INT8, byteOffset, length))
         fun of(vararg items: Double) = JSInt8Array(items.asList())
-        val jsPrototype: JSInt8Array by lazy { JSInt8Array() }
+        val jsPrototype: JSInt8Array by lazy { JSInt8Array().also { it.isPrototype = true } }
     }
 }
 
@@ -729,7 +760,7 @@ class JSUint8Array private constructor(layout: JSTypedArrayLayout) : JSNumberTyp
         const val BYTES_PER_ELEMENT = 1.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSUint8Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.UINT8, byteOffset, length))
         fun of(vararg items: Double) = JSUint8Array(items.asList())
-        val jsPrototype: JSUint8Array by lazy { JSUint8Array() }
+        val jsPrototype: JSUint8Array by lazy { JSUint8Array().also { it.isPrototype = true } }
     }
 }
 
@@ -743,7 +774,7 @@ class JSUint8ClampedArray private constructor(layout: JSTypedArrayLayout) : JSNu
         const val BYTES_PER_ELEMENT = 1.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSUint8ClampedArray(JSTypedArrayLayout.from(value, JSTypedArrayKind.UINT8_CLAMPED, byteOffset, length))
         fun of(vararg items: Double) = JSUint8ClampedArray(items.asList())
-        val jsPrototype: JSUint8ClampedArray by lazy { JSUint8ClampedArray() }
+        val jsPrototype: JSUint8ClampedArray by lazy { JSUint8ClampedArray().also { it.isPrototype = true } }
     }
 }
 
@@ -757,7 +788,7 @@ class JSInt16Array private constructor(layout: JSTypedArrayLayout) : JSNumberTyp
         const val BYTES_PER_ELEMENT = 2.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSInt16Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.INT16, byteOffset, length))
         fun of(vararg items: Double) = JSInt16Array(items.asList())
-        val jsPrototype: JSInt16Array by lazy { JSInt16Array() }
+        val jsPrototype: JSInt16Array by lazy { JSInt16Array().also { it.isPrototype = true } }
     }
 }
 
@@ -771,7 +802,7 @@ class JSUint16Array private constructor(layout: JSTypedArrayLayout) : JSNumberTy
         const val BYTES_PER_ELEMENT = 2.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSUint16Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.UINT16, byteOffset, length))
         fun of(vararg items: Double) = JSUint16Array(items.asList())
-        val jsPrototype: JSUint16Array by lazy { JSUint16Array() }
+        val jsPrototype: JSUint16Array by lazy { JSUint16Array().also { it.isPrototype = true } }
     }
 }
 
@@ -785,7 +816,7 @@ class JSInt32Array private constructor(layout: JSTypedArrayLayout) : JSNumberTyp
         const val BYTES_PER_ELEMENT = 4.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSInt32Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.INT32, byteOffset, length))
         fun of(vararg items: Double) = JSInt32Array(items.asList())
-        val jsPrototype: JSInt32Array by lazy { JSInt32Array() }
+        val jsPrototype: JSInt32Array by lazy { JSInt32Array().also { it.isPrototype = true } }
     }
 }
 
@@ -799,7 +830,7 @@ class JSUint32Array private constructor(layout: JSTypedArrayLayout) : JSNumberTy
         const val BYTES_PER_ELEMENT = 4.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSUint32Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.UINT32, byteOffset, length))
         fun of(vararg items: Double) = JSUint32Array(items.asList())
-        val jsPrototype: JSUint32Array by lazy { JSUint32Array() }
+        val jsPrototype: JSUint32Array by lazy { JSUint32Array().also { it.isPrototype = true } }
     }
 }
 
@@ -813,7 +844,7 @@ class JSFloat32Array private constructor(layout: JSTypedArrayLayout) : JSNumberT
         const val BYTES_PER_ELEMENT = 4.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSFloat32Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.FLOAT32, byteOffset, length))
         fun of(vararg items: Double) = JSFloat32Array(items.asList())
-        val jsPrototype: JSFloat32Array by lazy { JSFloat32Array() }
+        val jsPrototype: JSFloat32Array by lazy { JSFloat32Array().also { it.isPrototype = true } }
     }
 }
 
@@ -827,7 +858,7 @@ class JSFloat64Array private constructor(layout: JSTypedArrayLayout) : JSNumberT
         const val BYTES_PER_ELEMENT = 8.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSFloat64Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.FLOAT64, byteOffset, length))
         fun of(vararg items: Double) = JSFloat64Array(items.asList())
-        val jsPrototype: JSFloat64Array by lazy { JSFloat64Array() }
+        val jsPrototype: JSFloat64Array by lazy { JSFloat64Array().also { it.isPrototype = true } }
     }
 }
 
@@ -841,7 +872,7 @@ class JSBigInt64Array private constructor(layout: JSTypedArrayLayout) : JSBigInt
         const val BYTES_PER_ELEMENT = 8.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSBigInt64Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.BIG_INT64, byteOffset, length))
         fun of(vararg items: JSBigInt) = JSBigInt64Array(items.asList())
-        val jsPrototype: JSBigInt64Array by lazy { JSBigInt64Array() }
+        val jsPrototype: JSBigInt64Array by lazy { JSBigInt64Array().also { it.isPrototype = true } }
     }
 }
 
@@ -855,8 +886,16 @@ class JSBigUint64Array private constructor(layout: JSTypedArrayLayout) : JSBigIn
         const val BYTES_PER_ELEMENT = 8.0
         fun from(value: Any?, byteOffset: Double? = null, length: Double? = null) = JSBigUint64Array(JSTypedArrayLayout.from(value, JSTypedArrayKind.BIG_UINT64, byteOffset, length))
         fun of(vararg items: JSBigInt) = JSBigUint64Array(items.asList())
-        val jsPrototype: JSBigUint64Array by lazy { JSBigUint64Array() }
+        val jsPrototype: JSBigUint64Array by lazy { JSBigUint64Array().also { it.isPrototype = true } }
     }
+}
+
+internal fun jsTypedArrayClassBytesPerElement(c: Class<*>): Double? = when (c) {
+    JSInt8Array::class.java, JSUint8Array::class.java, JSUint8ClampedArray::class.java -> 1.0
+    JSInt16Array::class.java, JSUint16Array::class.java -> 2.0
+    JSInt32Array::class.java, JSUint32Array::class.java, JSFloat32Array::class.java -> 4.0
+    JSFloat64Array::class.java, JSBigInt64Array::class.java, JSBigUint64Array::class.java -> 8.0
+    else -> null
 }
 
 /** Numbers and BigInts never convert into each other's typed arrays. */

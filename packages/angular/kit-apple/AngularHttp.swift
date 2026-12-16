@@ -283,9 +283,10 @@ public final class HttpParams: JSDynamic, JSMemberKeyed, JSStringConvertible {
         var parts: [String] = []
         for k in keyOrder {
             guard let vals = storage[k] else { continue }
-            let ek = jsEncodeURIComponent(k)
+            let ek = (try? jsEncodeURIComponent(k)) ?? k
             for v in vals {
-                parts.append("\(ek)=\(jsEncodeURIComponent(v))")
+                let ev = (try? jsEncodeURIComponent(v)) ?? v
+                parts.append("\(ek)=\(ev)")
             }
         }
         return parts.joined(separator: "&")

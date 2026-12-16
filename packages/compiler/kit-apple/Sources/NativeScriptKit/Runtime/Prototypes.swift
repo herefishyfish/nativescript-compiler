@@ -368,7 +368,12 @@ public func jsGetPrototypeOf(_ value: Any?) throws -> Any? {
 /// `Object.prototype.hasOwnProperty.call(object, key)`.
 public func jsHasOwn(_ object: Any?, _ key: String) -> Bool {
     let flat = jsFlat(object)
-    if flat is AnyClass { return false }
+    if let cls = flat as? AnyClass { return key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(cls) != nil }
+    if let view = flat as? JSArrayBufferView, view.jsElementKind != nil, jsIsTypedArrayPrototype(view as AnyObject) {
+        if let side = jsSideProperties(view as AnyObject, create: false), side.has(key) { return true }
+        if key == "BYTES_PER_ELEMENT" { return true }
+        if key == "constructor" { return jsSideProperties(view as AnyObject, create: false)?.has("__deleted_constructor") != true }
+    }
     if let error = flat as? JSError, jsErrorOwns(error, key) { return true }
     if let definable = flat as? JSDefinable, jsSideProperties(definable, create: false)?.has(key) == true { return true }
     switch flat {

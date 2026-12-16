@@ -48,7 +48,7 @@ public func jsInstanceOf(_ value: Any?, _ constructor: Any?) -> Bool {
 /// The runtime's error classes by the names script knows them by.
 private let jsErrorClassNames: [ObjectIdentifier: String] = [
     ObjectIdentifier(JSError.self): "Error", ObjectIdentifier(JSTypeError.self): "TypeError", ObjectIdentifier(JSRangeError.self): "RangeError",
-    ObjectIdentifier(JSSyntaxError.self): "SyntaxError", ObjectIdentifier(JSReferenceError.self): "ReferenceError", ObjectIdentifier(JSEvalError.self): "EvalError", ObjectIdentifier(JSAggregateError.self): "AggregateError",
+    ObjectIdentifier(JSSyntaxError.self): "SyntaxError", ObjectIdentifier(JSReferenceError.self): "ReferenceError", ObjectIdentifier(JSEvalError.self): "EvalError", ObjectIdentifier(JSURIError.self): "URIError", ObjectIdentifier(JSAggregateError.self): "AggregateError",
 ]
 
 /// `C.name` of a class held as a value: a runtime error class by its JavaScript name, a program's class by its own

@@ -264,7 +264,11 @@ export const declarationsMethods = {
 		if (ts.isObjectBindingPattern(name)) {
 			const prop = source.getProperty((el.propertyName ?? el.name).getText());
 			if (untypedResultField(this, prop)) return 'Any?';
-			return prop ? this.type(this.checker.getNonNullableType(this.checker.getTypeOfSymbolAtLocation(prop, el)), el) : null;
+			if (!prop) return null;
+			const rawPropT = this.checker.getTypeOfSymbolAtLocation(prop, el);
+			const nonNullPropT = this.checker.getNonNullableType(rawPropT);
+			if (nonNullPropT.flags & ts.TypeFlags.Never && rawPropT.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) return 'Any?';
+			return this.type(nonNullPropT, el);
 		}
 		if (this.checker.isTupleType(source)) {
 			const part = this.checker.getTypeArguments(source as ts.TypeReference)[k];
@@ -291,10 +295,11 @@ export const declarationsMethods = {
 		const lines: string[] = [];
 		const source = this.checker.getTypeAtLocation(name);
 		const nonNullSource = this.checker.getNonNullableType(source);
-		const rawHeld = (_type || this.typeOf(name)).replace(/[?!]$/, '');
+		const heldType = _type || this.typeOf(name);
+		const rawHeld = heldType.replace(/[?!]$/, '');
 		let arrayValue = isKit(spelledType(rawHeld), 'JSArray');
-		const isTuple = (this.checker.isTupleType(nonNullSource) || (nonNullSource.isUnion() && nonNullSource.types.every((u) => this.checker.isTupleType(u))) || rawHeld.startsWith('(')) && !arrayValue;
-		const matchValue = ts.isArrayBindingPattern(name) && /^JSMatch[?!]?$/.test(_type || this.typeOf(name));
+		const isTuple = !isUntyped(spelledType(rawHeld)) && (this.checker.isTupleType(nonNullSource) || (nonNullSource.isUnion() && nonNullSource.types.every((u) => this.checker.isTupleType(u))) || rawHeld.startsWith('(')) && !arrayValue;
+		const matchValue = ts.isArrayBindingPattern(name) && /^JSMatch[?!]?$/.test(heldType);
 		if (ts.isArrayBindingPattern(name) && !isTuple && !arrayValue && !matchValue) {
 			const iterTmp = this.fresh('__arr');
 			const hasRest = name.elements.some((el) => ts.isBindingElement(el) && !!el.dotDotDotToken);
@@ -346,20 +351,21 @@ export const declarationsMethods = {
 			else if (isTuple) read = `${value}.${k}`;
 			// Past the end is undefined.
 			else if (this.isAny(name)) read = this.marks.ownTried(`${RT.jsGet}(${value}, "${k}")`);
-			else if (arrayValue && /^JSArray<Any\?>[?!]?$/.test(_type) && ts.isIdentifier(el.name)) read = this.marks.orNil(this.marks.elementOf(value, k));
+			else if (arrayValue && /^JSArray<Any\?>[?!]?$/.test(_type || this.typeOf(name)) && ts.isIdentifier(el.name)) read = this.marks.orNil(this.marks.elementOf(value, k));
 			else if (arrayValue && !ts.isIdentifier(el.name) && !el.initializer) {
 				const firstEl = ts.isObjectBindingPattern(el.name) ? el.name.elements.find((x) => !x.dotDotDotToken) : undefined;
 				const firstProp = firstEl ? (firstEl.propertyName ?? firstEl.name) : undefined;
 				const firstKey = firstProp && (ts.isIdentifier(firstProp) || ts.isStringLiteral(firstProp)) ? swiftString(firstProp.text) : 'nil';
-				const rawEl = /^JSArray<Any\?>[?!]?$/.test(_type) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k);
+				const rawEl = /^JSArray<Any\?>[?!]?$/.test(_type || this.typeOf(name)) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k);
 				read = this.marks.ownTried(`${RT.jsDestructured}(${rawEl}, ${firstKey})`);
-			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && (/^JSArray<.*\?>[?!]?$/.test(_type) || isOptional(this.partType(name, el, k, source, _type) ?? '')) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
+			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && (/^JSArray<.*\?>[?!]?$/.test(_type || this.typeOf(name)) || isOptional(this.partType(name, el, k, source, _type) ?? '')) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
 			let initTarget: string | undefined;
 			let coalescedAny = false;
 			if (el.initializer && meets !== 'never') {
-				const target = meets === 'keyed' ? 'Any?' : ts.isIdentifier(el.name) ? this.typeOf(el.name) : (this.partType(name, el, k, source, _type) ?? this.typeOf(el.name));
+				const rawElType = ts.isIdentifier(el.name) ? this.typeOf(el.name) : (this.partType(name, el, k, source, _type) ?? this.typeOf(el.name));
+				const target = meets === 'keyed' || (ts.isIdentifier(el.name) && rawElType === 'Void') ? 'Any?' : rawElType;
 				initTarget = target;
-				const lhsAny = this.isAny(name) || isUntyped(spelledType(_type)) || /^JSArray<Any\?>[?!]?$/.test(_type) || meets === 'keyed';
+				const lhsAny = this.isAny(name) || isUntyped(spelledType(_type)) || /^JSArray<Any\?>[?!]?$/.test(_type || this.typeOf(name)) || meets === 'keyed';
 				const initT = this.typeOf(el.initializer).replace(/[?!]$/, '');
 				const targetBase = target.replace(/[?!]$/, '');
 				const literalFits =
@@ -385,14 +391,15 @@ export const declarationsMethods = {
 				}
 			}
 			if (ts.isIdentifier(el.name)) {
-				const t = this.typeOf(el.name);
+				const rawT = this.typeOf(el.name);
+				const t = rawT === 'Void' && el.initializer ? 'Any?' : rawT;
 				if (matchValue && !el.initializer && /^(Double|String|Bool)$/.test(t)) {
 					const group = this.marks.orNil(this.marks.elementOf(value, k, '.values'));
 					lines.push(mutable === 'assign' ? `${i}${ident(this.topName(el, el.name.text))} = ${group}` : `${i}${keyword(el.name, t)}${ident(el.name.text)}: ${this.bindsOptional(el.name, t)} = ${group}`);
 					return;
 				}
 				// An array's element past its end is undefined, which a number, string or boolean cannot hold: `if (second)` tests it.
-				const anyElements = /^JSArray<Any\?>[?!]?$/.test(_type);
+				const anyElements = /^JSArray<Any\?>[?!]?$/.test(_type || this.typeOf(name));
 				if (arrayValue && !anyElements && !el.initializer && mutable !== 'assign' && /^(Double|String|Bool)$/.test(t) && !ts.isObjectBindingPattern(name) && !isTuple) {
 					lines.push(`${i}${keyword(el.name, t)}${ident(el.name.text)}: ${this.bindsOptional(el.name, t)} = ${value}.element(${k})`);
 					return;
@@ -404,7 +411,7 @@ export const declarationsMethods = {
 				}
 				const shapeErasedField = ts.isObjectBindingPattern(name) && !el.initializer && this.shapes.named((_type || this.typeOf(name)).replace(/[?!]$/, ''))?.fields.find((f) => f.name === (el.propertyName ?? el.name).getText())?.type === 'Any?';
 				const tuplePart = isTuple && _type.replace(/[?!]$/, '').startsWith('(') ? splitTopLevel(_type.replace(/[?!]$/, '').slice(1, -1))[k]?.trim() : undefined;
-				const untyped = !this.states.nullishHeld(el) && (this.isAny(name) || isUntyped(spelledType(_type)) || /^JSArray<Any\?>[?!]?$/.test(_type) || meets === 'keyed' || shapeErasedField || (!!tuplePart && isUntyped(spelledType(tuplePart)))) && !isUntyped(spelledType(t));
+				const untyped = !this.states.nullishHeld(el) && (this.isAny(name) || isUntyped(spelledType(_type)) || anyElements || meets === 'keyed' || shapeErasedField || (!!tuplePart && isUntyped(spelledType(tuplePart)))) && !isUntyped(spelledType(t));
 				const held = (anyElements && !el.initializer && /^(Double|String|Bool)$/.test(t) && this.states.arrayPiece(el)) || this.states.optionalObjectPiece(el) ? (mutable === 'assign' ? optionalType(t) : this.bindsOptional(el.name, t)) : t;
 				const objKey = ts.isObjectBindingPattern(name) ? (el.propertyName ?? el.name).getText() : null;
 				const shapeFieldT = objKey && !el.initializer ? this.shapes.named((_type || this.typeOf(name)).replace(/[?!]$/, ''))?.fields.find((f) => f.name === objKey)?.type : undefined;
@@ -429,9 +436,11 @@ export const declarationsMethods = {
 			} else {
 				const tmp = this.fresh('__d');
 				// A typed pattern's part of an untyped value is untyped too.
-				const untypedPart = coalescedAny || ((this.isAny(name) || isUntyped(spelledType(_type)) || meets === 'keyed') && !this.isAny(el.name));
+				const partT = this.partType(name, el, k, source, _type);
+				const partIsUntyped = !!partT && isUntyped(spelledType(partT));
+				const untypedPart = coalescedAny || partIsUntyped || ((this.isAny(name) || isUntyped(spelledType(_type)) || meets === 'keyed') && !this.isAny(el.name));
 				// Typed: an implicitly unwrapped field read into an untyped constant is an optional.
-				const part = coalescedAny ? 'Any?' : el.initializer || untypedPart ? null : this.partType(name, el, k, source, _type);
+				const part = coalescedAny || partIsUntyped ? 'Any?' : el.initializer || untypedPart ? null : partT;
 				const nestedType = untypedPart ? 'Any?' : initTarget && !isOptional(initTarget) && !initTarget.endsWith('!') && !isUntyped(spelledType(initTarget)) ? initTarget : '';
 				lines.push(`${i}let ${tmp}${part ? `: ${part}` : ''} = ${read}`, this.bindTo(el.name, tmp, nestedType, mutable));
 			}

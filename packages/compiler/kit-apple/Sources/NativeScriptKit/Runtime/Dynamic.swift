@@ -14,7 +14,26 @@ public func jsArg(_ arguments: [Any?], _ index: Int) -> Any? {
 @discardableResult
 public func jsDelete(_ object: Any?, _ key: String) throws -> Bool {
     switch jsIdentity(jsFlat(object)) {
-    case is AnyClass: return true
+    case let cls as AnyClass:
+        if key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(cls) != nil {
+            throw JSException(JSTypeError("Cannot delete property 'BYTES_PER_ELEMENT'"))
+        }
+        return true
+    case let error as JSError:
+        if !error.deleteOwn(key) { throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Error>")) }
+        return true
+    case let view as JSArrayBufferView where view.jsElementKind != nil && jsIsTypedArrayPrototype(view as AnyObject):
+        if key == "BYTES_PER_ELEMENT" { throw JSException(JSTypeError("Cannot delete property 'BYTES_PER_ELEMENT'")) }
+        if key == "constructor" {
+            let side = jsSideProperties(view as AnyObject, create: true)!
+            _ = side.delete("constructor")
+            side["__deleted_constructor"] = true
+            return true
+        }
+        if jsSideProperties(view as AnyObject, create: false)?.delete(key) == false {
+            throw JSException(JSTypeError("Cannot delete property '\(key)'"))
+        }
+        return true
     case let o as JSObject:
         if !o.delete(key) { throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Object>")) }
         return true
@@ -200,7 +219,7 @@ private func callMethod(_ object: Any?, _ key: String, _ arguments: [Any?]) thro
     }
     var f = try jsGet(object, key)
     // What every object inherits (`hasOwnProperty`), where the object has nothing of that name.
-    if jsFlat(f) == nil, let obj = jsFlat(object), !(obj is JSNull), (obj is JSDynamic || (!(obj is Any.Type) && type(of: obj) is AnyClass)), JSPrototypes.objectPrototype.has(key) { f = JSPrototypes.objectPrototype[key] }
+    if jsFlat(f) == nil, let obj = jsFlat(object), !(obj is JSNull), !((obj as? JSObject)?.jsPrototype is JSNull), JSPrototypes.objectPrototype.has(key) { f = JSPrototypes.objectPrototype[key] }
     if let function = jsFlat(f) as? JSFunctionObject { return try function.call(object, arguments) }
     if let method = jsFlat(f) as? JSMethod { return try method(object, arguments) }
     if let function = jsFlat(f) as? JSFunction { return try function(arguments) }
@@ -314,9 +333,14 @@ func jsSideProperties(_ object: AnyObject, create: Bool) -> JSObject? {
 /// `Object.getOwnPropertyDescriptor(object, key)`.
 public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
     switch jsFlat(object) {
-    case is AnyClass: return nil
+    case let cls as AnyClass:
+        if key == "BYTES_PER_ELEMENT", let bpe = jsTypedArrayClassBytesPerElement(cls) {
+            return JSObject([("value", bpe), ("writable", false), ("enumerable", false), ("configurable", false)])
+        }
+        return nil
     case let o as JSObject: return o.descriptor(key)
     case let r as JSRecordWrapper: return r.jsRecordObject.descriptor(key)
+    case let error as JSError where error.hasOwnProp(key) || jsErrorOwns(error, key): return error.ownDescriptor(key)
     case let expando as JSExpando where expando.jsExpando?.has(key) == true: return expando.jsExpando!.descriptor(key)
     case let function as JSFunctionObject: return function.ownDescriptor(key)
     case is JSFunction, is JSMethod:
@@ -325,7 +349,16 @@ public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
         case "length": return JSObject([("value", 0.0), ("writable", false), ("enumerable", false), ("configurable", true)])
         default: return nil
         }
-    case let error as JSError where error.hasOwnProp(key): return error.ownDescriptor(key)
+    case let view as JSArrayBufferView where view.jsElementKind != nil && jsIsTypedArrayPrototype(view as AnyObject):
+        if let side = jsSideProperties(view as AnyObject, create: false), side.has(key) { return side.descriptor(key) }
+        if key == "BYTES_PER_ELEMENT", let kind = view.jsElementKind {
+            return JSObject([("value", Double(kind.bytesPerElement)), ("writable", false), ("enumerable", false), ("configurable", false)])
+        }
+        if key == "constructor", let kind = view.jsElementKind {
+            if jsSideProperties(view as AnyObject, create: false)?.has("__deleted_constructor") == true { return nil }
+            return JSObject([("value", jsTypedArrayConstructor(kind)), ("writable", true), ("enumerable", false), ("configurable", true)])
+        }
+        return nil
     case let array as JSArrayProtocol:
         if key == "length" { return JSObject([("value", Double(array.jsLength)), ("writable", jsRestriction(array) < 3), ("enumerable", false), ("configurable", false)]) }
         if let rawIdx = jsArrayIndex(key), let idx = Int(exactly: rawIdx), idx < array.jsLength, array.jsHasElement(at: idx) {

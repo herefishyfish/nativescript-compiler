@@ -1,13 +1,19 @@
 package org.nativescript.kit
 
 // ECMA-262's URI functions (§19.2.6): UTF-8 percent-encoding over UTF-16 code
-// units. A lone surrogate or a malformed escape, where JavaScript throws a
-// URIError, leaves the string as it was.
+// units. A lone surrogate or a malformed escape throws a URIError.
 
 private const val UNRESERVED_MARKS = "-_.!~*'()"
 private const val RESERVED_AND_HASH = ";/?:@&=+$,#"
 
 private fun isAlphaNumeric(c: Char): Boolean = c in '0'..'9' || c in 'A'..'Z' || c in 'a'..'z'
+
+private fun asciiHexDigit(c: Char): Int = when (c) {
+    in '0'..'9' -> c.code - '0'.code
+    in 'A'..'F' -> c.code - 'A'.code + 10
+    in 'a'..'f' -> c.code - 'a'.code + 10
+    else -> -1
+}
 
 private fun encode(s: String, keep: (Char) -> Boolean): String {
     val out = StringBuilder()
@@ -17,11 +23,11 @@ private fun encode(s: String, keep: (Char) -> Boolean): String {
         if (keep(c)) { out.append(c); i++; continue }
         val scalar: Int
         if (c.isHighSurrogate()) {
-            if (i + 1 >= s.length || !s[i + 1].isLowSurrogate()) return s
+            if (i + 1 >= s.length || !s[i + 1].isLowSurrogate()) throw JSException(JSURIError("URI malformed"))
             scalar = Character.toCodePoint(c, s[i + 1])
             i += 2
         } else if (c.isLowSurrogate()) {
-            return s
+            throw JSException(JSURIError("URI malformed"))
         } else {
             scalar = c.code
             i++
@@ -35,31 +41,44 @@ private fun decode(s: String, reserved: String): String {
     val out = StringBuilder()
     fun hexByte(at: Int): Int? {
         if (at + 2 >= s.length || s[at] != '%') return null
-        val hi = Character.digit(s[at + 1], 16)
-        val lo = Character.digit(s[at + 2], 16)
-        return if (hi < 0 || lo < 0) null else hi * 16 + lo
+        val hi = asciiHexDigit(s[at + 1])
+        val lo = asciiHexDigit(s[at + 2])
+        return if (hi < 0 || lo < 0) null else (hi shl 4) or lo
     }
     var i = 0
     while (i < s.length) {
         if (s[i] != '%') { out.append(s[i]); i++; continue }
-        val first = hexByte(i) ?: return s
+        val first = hexByte(i) ?: throw JSException(JSURIError("URI malformed"))
         if (first < 0x80) {
             if (reserved.indexOf(first.toChar()) >= 0) out.append(s, i, i + 3) else out.append(first.toChar())
             i += 3
             continue
         }
-        val count = if (first >= 0xF0) 4 else if (first >= 0xE0) 3 else if (first >= 0xC0) 2 else 0
-        if (count == 0) return s
-        val bytes = ByteArray(count)
-        bytes[0] = first.toByte()
-        for (k in 1 until count) {
-            val b = hexByte(i + 3 * k) ?: return s
-            if (b and 0xC0 != 0x80) return s
-            bytes[k] = b.toByte()
+        val count: Int
+        var v: Int
+        val minV: Int
+        when {
+            first < 0xC0 -> throw JSException(JSURIError("URI malformed"))
+            first < 0xE0 -> { count = 2; v = first and 0x1F; minV = 0x80 }
+            first < 0xF0 -> { count = 3; v = first and 0x0F; minV = 0x800 }
+            first < 0xF8 -> { count = 4; v = first and 0x07; minV = 0x10000 }
+            else -> throw JSException(JSURIError("URI malformed"))
         }
-        val decoder = Charsets.UTF_8.newDecoder()
-        val text = try { decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString() } catch (_: java.nio.charset.CharacterCodingException) { return s }
-        out.append(text)
+        for (k in 1 until count) {
+            val b = hexByte(i + 3 * k) ?: throw JSException(JSURIError("URI malformed"))
+            if (b and 0xC0 != 0x80) throw JSException(JSURIError("URI malformed"))
+            v = (v shl 6) or (b and 0x3F)
+        }
+        if (v < minV || v > 0x10FFFF || (v in 0xD800..0xDFFF)) {
+            throw JSException(JSURIError("URI malformed"))
+        }
+        if (v < 0x10000) {
+            out.append(v.toChar())
+        } else {
+            val l = v - 0x10000
+            out.append((0xD800 + (l ushr 10)).toChar())
+            out.append((0xDC00 + (l and 0x3FF)).toChar())
+        }
         i += 3 * count
     }
     return out.toString()

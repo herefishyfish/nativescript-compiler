@@ -464,9 +464,24 @@ export const builtinMethods = {
 				const slot = [acc, el, 'Double', `JSArray<${el}>`];
 				const adapted = init ? this.optionalElementChoice(callback, target, el, slot, [1], acc) || this.optionalElementCallback(callback, target, el, slot, [1]) : null;
 				const literal = (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && isUntyped(spelledType(el)) ? this.literalCallbackAdapter(callback, slot, ['__a', '__e', '__i', '__r'], acc) : null;
+				const hasReturnExpr = (node: ts.Node): boolean => {
+					if (ts.isReturnStatement(node)) return !!node.expression;
+					if (ts.isFunctionLike(node) && node !== callback) return false;
+					return !!ts.forEachChild(node, hasReturnExpr);
+				};
+				const voidLiteral = (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && !isUntyped(spelledType(acc)) && (this.returnTypeOf(callback) === 'Void' || (ts.isBlock(callback.body) && !hasReturnExpr(callback.body)));
 				if (adapted) f = adapted;
 				else if (literal) f = literal;
-				else if (held?.params.length === 2 && (held.params[0] !== acc || held.params[1] !== el || held.result !== acc)) {
+				else if (voidLiteral) {
+					const throwing = this.throwsInfo.fn(callback);
+					const params = callback.parameters.length;
+					const args = ['__a', '__e', '__i', '__r'].slice(0, params);
+					const slotTypes = [acc, el, 'Double', this.typeOf(target).replace(/[?!]$/, '')];
+					const declParams = slotTypes.slice(0, Math.max(2, params)).map((st, idx) => `${['__a', '__e', '__i', '__r'][idx]}: ${st}`).join(', ');
+					const callArgs = callback.parameters.map((p, idx) => this.convert(args[idx], slotTypes[idx], this.paramType(p).replace(/!$/, ''))).join(', ');
+					const call = this.marks.tryIf(throwing, `(${this.closure(callback)})(${callArgs})`);
+					f = `{ (${declParams}) ${throwing ? 'throws ' : ''}-> ${acc} in ${call}; return ${this.undefinedAs('nil', acc)} }`;
+				} else if (held?.params.length === 2 && (held.params[0] !== acc || held.params[1] !== el || held.result !== acc)) {
 					const throwing = this.valueThrows(callback);
 					f = `{ (__a: ${acc}, __e: ${el}) ${throwing ? 'throws ' : ''}-> ${acc} in ${this.convert(this.marks.tryIf(throwing, `(${this.expr(callback)})(${this.convert('__a', acc, held.params[0])}, ${this.convert('__e', el, held.params[1])})`), held.result, acc)} }`;
 				}
