@@ -20,7 +20,7 @@ import { STRING_METHODS } from '../../src/semantics/apis/string.ts';
 import { SHARED_OPS } from '../../src/semantics/runtime.ts';
 
 const { answers } = JSON.parse(readFileSync(join(import.meta.dirname, 'js-answers.json'), 'utf8')) as { answers: Record<string, { length: number; result: string; throws: boolean }> };
-const OWNERS = ['Array', 'ArrayBuffer', 'BigInt', 'Date', 'JSON', 'Map', 'Math', 'Number', 'Object', 'Promise', 'String', 'Symbol', 'console', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
+const OWNERS = ['Array', 'ArrayBuffer', 'BigInt', 'Date', 'JSON', 'Map', 'Math', 'Number', 'Object', 'Promise', 'Reflect', 'String', 'Symbol', 'console', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'];
 
 /** The method tables, each with the name Node knows a member by. */
 const METHOD_TABLES: [Readonly<Record<string, ApiEntry>>, (name: string) => string][] = [
@@ -72,7 +72,7 @@ test('every answer names an entry', () => {
 test('a member a table lacks is no entry, inherited names included', () => {
 	assert.equal(staticFunction('Math', 'toString'), null);
 	assert.equal(staticFunction('Object', 'constructor'), null);
-	assert.equal(staticFunction('Reflect', 'has'), null);
+	assert.equal(staticFunction('Reflect', 'construct'), null);
 	assert.equal(globalFunction('hasOwnProperty'), null);
 	assert.equal(mathFunction('sumPrecise'), null);
 });

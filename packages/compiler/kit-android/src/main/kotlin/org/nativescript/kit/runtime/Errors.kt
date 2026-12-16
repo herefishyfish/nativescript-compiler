@@ -43,15 +43,44 @@ open class JSError(message: String = "", cause: Any? = null) : JSDynamic {
         get() = storedStack ?: "$jsErrorString\n${origin.frames()}"
         set(value) { storedStack = value }
 
-    override fun jsGet(key: String): Any? = when (key) {
-        "name" -> name
-        "message" -> message
-        "stack" -> stack
-        "cause" -> cause
-        else -> properties?.get(key)
+    internal fun defineOwn(key: String, d: JSPropertyDescriptor) {
+        val props = properties ?: JSObject().also { properties = it }
+        props.defineProperty(key, d)
+        if (d.hasValue) when (key) {
+            "name" -> name = jsToString(d.value)
+            "message" -> message = jsToString(d.value)
+            "stack" -> stack = jsToString(d.value)
+            "cause" -> cause = d.value
+        }
+    }
+
+    internal fun ownDescriptor(key: String): JSObject? = properties?.descriptor(key)
+    internal fun hasOwnProp(key: String): Boolean = properties?.has(key) == true
+
+    override fun jsGet(key: String): Any? {
+        properties?.let { if (it.has(key)) return it.get(key, this) }
+        return when (key) {
+            "name" -> name
+            "message" -> message
+            "stack" -> stack
+            "cause" -> cause
+            else -> null
+        }
     }
 
     override fun jsSet(key: String, value: Any?) {
+        properties?.let { props ->
+            if (props.has(key)) {
+                props.put(key, value)
+                when (key) {
+                    "name" -> name = jsToString(value)
+                    "message" -> message = jsToString(value)
+                    "stack" -> stack = jsToString(value)
+                    "cause" -> cause = value
+                }
+                return
+            }
+        }
         when (key) {
             "name" -> name = jsToString(value)
             "message" -> message = jsToString(value)
@@ -93,6 +122,10 @@ open class JSSyntaxError(message: String = "", cause: Any? = null) : JSError(mes
 
 open class JSReferenceError(message: String = "", cause: Any? = null) : JSError(message, cause) {
     init { name = "ReferenceError" }
+}
+
+open class JSEvalError(message: String = "", cause: Any? = null) : JSError(message, cause) {
+    init { name = "EvalError" }
 }
 
 open class JSAggregateError(var errors: JSArray<Any?>, message: String = "", cause: Any? = null) : JSError(message, cause) {

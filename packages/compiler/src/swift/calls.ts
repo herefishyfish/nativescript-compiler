@@ -81,6 +81,9 @@ export const callsMethods = {
 		const extended = this.extendCall(e);
 		if (extended) return extended;
 		const callee = e.expression;
+		if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === 'interop' && callee.name.text === 'bufferFromData' && e.arguments.length >= 1) {
+			return `interop.bufferFromData(${this.coerce(e.arguments[0], 'NSData?')})`;
+		}
 		if (ts.isElementAccessExpression(callee) && !e.arguments.length && ts.isPropertyAccessExpression(callee.argumentExpression) && callee.argumentExpression.expression.getText() === 'Symbol' && callee.argumentExpression.name.text === 'iterator' && /^JS(Array|Map|Set)</.test(this.typeOf(callee.expression).replace(/[?!]$/, ''))) {
 			return `${RT.jsIterator}(${this.expr(callee.expression)})`;
 		}

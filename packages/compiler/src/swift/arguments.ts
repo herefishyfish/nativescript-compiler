@@ -9,6 +9,7 @@ import { isUntyped, spelledType } from '../semantics/types.ts';
 import { untypedGeneric } from '../semantics/spelled.ts';
 import { baseMethod, overloadInstantiatedParam, resolvedCallImplementation } from '../semantics/classes.ts';
 import { boundRestParameter, namesKeptTypeParameter } from '../semantics/shapes.ts';
+import { untypedRuntimeParam } from '../semantics/lang.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
 
 export const argumentsMethods = {
@@ -29,6 +30,8 @@ export const argumentsMethods = {
 		const erased = this.erasedParam(decl);
 		// An array of the class or a subclass where the function takes `JSArray<some C>`: the array itself.
 		if (decl && ts.isParameter(decl) && this.opaqueArrayParam(decl)) return slot(this.typeOf(a));
+		// A function parameter whose body binds a receiver (`fn.bind(this)`): keep the function object, not a this-less closure.
+		if (!this.library && decl && ts.isParameter(decl) && untypedRuntimeParam(decl, this.checker)) return slot('Any?');
 		// In code the checker finds unreachable a parameter's type is never: its declared type.
 		let at = decl && this.states.nullish().held.has(decl) ? 'Any?' : decl && this.states.nullishHeld(decl) ? nullishType(this.type(this.checker.getTypeOfSymbolAtLocation(p, e), e)) : this.heldElements(decl && ts.isParameter(decl) ? decl : e, this.type(this.checker.getTypeOfSymbolAtLocation(p, e), e));
 		const overParam = overloadInstantiatedParam(sig, impl, k, at);
@@ -207,7 +210,7 @@ export const argumentsMethods = {
 				const hasRest = this.checker.isTupleType(st) && ((st as ts.TypeReference).target as ts.TupleType).hasRestElement;
 				// A rest parameter of a tuple type is an array in Swift where its reads are typed as a tuple.
 				const restParam = ts.isIdentifier(a.expression) && this.resolve(a.expression)?.valueDeclaration;
-				if (restParam && ts.isParameter(restParam) && restParam.dotDotDotToken && this.typeOf(a.expression).startsWith('(') && !functionParts(this.typeOf(a.expression))) throw this.error(a, 'a spread argument', 'spread-argument');
+				const restTupleParam = !!(restParam && ts.isParameter(restParam) && restParam.dotDotDotToken && this.typeOf(a.expression).startsWith('(') && !functionParts(this.typeOf(a.expression)));
 				if (k === list.length - 1 && ts.isIdentifier(a.expression) && restAt >= 0 && appDeclared) {
 					const arr = this.coerce(a.expression, 'JSArray<Any?>');
 					for (let i = 0; k + i < restAt; i++) {
@@ -236,7 +239,7 @@ export const argumentsMethods = {
 					const cp = calleeParams?.[k + i];
 					const given = cp && !cp.startsWith('JSRest<') ? cp.replace(/^@escaping /, '') : this.type(this.checker.getTypeOfSymbolAtLocation(params[k + i], e), e);
 					const slot = this.spreadSlot(e, params[k + i], k + i, this.filledDefault(params[k + i].valueDeclaration) ? optionalType(given) : given);
-					out.push(held.startsWith('(') && !functionParts(held) ? this.convert(`${code}.${i}`, this.type(el, e), slot.target) : this.presentFromAny(`${RT.jsArg}(${canBind ? code : this.coerce(a.expression, 'JSArray<Any?>')}.storage, ${i})`, slot.target, true));
+					out.push(!restTupleParam && held.startsWith('(') && !functionParts(held) ? this.convert(`${code}.${i}`, this.type(el, e), slot.target) : this.presentFromAny(`${RT.jsArg}(${canBind || restTupleParam ? code : this.coerce(a.expression, 'JSArray<Any?>')}.storage, ${i})`, slot.target, true));
 				});
 				covered = k + tuple.length;
 				break;

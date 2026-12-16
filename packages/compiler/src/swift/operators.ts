@@ -5,6 +5,7 @@ import { BUILTIN_CLASSES } from './library.ts';
 import { ERRORS } from '../semantics/globals.ts';
 import { balanced, inOptionalChain, isCompoundAssignment, isFunctionType, isNullish, isOptional, isStringType, numericLiteralOnly, optionalElementsType, optionalType, swiftString, unwrapFunction, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
+import { IOS_NATIVE_DECL_RE } from '../semantics/throws.ts';
 import { asOperation, assignmentOf, readWrite } from '../semantics/lang.ts';
 import { assertedFrom, emptyComparison, scriptComparison } from '../semantics/placement.ts';
 import { notedField } from '../semantics/shapes.ts';
@@ -460,7 +461,7 @@ export const operatorsMethods = {
 		const target = ts.isCallExpression(x) ? x.expression : x;
 		if (!ts.isPropertyAccessExpression(target)) return false;
 		const decl = this.checker.getSymbolAtLocation(target.name)?.declarations?.[0];
-		return !!decl && /[\\/]objc![^\\/]+\.d\.ts$/.test(decl.getSourceFile().fileName);
+		return !!decl && IOS_NATIVE_DECL_RE.test(decl.getSourceFile().fileName);
 	},
 
 	/** Whether a value's type is a class the program declares (not the SDK's or the runtime's). */

@@ -1223,6 +1223,13 @@ public func jsObjectCreate(_ proto: Any?) -> JSObject {
     return object
 }
 
+/// `Object.create(proto, propertiesObject)`: creates an object with prototype and defines `propertiesObject` descriptors on it.
+public func jsObjectCreate(_ proto: Any?, _ props: Any?) throws -> JSObject {
+    let object = jsObjectCreate(proto)
+    if !jsIsNullish(props) { _ = try jsDefineProperties(object, props) }
+    return object
+}
+
 public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
     let object = jsFlat(object)
     let shape = object.flatMap { jsClassShape(of: $0) }
@@ -2269,13 +2276,14 @@ private func jsBuiltinFunction(_ name: String, _ length: Int, _ body: @escaping 
 public var jsGlobalThis: JSObject { JSRealm.current().global }
 
 /// `Object` held as a value (`(<any>Object).entries(o)`): its functions over objects, called as script calls them.
-public let jsFunctionConstructor = jsBuiltinFunction("Function", 1, { _ in jsFunction("", 0) { _ in nil } }, [])
+public let jsFunctionConstructor = jsBuiltinFunction("Function", 1, { _ in throw JSException(JSEvalError("Code generation from strings disallowed for this context")) }, [])
 public let jsObjectBuiltin = jsBuiltinFunction("Object", 1, { a in jsIsNullish(jsArg(a, 0)) ? JSObject() : jsArg(a, 0) }, [
     ("keys", jsFunction("keys", 1) { a in jsObjectKeys(jsArg(a, 0)) }),
     ("values", jsFunction("values", 1) { a in jsObjectValues(jsArg(a, 0)) }),
     ("entries", jsFunction("entries", 1) { a in JSArray<Any?>(jsObjectEntries(jsArg(a, 0)).storage.map { JSArray<Any?>([$0.0, $0.1]) as Any? }) }),
     ("assign", jsFunction("assign", 2) { a in try jsObjectAssign(jsArg(a, 0), spread: Array(a.dropFirst())) }),
-    ("create", jsFunction("create", 1) { a in jsObjectCreate(jsArg(a, 0)) }),
+    ("create", jsFunction("create", 2) { a in try jsObjectCreate(jsArg(a, 0), a.count > 1 ? jsArg(a, 1) : nil) }),
+    ("getOwnPropertyDescriptors", jsFunction("getOwnPropertyDescriptors", 1) { a in try jsOwnPropertyDescriptors(jsArg(a, 0)) }),
     ("getPrototypeOf", jsFunction("getPrototypeOf", 1) { a in try jsGetPrototypeOf(jsArg(a, 0)) }),
     ("setPrototypeOf", jsFunction("setPrototypeOf", 2) { a in try jsSetPrototypeOf(jsArg(a, 0), jsArg(a, 1)) }),
     ("defineProperty", jsFunction("defineProperty", 3) { a in try jsDefineProperty(jsArg(a, 0), jsPropertyKey(jsArg(a, 1)), jsArg(a, 2)) }),

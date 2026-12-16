@@ -27,7 +27,7 @@ export const nativeExtendMethods = {
 		const recv = skipCasts(callee.expression);
 		if (!ts.isIdentifier(recv) && !ts.isPropertyAccessExpression(recv)) return null;
 		const sym = this.classSymbol(recv);
-		let base = this.untypedClass(recv) ?? (sym && sym.flags & ts.SymbolFlags.Class && this.isNativeSymbol(sym) ? this.classOf(sym, recv) : null);
+		let base = this.untypedClass(recv) ?? this.classOf(sym, recv);
 		if (!base) {
 			const decl = sym?.valueDeclaration;
 			if (decl && ts.isVariableDeclaration(decl) && this.extensionOf(decl)) throw this.t.error(call, `extending ${recv.getText()}, a class made by extend`, 'native');

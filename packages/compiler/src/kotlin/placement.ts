@@ -929,8 +929,11 @@ export const placementMethods = {
 		if (ts.isIdentifier(e)) {
 			const decl = this.resolve(e)?.valueDeclaration;
 			if (decl && ts.isFunctionDeclaration(decl) && !decl.getSourceFile().isDeclarationFile) {
+				const localMethod = this.thisFunctionLocals.get(decl);
+				if (localMethod) return localMethod;
 				// By the name it is declared under: an import's alias (`runAll as __import0_runAll`) or a renamed top-level name is not it.
 				const ref = this.refName(e);
+				if (this.cyclicFunctions.has(decl)) return ref;
 				if (this.appModule && ref.startsWith(`${this.appModule}.`)) return pkgFnLambda(ref, decl);
 				const dot = ref.lastIndexOf('.');
 				return dot < 0 ? `::${ref}` : `${ref.slice(0, dot)}::${ref.slice(dot + 1)}`;

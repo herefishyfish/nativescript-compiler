@@ -68,6 +68,8 @@ export const accessMethods = {
 		if (!own?.length || own.some((x) => x.getSourceFile().isDeclarationFile)) return null;
 		const d = this.resolve(target)?.valueDeclaration;
 		if (!d || !ts.isFunctionDeclaration(d) || !d.body || d.getSourceFile().isDeclarationFile) return null;
+		const localMethod = this.thisFunctionLocals.get(d);
+		if (localMethod) return localMethod;
 		return this.boxDeclared(this.declaredValue(this.refName(target), d), d);
 	},
 
@@ -139,6 +141,7 @@ export const accessMethods = {
 		if (name === 'prototype' && ts.isIdentifier(target) && MODELLED_BUFFER_PROTOTYPES.has(target.text) && isLibGlobal(this, target)) return `JS${target.text}.jsPrototype`;
 		// `Function.prototype`: a function that does nothing.
 		if (name === 'prototype' && ts.isIdentifier(target) && target.text === 'Function' && isLibDeclaration(this.resolve(target)?.declarations?.[0])) return '({ (_: [Any?]) throws -> Any? in nil } as JSFunction)';
+		if (name === 'prototype' && ts.isIdentifier(target) && errorClassName(target.text) && isLibDeclaration(this.resolve(target)?.declarations?.[0])) return `JSPrototypes.of(${errorClassName(target.text)!}.self)`;
 		// `Cls.prototype`: what script defines there, which the class's instances read.
 		const protoSym = prototypeClassSymbol(target, name, this);
 		if (protoSym) {

@@ -30,7 +30,7 @@ export const nativeMembersMethods = {
 		const key = el.propertyName ?? el.name;
 		if (!pkg || !(pkg.flags & ts.SymbolFlags.Namespace) || !this.isNativeSymbol(pkg) || !ts.isIdentifier(key)) return undefined;
 		const member = this.t.checker.tryGetMemberInModuleExports(key.text, pkg);
-		return member && member.flags & ts.SymbolFlags.Class && this.isNativeSymbol(member) ? member : undefined;
+		return this.unwrapNativeClassSymbol(member);
 	},
 
 	/** `const superProto = androidx.fragment.app.Fragment.prototype`: the Java class whose methods it holds. */
@@ -68,15 +68,14 @@ export const nativeMembersMethods = {
 		if (!ts.isIdentifier(d.name)) return false;
 		// `let PageLayout: typeof com.nativescript.gesturehandler.PageLayout`, assigned the class before use.
 		if (d.type && ts.isTypeQueryNode(d.type)) {
-			const sym = this.t.resolve(d.type.exprName);
-			return !!sym && !!(sym.flags & ts.SymbolFlags.Class) && this.isNativeSymbol(sym);
+			return !!this.unwrapNativeClassSymbol(this.t.resolve(d.type.exprName));
 		}
 		// `const Intent = android.content.Intent`, or a `let` nothing assigns again.
 		if (!d.initializer || (!(d.parent.flags & ts.NodeFlags.Const) && reassigned(d, this.t.checker))) return false;
 		const init = this.aliasInitializer(d);
 		if (!ts.isPropertyAccessExpression(init) && !ts.isIdentifier(init)) return false;
 		const sym = this.t.resolve(init);
-		return (!!sym && !!(sym.flags & ts.SymbolFlags.Class) && this.isNativeSymbol(sym)) || !!this.untypedClass(init);
+		return !!this.unwrapNativeClassSymbol(sym) || !!this.untypedClass(init);
 	},
 
 	/** The class symbol a class alias names. */
@@ -128,7 +127,7 @@ export const nativeMembersMethods = {
 		const lenient = this.t.library || this.t.pluginFiles.has(e.getSourceFile().fileName);
 		const nativePackage = !root || (!!(root.flags & ts.SymbolFlags.Namespace) && !!root.declarations?.every((d) => d.getSourceFile().isDeclarationFile || this.isNativeDeclaration(d)));
 		const targetSym = this.t.resolve(e);
-		const missing = lenient && nativePackage && !(targetSym && (targetSym.flags & ts.SymbolFlags.Class)) && !(ts.isPropertyAccessExpression(e) && this.t.resolve(e.name) && (this.t.resolve(e.name)!.flags & ts.SymbolFlags.Class));
+		const missing = lenient && nativePackage && !this.unwrapNativeClassSymbol(targetSym) && !(ts.isPropertyAccessExpression(e) && this.unwrapNativeClassSymbol(this.t.resolve(e.name)));
 		if (!missing && !nativeRoot && (!ambient || !(this.t.checker.getTypeAtLocation(x).flags & ts.TypeFlags.Any))) return null;
 		segs.unshift(x.text);
 		for (let k = segs.length - 1; k >= 1; k--) {
@@ -158,13 +157,14 @@ export const nativeMembersMethods = {
 		const untyped = this.untypedClass(e);
 		if (untyped) return { cls: untyped, isStatic: true };
 		const sym = this.classSymbol(e);
-		if (sym && sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum) && this.isNativeSymbol(sym) && (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e))) {
-			const cls = this.classOf(sym, e);
+		const classSym = this.unwrapNativeClassSymbol(sym);
+		if (classSym && (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e))) {
+			const cls = this.classOf(classSym, e);
 			if (cls) return { cls, isStatic: true };
 		}
 		// A namespace of functions the typings give a Java class's statics as (`org.nativescript.widgets.Async.File`): that class.
-		if (sym && sym.flags & ts.SymbolFlags.Namespace && !(sym.flags & ts.SymbolFlags.Class) && this.isNativeSymbol(sym)) {
-			const segs = this.t.checker.getFullyQualifiedName(sym).split('.');
+		if (sym && sym.flags & ts.SymbolFlags.Namespace && !classSym && this.isNativeSymbol(sym)) {
+			const segs = this.nativeFullyQualifiedName(sym).split('.');
 			for (let k = segs.length - 1; k >= 1; k--) {
 				const found = this.classpath.get(`${segs.slice(0, k).join('/')}/${segs.slice(k).join('$')}`);
 				if (found) return { cls: found, isStatic: true };

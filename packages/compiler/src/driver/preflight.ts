@@ -7,6 +7,7 @@
 // The rules are the documented subset's edges (docs: "Supported subset and
 // known differences"); a rule is added with its diff case or probe.
 import ts from 'typescript';
+import { REFLECT_STATICS } from '../semantics/apis/object.ts';
 import { checkSharing } from '../semantics/sharing.ts';
 import { refusalOf, type RefusalId } from '../semantics/refusals.ts';
 
@@ -36,6 +37,17 @@ const UNSUPPORTED_GLOBALS: Record<string, RefusalId> = {
 
 const isLibFile = (f: string) => /[\\/]typescript[\\/]lib[\\/]lib\.[\w.]+\.d\.ts$/.test(f);
 const inNodeModules = (f: string) => /[\\/]node_modules[\\/]/.test(f);
+/** Third-party package source (node_modules or acquired git/npm plugin cache). */
+const isPackageFile = (f: string) => inNodeModules(f) || /[\\/]\.cache[\\/]nativescript[\\/]compiled[\\/]plugins[\\/]/.test(f);
+
+/** Whether `n` is lexically inside a `try { ... } catch { ... }` block (a CSP/capability probe that handles EvalError). */
+function inTryWithCatch(n: ts.Node): boolean {
+	for (let cur: ts.Node | undefined = n.parent; cur; cur = cur.parent) {
+		if (ts.isFunctionLike(cur) || ts.isClassLike(cur)) return false;
+		if (ts.isTryStatement(cur) && cur.catchClause && cur.tryBlock.pos <= n.pos && n.end <= cur.tryBlock.end) return true;
+	}
+	return false;
+}
 
 /**
  * Names whose only declaration is the app's own ambient `declare const|let|var`,
@@ -147,7 +159,7 @@ export function preflight(checker: ts.TypeChecker, files: readonly ts.SourceFile
 			report(n, 'require() of a computed specifier', 'computed-require');
 		} else if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'arguments' && n.name.text === 'callee') {
 			report(n, '`arguments.callee`', 'arguments-callee');
-		} else if (ts.isPropertyAccessExpression(n) && n.name.text === '__proto__') {
+		} else if (ts.isPropertyAccessExpression(n) && n.name.text === '__proto__' && !(ts.isDeleteExpression(n.parent) && n.parent.expression === n)) {
 			report(n, '`__proto__`', 'proto');
 		} else if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && n.name.text === '__proto__') {
 			// A non-computed `__proto__:` sets the literal's prototype; a computed or shorthand one is an own property.
@@ -160,9 +172,15 @@ export function preflight(checker: ts.TypeChecker, files: readonly ts.SourceFile
 			const sym = checker.getSymbolAtLocation(n);
 			const decls = sym?.declarations ?? [];
 			const global = UNSUPPORTED_GLOBALS[n.text];
-			const functionSupported = n.text === 'Function' && ((ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'prototype') || (ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && n.parent.right === n));
+			const functionSupported =
+				n.text === 'Function' &&
+				((ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'prototype') ||
+					(ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && n.parent.right === n) ||
+					inTryWithCatch(n) ||
+					isPackageFile(n.getSourceFile().fileName));
+			const reflectSupported = n.text === 'Reflect' && ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && Object.hasOwn(REFLECT_STATICS, n.parent.name.text);
 			const typeofProbe = ts.isTypeOfExpression(n.parent) && n.parent.expression === n;
-			if (global && !functionSupported && !typeofProbe && decls.length && decls.every((d) => isLibFile(d.getSourceFile().fileName))) {
+			if (global && !functionSupported && !reflectSupported && !typeofProbe && decls.length && decls.every((d) => isLibFile(d.getSourceFile().fileName))) {
 				report(n, n.text === 'eval' || n.text === 'Function' ? `\`${n.text}\`` : `\`${n.text}\` (not provided by the compiled runtime)`, global);
 			} else if (!typeofProbe && isUndefinedDefine(n)) {
 				report(n, `${n.text}, declared but never given a value`, 'undefined-constant', `if your bundler defines ${n.text} (Vite \`define\`, webpack DefinePlugin), the compiled build reads the same config: check the name there; otherwise assign globalThis.${n.text} before it is read`);

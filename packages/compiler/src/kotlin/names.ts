@@ -1,7 +1,7 @@
 // Names as Kotlin: identifiers, the members in scope and global aliases.
 import ts from 'typescript';
 import { KIT_NAMES_ANDROID } from './library.ts';
-import { BUFFER_TYPES, ERRORS } from '../semantics/globals.ts';
+import { BUFFER_TYPES, ERRORS, webClassName } from '../semantics/globals.ts';
 import { IOS_TYPINGS, ident, isThisParameter, kotlinString, lambda, optionalType, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { accessedDeclaration, builtinConstructorSlot, canReadArguments, isArguments, objectMethod } from '../semantics/lang.ts';
@@ -10,25 +10,29 @@ import { isCoreDeclaration } from '../program/core-facts.ts';
 import { isStatic } from '../semantics/throws.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
 import { globalOp } from '../semantics/apis/globals.ts';
+import { dynamicEmptySubclass } from '../semantics/classes.ts';
 
 export const namesMethods = {
 	identifier(this: Translator, e: ts.Identifier): string {
 		// A built-in constructor as a value: `TypeError` (`e.constructor === TypeError`) its class, as an instance's
 		// constructor reads; `Number`, `String`, `Boolean` (`map(Number)`, `filter(Boolean)`) the conversion they call.
 		const p0 = e.parent;
-		const asValue = !((ts.isCallExpression(p0) || ts.isNewExpression(p0)) && p0.expression === e) && !(ts.isBinaryExpression(p0) && p0.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && p0.right === e) && !(ts.isPropertyAccessExpression(p0) && p0.expression === e) && !ts.isTypeOfExpression(p0);
+		const isPropertyReceiver = ts.isPropertyAccessExpression(p0) && p0.expression === e;
+		const asValue = !((ts.isCallExpression(p0) || ts.isNewExpression(p0)) && p0.expression === e) && !(ts.isBinaryExpression(p0) && p0.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && p0.right === e) && !ts.isTypeOfExpression(p0);
 		const builtinDecl = (ts.isShorthandPropertyAssignment(p0) && p0.name === e ? this.checker.getShorthandAssignmentValueSymbol(p0) : this.resolve(e))?.declarations?.[0];
-		if (asValue && (ERRORS[e.text] || BUFFER_TYPES.has(e.text) || ['Number', 'String', 'Boolean'].includes(e.text)) && isLibDeclaration(builtinDecl)) {
-			if (ERRORS[e.text]) return `${ERRORS[e.text]}::class.java`;
+		if (asValue && ERRORS[e.text] && isLibDeclaration(builtinDecl)) return `${ERRORS[e.text]}::class.java`;
+		const webCls = asValue && builtinDecl?.getSourceFile().isDeclarationFile ? webClassName(this.ledger, e.text) : null;
+		if (webCls) return `${webCls}::class.java`;
+		if (asValue && !isPropertyReceiver && (BUFFER_TYPES.has(e.text) || ['Number', 'String', 'Boolean'].includes(e.text)) && isLibDeclaration(builtinDecl)) {
 			if (BUFFER_TYPES.has(e.text)) return `JS${e.text}::class.java`;
 			// Placed untyped or compared (`const f: any = Number`, `s.constructor === String`): singleton builtin constructor.
 			const { singleton } = builtinConstructorSlot(e, this.checker, (c) => isUntyped(spelledType(this.type(c, e))));
 			if (singleton) return singleton;
 			return `{ value: Any? -> ${e.text === 'Number' ? RT.jsToNumber : e.text === 'String' ? RT.jsToString : RT.jsTruthy}(value) }`;
 		}
-		// `Promise`, `Date`, `Array`, `Object` as values (`const { isArray } = Array`, a `PromiseConstructorLike` default): the runtime's.
-		const builtin = ({ Promise: 'JSPromiseConstructor', Date: 'jsDateBuiltin', Array: 'jsArrayBuiltin', Object: 'jsObjectBuiltin' } as Record<string, string>)[e.text];
-		if (asValue && builtin && isLibDeclaration(builtinDecl)) return builtin;
+		// `Promise`, `Date`, `Array`, `Object`, `Function` as values (`const { isArray } = Array`, `const F = Function`): the runtime's.
+		const builtin = ({ Promise: 'JSPromiseConstructor', Date: 'jsDateBuiltin', Array: 'jsArrayBuiltin', Object: 'jsObjectBuiltin', Function: 'jsFunctionConstructor' } as Record<string, string>)[e.text];
+		if (asValue && !isPropertyReceiver && builtin && isLibDeclaration(builtinDecl)) return builtin;
 		// A function of the program compared (`cb === fn`), asserted untyped (`fn as any`) or given properties (`fn.tag = …`):
 		// a reference to it. Where a value of another type is wanted, coerce adapts it instead.
 		const outer = ts.walkUpParenthesizedExpressions(p0);
@@ -192,6 +196,8 @@ export const namesMethods = {
 		const value = sym;
 		const fnDecl = value && value.flags & ts.SymbolFlags.Function ? value.declarations?.find((d): d is ts.FunctionDeclaration => ts.isFunctionDeclaration(d) && !!d.body) : undefined;
 		if (fnDecl && (this.library || this.implicitThis(fnDecl) || fnDecl.parameters.some((q) => isThisParameter(q) && !this.voidThis(q))) && !(ts.isCallExpression(e.parent) && e.parent.expression === e)) {
+			const localMethod = this.thisFunctionLocals.get(fnDecl);
+			if (localMethod) return localMethod;
 			const ref = this.refName(e);
 			const self = fnDecl.parameters.find((q) => isThisParameter(q) && !this.voidThis(q));
 			// A function taking `this` as a value (a property descriptor's `set`): the receiver is the caller's.
@@ -229,6 +235,7 @@ export const namesMethods = {
 		if (sym && sym.flags & ts.SymbolFlags.Class && !(ts.isPropertyAccessExpression(p) && p.expression === e) && !(ts.isNewExpression(p) && p.expression === e) && !(ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && p.right === e) && !ts.isHeritageClause(p.parent ?? p)) {
 			// A class used as a value (`prop.register(Drawer)`, `registerElement('drawer', Drawer)`): its Java class.
 			const decl = sym.valueDeclaration;
+			if (decl && ts.isClassDeclaration(decl) && dynamicEmptySubclass(decl, this.checker)) return ident(e.text);
 			// A component as a value (`dialog.open(Sheet)`): what creating and rendering it gives.
 			const component = decl && ts.isClassDeclaration(decl) && this.framework.componentClass(decl, true) ? this.framework.hooks.componentAsValue?.(this, decl, ident(this.declaredName(e))) : undefined;
 			if (component !== undefined) return component;

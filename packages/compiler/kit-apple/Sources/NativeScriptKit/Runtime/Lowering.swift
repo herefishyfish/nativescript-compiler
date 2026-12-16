@@ -141,7 +141,8 @@ public func jsHasKey(_ object: Any?, _ key: String) -> Bool {
         return jsExpandoHas(jsExpando(jsClassInstance(v), as: shape.expandoType!), key, symbolPlain: shape.symbolPlain, symbolFieldsPlain: shape.symbolFieldsPlain)
     }
     // Error.prototype's `message` and `name`.
-    if let error = jsFlat(object) as? JSError, key == "message" || key == "name" || jsErrorOwns(error, key) { return true }
+    if let error = jsFlat(object) as? JSError, key == "message" || key == "name" || jsErrorOwns(error, key) || error.hasOwnProp(key) { return true }
+    if let record = jsFlat(object) as? JSRecordWrapper { return jsHasKey(record.jsRecordObject, key) }
     if let plain = jsFlat(object) as? JSObject {
         if plain.has(key) { return true }
         let proto = plain.jsPrototype != nil ? jsFlat(plain.jsPrototype) : JSPrototypes.prototypeOf(object: plain)
@@ -625,6 +626,17 @@ public protocol JSStaticKeyed: AnyObject {
 /// `value.constructor`: the class of the object.
 public func jsConstructor(_ value: Any?) -> Any? {
     guard let object = jsFlat(value) else { return nil }
+    if let r = object as? JSRecordWrapper {
+        if let b = r.jsRecordBacking { return jsConstructor(b) }
+        return jsConstructor(r.jsRecordObject)
+    }
+    if let o = object as? JSObject {
+        if let c = o["constructor"] { return c }
+        return (o.jsPrototype is JSNull) ? nil : jsObjectBuiltin
+    }
+    if let d = object as? JSDynamic, d.jsClassName == nil {
+        return d[jsKey: "constructor"] ?? jsObjectBuiltin
+    }
     switch object {
     case is String: return jsStringConstructor
     case is Double: return jsNumberConstructor

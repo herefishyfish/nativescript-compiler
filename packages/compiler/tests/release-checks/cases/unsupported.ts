@@ -6,7 +6,7 @@ declare const NativeHelper: any;
 
 const handler: ProxyHandler<object> = {};
 export const proxied = new Proxy({}, handler); // expect: Proxy
-export const keys = Reflect.ownKeys({ a: 1 }); // expect: Reflect
+export const keys = Reflect.construct(Object, []); // expect: Reflect
 export const evaluated = eval('1 + 1'); // expect: eval
 export const made = new Function('a', 'return a'); // expect: Function
 export const registry = new FinalizationRegistry(() => {}); // expect: FinalizationRegistry

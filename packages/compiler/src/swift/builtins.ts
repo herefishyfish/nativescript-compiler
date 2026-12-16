@@ -227,7 +227,9 @@ export const builtinMethods = {
 		const held = shapeField && /^JSArray<.+>[?!]?$/.test(shapeField) ? shapeField : this.typeOf(target);
 		// Lenient code holds arrays implicitly unwrapped, where `map` and `flatMap` would be Optional's.
 		const x = (recv.code = receiver ?? this.expr(target));
-		const t = receiver ?? (!q && this.lenient && ['map', 'flatMap'].includes(name) && /^JSArray<.*>$/.test(held) ? `(${x} as ${held})` : `${x}${q}`);
+		const xm = !receiver && !q ? this.marks.markOf(x) : undefined;
+		const orNil = xm?.op === 'helper' && xm.name === 'jsArrayOrNil';
+		const t = receiver ?? (orNil ? this.marks.tryCode(`${RT.jsUnwrap}(${x}, ${swiftString(name)})`) : !q && this.lenient && ['map', 'flatMap'].includes(name) && /^JSArray<.*>$/.test(held) ? `(${x} as ${held})` : `${x}${q}`);
 		const a = () => this.args(e);
 		const heldPlain = held.replace(/[?!]$/, '');
 		const tupleItems = heldPlain.startsWith('(') && !functionParts(heldPlain) && this.checker.isTupleType(this.checker.getTypeAtLocation(target)) ? splitTopLevel(heldPlain.slice(1, -1)) : null;
@@ -339,10 +341,11 @@ export const builtinMethods = {
 							const adapted = this.literalCallbackAdapter(callback, [el, 'Double', `JSArray<${el}>`], ['__e', '__i', '__a'], 'Bool', { minArity: 1, wrapResult: (c) => `${RT.jsTruthy}(${c})` });
 							if (adapted) return `${t}.${name}(${adapted})`;
 						}
-						const params = ['__e', '__i', '__a'].slice(0, Math.max(1, cbShape.arity));
+						const callArity = isLiteral ? Math.min(3, callback.parameters.length + this.unusedParameters(callback).length) : cbShape.arity;
+						const params = ['__e', '__i', '__a'].slice(0, Math.max(1, callArity));
 						const types = [el, 'Double', `JSArray<${el}>`];
 						const throwing = isLiteral ? this.throwsInfo.fn(callback) : this.valueThrows(callback);
-						const callExpr = `${throwing ? 'try ' : ''}(${this.fn(callback)})(${params.slice(0, cbShape.arity).join(', ')})`;
+						const callExpr = `${throwing ? 'try ' : ''}(${this.fn(callback)})(${params.slice(0, callArity).join(', ')})`;
 						return `${t}.${name}({ (${params.map((p, k) => `${p}: ${types[k]}`).join(', ')}) ${throwing ? 'throws ' : ''}-> Bool in ${cbShape.isVoid ? `${callExpr}; return false` : `${RT.jsTruthy}(${callExpr})`} })`;
 					}
 					const out = name === 'forEach' ? 'Void' : name === 'map' ? /^JSArray<(.*)>$/.exec(this.typeOf(e))?.[1] : name === 'flatMap' ? undefined : 'Bool';

@@ -90,7 +90,7 @@ export function isShimDeclaration(decl: ts.Declaration | undefined): boolean {
 /** A declaration of core's TypeScript API; the typings of its own native code (`objc!NativeScriptUtils.d.ts`) are native declarations. */
 export function isCoreDeclaration(decl: ts.Declaration | undefined): boolean {
 	const file = decl?.getSourceFile().fileName;
-	return !!file && (/[\\/]@nativescript[\\/]core[\\/]/.test(file) || coreDeclarationFile(file)) && !/[\\/]objc![^\\/]+\.d\.ts$/.test(file);
+	return !!file && (/[\\/]@nativescript[\\/]core[\\/]/.test(file) || coreDeclarationFile(file)) && !/[\\/](?:objc!|ns-native[\\/](?:ns|global)!)[^\\/]+\.d\.ts$/.test(file);
 }
 
 /**

@@ -536,11 +536,18 @@ fun jsGetOptional(target: Any?, key: String): Any? = if (target == null || targe
 /** `Object.create(proto)`. */
 fun jsObjectCreate(proto: Any?): JSObject = JSObject().also { if (jsBox(proto) === JSNull) it.jsNullPrototype = true else it.jsPrototype = proto }
 
+/** `Object.create(proto, propertiesObject)`. */
+fun jsObjectCreate(proto: Any?, props: Any?): JSObject {
+    val obj = jsObjectCreate(proto)
+    if (!jsIsNullish(props)) jsDefineProperties(obj, props)
+    return obj
+}
+
 fun jsGet(target: Any?, key: String): Any? = if (key == "constructor" && target != null && target !== JSNull && target !is JSObject && target !is Class<*>) jsConstructorOf(target) else when (target) {
     null -> throw JSException(JSTypeError("Cannot read properties of undefined (reading '$key')"))
     JSNull -> throw JSException(JSTypeError("Cannot read properties of null (reading '$key')"))
     // What every object inherits (`{}.toString`), where the object has nothing of that name.
-    is JSObject -> target.jsGet(key) ?: if (!target.has(key) && !target.jsNullPrototype) (if (JSPrototypes.objectPrototype.has(key)) JSPrototypes.objectPrototype[key] else if (key == "constructor") jsObjectBuiltin else null) else null
+    is JSObject -> target.jsGet(key) ?: if (!target.has(key) && !target.jsNullPrototype) (if (JSPrototypes.objectPrototype.has(key)) JSPrototypes.objectPrototype.get(key, target) else if (key == "constructor") jsObjectBuiltin else null) else null
     is JSDynamic -> target.jsGet(key) ?: if (key == "toString" && target is JSStringConvertible) JSMethod { r, _ -> (r as? JSStringConvertible)?.toString() ?: jsToString(r) } else if (target !is JSExpando && !target.jsHasMember(key) && key !in target.jsKeys) JSPrototypes.value(target.javaClass, key, target) else null
     is JSArray<*> -> when {
         key == "length" -> target.size.toDouble()
@@ -732,16 +739,17 @@ fun <T : JSDynamic> jsObjectAssign(target: T, vararg sources: Any?): T {
 
 /** `key in object`. A field given a descriptor is the object's own even where hidden from `jsKeys`. */
 fun jsHasKey(target: Any?, key: String): Boolean = jsHasKeyOf(jsIdentity(target), key)
-private fun jsHasKeyOf(target: Any?, key: String): Boolean = if (target is JSError && (key == "message" || key == "name" || jsErrorOwns(target, key))) true else if (target is JSDefinable && !jsIsSymbolKey(key) && target.jsDefined?.has(key) == true) true else when (target) {
+private fun jsHasKeyOf(target: Any?, key: String): Boolean = if (target is JSError && (key == "message" || key == "name" || jsErrorOwns(target, key) || target.hasOwnProp(key))) true else if (target is JSDefinable && !jsIsSymbolKey(key) && target.jsDefined?.has(key) == true) true else when (target) {
     is JSObject -> target.has(key) || when (val p = jsBox(target.jsPrototype) ?: JSPrototypes.prototypeOf(target)) {
         JSNull -> false
         else -> jsHasKeyOf(jsIdentity(p), key)
     }
+    is JSRecord<*> -> jsHasKeyOf(target.obj, key)
     // A symbol is no key a class declares: check expando storage, class-declared symbol keys/methods (via JSKeyIndex), and prototypes without allocating key lists or function closures.
     is JSExpando -> if (jsIsSymbolKey(key)) target.jsExpando?.has(key) == true || target.jsHasDeclaredSymbol(key) || target.jsSymbolMethod(key) != null || ViewMixinHooks.nativeSetterMethod(key) != null || JSPrototypes.hasSymbol(target.javaClass, key) else jsExpandoHas(target, key) || key in target.jsKeys || target.jsHasMember(key) || JSPrototypes.objectPrototype.has(key)
     is JSDynamic -> if (jsIsSymbolKey(key)) target.jsHasDeclaredSymbol(key) || JSPrototypes.hasSymbol(target.javaClass, key) else key in target.jsKeys || target.jsHasMember(key) || JSPrototypes.objectPrototype.has(key)
     is JSArray<*> -> key == "length" || (jsArrayIndex(key)?.let { it < target.size && target.jsHoles?.get(it.toInt()) != true } ?: (target.jsProperties?.has(key) == true))
-    is Function<*>, is JSFunction -> key == "length" || key == "name" || jsFunctionProperties(target, false)?.has(key) == true || JSPrototypes.customPrototypeOf(target).let { p -> p != null && p !== JSNull && jsHasKeyOf(jsIdentity(p), key) }
+    is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && target is JSMethod) || jsFunctionProperties(target, false)?.has(key) == true || JSPrototypes.customPrototypeOf(target).let { p -> p != null && p !== JSNull && jsHasKeyOf(jsIdentity(p), key) }
     null, JSNull, is String, is Number, is Boolean -> false
     // A Java object (a native view): its methods and fields, as NativeScript's runtime exposes them.
     else -> !jsIsSymbolKey(key) && ((target is Class<*> && JSPrototypes.staticMember(target, key) != null) || (!target.javaClass.name.startsWith("org.nativescript.kit.") && jsJavaHas(target, key)))
@@ -1290,11 +1298,17 @@ val jsFunctionApplyMethod: JSMethod by lazy { JSMethod(2) { self, a -> jsCallMet
 val jsFunctionBindMethod: JSMethod by lazy { JSMethod(1) { self, a -> jsCallMethod(self, "bind", *a) } }
 
 /** `value.constructor` of a typed object: its own member of that name, else its class. */
-private fun jsConstructorOf(target: Any): Any? = (if (target is JSDynamic) target.jsGet("constructor") else null) ?: when (target) {
+fun jsConstructorOf(target: Any?): Any? = when (target) {
+    null -> throw JSException(JSTypeError("Cannot read properties of undefined (reading 'constructor')"))
+    JSNull -> throw JSException(JSTypeError("Cannot read properties of null (reading 'constructor')"))
+    is JSRecord<*> -> jsConstructorOf(target.backing ?: target.obj)
+    is JSObject -> target.jsGet("constructor") ?: if (target.jsNullPrototype) null else jsObjectBuiltin
+    is JSDynamic -> target.jsGet("constructor") ?: if (target.jsClassName == null) jsObjectBuiltin else target.javaClass
     is String -> jsStringConstructor
     is Double -> jsNumberConstructor
     is Boolean -> jsBooleanConstructor
-    is JSArray<*>, is Function<*> -> null
+    is JSArray<*> -> jsArrayBuiltin
+    is Function<*> -> null
     else -> target.javaClass
 }
 
@@ -1378,6 +1392,9 @@ val jsArrayBuiltin: JSFunction = jsFunction(1) { a -> jsArrayConstruct(a) }.also
     }
 }
 
+/** `Function` held as a value: throws `EvalError` when invoked or constructed, matching strict CSP environments. */
+val jsFunctionConstructor: JSMethod = JSMethod(length = 1, name = "Function") { _, _ -> throw JSException(JSEvalError("Code generation from strings disallowed for this context")) }
+
 /** `Object` held as a value (`const { keys } = Object`): its functions over objects, called as script calls them. */
 val jsObjectBuiltin: JSFunction = jsFunction(1) { a -> jsArg(a, 0).let { v -> if (jsIsNullish(v)) JSObject() else v } }.also {
     jsFunctionProperties(it, true)!!.apply {
@@ -1386,7 +1403,8 @@ val jsObjectBuiltin: JSFunction = jsFunction(1) { a -> jsArg(a, 0).let { v -> if
         put("values", jsFunction(1) { a -> jsObjectValues(jsArg(a, 0)) })
         put("entries", jsFunction(1) { a -> JSArray.from<Any?>(jsObjectEntries(jsArg(a, 0)).map { (k, v) -> JSArray.of<Any?>(k, v) }) })
         put("assign", jsFunction(2) { a -> jsAssign(jsArg(a, 0), *a.drop(1).toTypedArray()) })
-        put("create", jsFunction(1) { a -> jsObjectCreate(jsArg(a, 0)) })
+        put("create", jsFunction(2) { a -> jsObjectCreate(jsArg(a, 0), if (a.size > 1) jsArg(a, 1) else null) })
+        put("getOwnPropertyDescriptors", jsFunction(1) { a -> jsOwnPropertyDescriptors(jsArg(a, 0)) })
         put("getPrototypeOf", jsFunction(1) { a -> jsGetPrototypeOf(jsArg(a, 0)) })
         put("setPrototypeOf", jsFunction(2) { a -> jsSetPrototypeOf(jsArg(a, 0), jsArg(a, 1)) })
         put("defineProperty", jsFunction(3) { a -> jsDefineProperty(jsArg(a, 0), jsPropertyKey(jsArg(a, 1)), jsArg(a, 2)) })
@@ -1401,7 +1419,14 @@ val jsObjectBuiltin: JSFunction = jsFunction(1) { a -> jsArg(a, 0).let { v -> if
 internal fun jsFunctionGet(f: Any, key: String): Any? {
     jsFunctionProperties(f, false)?.let { if (it.has(key)) return it.get(key, f) }
     // A declared function's reference (`::f`) carries its name; a lambda carries none.
-    if (key == "name") return ((f as? JSFunction)?.original ?: f).let { (it as? kotlin.reflect.KCallable<*>)?.name }
+    if (key == "name") return ((f as? JSFunction)?.original ?: f).let { (it as? JSMethod)?.name?.ifEmpty { null } ?: (it as? kotlin.reflect.KCallable<*>)?.name }
+    if (key == "prototype" && f is JSMethod) {
+        val own = jsFunctionProperties(f, true)!!
+        val proto = JSObject()
+        proto.defineProperty("constructor", JSPropertyDescriptor(value = f, hasValue = true, enumerable = false, writable = true, configurable = true))
+        own.defineProperty("prototype", JSPropertyDescriptor(value = proto, hasValue = true, enumerable = false, writable = true, configurable = false))
+        return proto
+    }
     if (key == "call") return jsFunctionCallMethod
     if (key == "apply") return jsFunctionApplyMethod
     if (key == "bind") return jsFunctionBindMethod

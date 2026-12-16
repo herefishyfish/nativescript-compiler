@@ -2,7 +2,7 @@
 import ts from 'typescript';
 import { ERRORS, errorClassName, isLibGlobal } from './globals.ts';
 import { isAsync, isStatic } from './throws.ts';
-import { hasModifier, implementationOf, isLibDeclaration, isWriteTarget } from './ast.ts';
+import { hasModifier, implementationOf, isLibDeclaration, isWriteTarget, shorthandOrLocalSymbol } from './ast.ts';
 import { literalKey, optionalBodilessMethod } from './lang.ts';
 import type { StateBackend } from './states/value-states.ts';
 
@@ -821,6 +821,21 @@ export function usesThisOrSuper(node: ts.Node): boolean {
 
 export { isMemoizeDecorator, isMemoizeDecoratorFn } from '../program/patterns.ts';
 
+/**
+ * A local empty class extending a runtime expression (`class Definition extends Parent {}`):
+ * neither a static class declaration nor a native class, so it lowers to a runtime constructor `jsSubclass(parent, name)`.
+ */
+export function dynamicEmptySubclass(s: ts.ClassDeclaration, checker: ts.TypeChecker): ts.Expression | null {
+	if (!s.name || s.members.length > 0 || !s.heritageClauses?.length) return null;
+	if (s.getSourceFile().isDeclarationFile || ts.isSourceFile(s.parent) || ts.isModuleBlock(s.parent)) return null;
+	const ext = s.heritageClauses.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
+	if (!ext || ext.types.length !== 1) return null;
+	const base = ext.types[0].expression;
+	const sym = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(base) ? base.name : base);
+	if (sym && (sym.flags & ts.SymbolFlags.Class || (sym.valueDeclaration && ts.isClassLike(sym.valueDeclaration)))) return null;
+	return base;
+}
+
 /** Program-source constructor parameter decorators (`constructor(@IService a: IService)`), in TS execution order. */
 export function sourceParamDecorators(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): { index: number; decorator: ts.Decorator }[] {
 	const ctor = cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body);
@@ -1090,4 +1105,23 @@ export function cssTypeOf(cls: ts.ClassLikeDeclaration, fallback: string): { dec
 	const cssType = (ts.getDecorators(cls) ?? []).map((d) => d.expression).find((e): e is ts.CallExpression => ts.isCallExpression(e) && e.expression.getText() === 'CSSType');
 	const raw = cssType && ts.isStringLiteralLike(cssType.arguments[0]) ? cssType.arguments[0].text : fallback;
 	return { decorated: !!cssType, name: raw.toLowerCase() };
+}
+
+/** Whether a local empty dynamic subclass `st` at index `k` is referenced by a hoisted or earlier function in `list`, so it must be forward-declared. */
+export function isCapturedDynamicSubclass(st: ts.Statement, k: number, list: readonly ts.Statement[], checker: ts.TypeChecker): st is ts.ClassDeclaration {
+	if (!ts.isClassDeclaration(st) || !st.name || !dynamicEmptySubclass(st, checker)) return false;
+	const sym = checker.getSymbolAtLocation(st.name);
+	let early = false;
+	const visit = (n: ts.Node, inFn: boolean) => {
+		if (early) return;
+		if (inFn && ts.isIdentifier(n) && n !== st.name && shorthandOrLocalSymbol(n, checker) === sym) {
+			early = true;
+			return;
+		}
+		ts.forEachChild(n, (c) => visit(c, inFn || ts.isFunctionLike(c)));
+	};
+	list.forEach((other, j) => {
+		if (j < k || ts.isFunctionDeclaration(other)) visit(other, ts.isFunctionLike(other));
+	});
+	return early;
 }

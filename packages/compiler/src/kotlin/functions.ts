@@ -121,7 +121,20 @@ export const functionsMethods = {
 							hasDefault = true;
 						}
 					}
-				} else if (!closure && !override && (hadDefault || (!p.type && /\.m?js$/.test(fn.getSourceFile().fileName))) && (isNullable(t) || isUntyped(spelledType(t)))) {
+				} else if (
+					!closure &&
+					!override &&
+					(hadDefault ||
+						(!p.type && /\.m?js$/.test(fn.getSourceFile().fileName)) ||
+						((ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) &&
+							!!fn.name &&
+							(this.checker.getSymbolAtLocation(fn.name)?.declarations ?? []).some((d) => {
+								if (d === fn || !ts.isFunctionLike(d) || ('body' in d && d.body)) return false;
+								const dp = d.parameters.filter((q) => !isThisParameter(q));
+								return k >= dp.length || !!dp[k]?.questionToken;
+							}))) &&
+					(isNullable(t) || isUntyped(spelledType(t)))
+				) {
 					given = ' = null';
 					hasDefault = true;
 				}

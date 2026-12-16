@@ -20,12 +20,27 @@ public func jsInstanceOfObject(_ value: Any?) -> Bool {
 }
 
 public func jsInstanceOf(_ value: Any?, _ constructor: Any?) -> Bool {
-    guard let c = jsFlat(constructor), jsIsClassObject(c), let cls = c as? AnyClass else { return false }
+    guard let c = jsFlat(constructor) else { return false }
+    if let hi = try? jsGet(c, JSSymbol.hasInstance.key), jsIsFunction(hi) {
+        return (try? jsTruthy(jsCallValue(hi, this: c, optional: false, [value]))) ?? false
+    }
     guard let v = jsIdentity(jsFlat(value)), jsIsObject(v) else { return false }
-    var current: AnyClass? = type(of: v as AnyObject)
-    while let k = current {
-        if k === cls { return true }
-        current = class_getSuperclass(k)
+    if jsIsClassObject(c), let cls = c as? AnyClass {
+        var current: AnyClass? = type(of: v as AnyObject)
+        while let k = current {
+            if k === cls { return true }
+            current = class_getSuperclass(k)
+        }
+        return false
+    }
+    if let proto = try? jsGet(c, "prototype"), !(proto is JSNull), jsIsObject(proto) || jsIsFunction(proto) {
+        var cur: Any? = try? jsGetPrototypeOf(v)
+        var hops = 0
+        while let p = jsFlat(cur), !(p is JSNull), hops < 64 {
+            if jsStrictEquals(p, proto) { return true }
+            cur = try? jsGetPrototypeOf(p)
+            hops += 1
+        }
     }
     return false
 }
@@ -33,7 +48,7 @@ public func jsInstanceOf(_ value: Any?, _ constructor: Any?) -> Bool {
 /// The runtime's error classes by the names script knows them by.
 private let jsErrorClassNames: [ObjectIdentifier: String] = [
     ObjectIdentifier(JSError.self): "Error", ObjectIdentifier(JSTypeError.self): "TypeError", ObjectIdentifier(JSRangeError.self): "RangeError",
-    ObjectIdentifier(JSSyntaxError.self): "SyntaxError", ObjectIdentifier(JSReferenceError.self): "ReferenceError", ObjectIdentifier(JSAggregateError.self): "AggregateError",
+    ObjectIdentifier(JSSyntaxError.self): "SyntaxError", ObjectIdentifier(JSReferenceError.self): "ReferenceError", ObjectIdentifier(JSEvalError.self): "EvalError", ObjectIdentifier(JSAggregateError.self): "AggregateError",
 ]
 
 /// `C.name` of a class held as a value: a runtime error class by its JavaScript name, a program's class by its own

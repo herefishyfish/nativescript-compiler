@@ -88,6 +88,13 @@ public final class JSFunctionObject: JSDynamic, CustomStringConvertible {
             switch key {
             case "name": return name
             case "length": return Double(length)
+            case "prototype":
+                guard constructible else { return nil }
+                let own = ownProperties()
+                let proto = JSObject()
+                try? proto.defineProperty("constructor", JSPropertyDescriptor(value: self, enumerable: false, writable: true, configurable: true))
+                try? own.defineProperty("prototype", JSPropertyDescriptor(value: proto, enumerable: false, writable: true, configurable: false))
+                return proto
             case "call": return jsFunctionCallMethod
             case "apply": return jsFunctionApplyMethod
             case "bind": return jsFunctionBindMethod
@@ -111,7 +118,7 @@ public final class JSFunctionObject: JSDynamic, CustomStringConvertible {
     }
 
     public var jsKeys: [String] { own?.keys ?? [] }
-    func hasOwn(_ key: String) -> Bool { key == "name" || key == "length" || own?.has(key) == true }
+    func hasOwn(_ key: String) -> Bool { key == "name" || key == "length" || (constructible && key == "prototype") || own?.has(key) == true }
     func ownDescriptor(_ key: String) -> JSObject? { own?.descriptor(key) }
     public var jsClassName: String? { nil }
     public var description: String { name.isEmpty ? "[Function (anonymous)]" : "[Function: \(name)]" }

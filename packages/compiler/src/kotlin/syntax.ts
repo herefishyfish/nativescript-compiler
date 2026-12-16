@@ -276,7 +276,7 @@ function topLevelArrow(t: string): boolean {
 	return false;
 }
 /** iOS SDK declarations an Android build types app code with: NativeScript leaves them undefined on Android. */
-export const IOS_TYPINGS = /(?:[\\/]@nativescript[\\/]types-ios[\\/]|[\\/]objc![^/\\]+\.d\.ts$)/;
+export const IOS_TYPINGS = /(?:[\\/]@nativescript[\\/]types-ios[\\/]|[\\/](?:objc!|ns-native[\\/](?:ns|global)!)[^/\\]+\.d\.ts$)/;
 /** The nullable property beside a field read before it is set (`Translator.earlyField`). */
 export const earlyBacking = (name: string) => `__early_${name.replace(/\W/g, '_')}`;
 

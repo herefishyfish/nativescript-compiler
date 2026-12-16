@@ -480,7 +480,9 @@ export class Translator implements AsyncTranslator {
 	/** Cached emitted Kotlin field types per interface name for `shapeOrInterfaceFieldType`. */
 	interfaceFieldsCache = new Map<string, ShapeField[]>();
 	/** Variables a function declared before them reads: declared first, assigned where they are declared. */
-	forwardDeclared = new Set<ts.VariableDeclaration>();
+	forwardDeclared = new Set<ts.VariableDeclaration | ts.ClassDeclaration>();
+	thisFunctionLocals = new Map<ts.FunctionDeclaration, string>();
+	cyclicFunctions = new Set<ts.FunctionDeclaration>();
 	/** A function's `var`s declared at the top of its body (see `scopedVars`). */
 	scopedDeclared = new Set<ts.VariableDeclaration>();
 

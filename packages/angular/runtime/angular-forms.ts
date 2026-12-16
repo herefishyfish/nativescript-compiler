@@ -1657,8 +1657,11 @@ export class FormBuilder {
 
   /** The root injector's FormBuilder, which `inject(FormBuilder)` gives. */
   static get shared(): FormBuilder {
-    if (!FormBuilder._shared) FormBuilder._shared = new FormBuilder();
-    return FormBuilder._shared;
+    const existing = FormBuilder._shared;
+    if (existing) return existing;
+    const created = new FormBuilder();
+    FormBuilder._shared = created;
+    return created;
   }
 
   private useNonNullable: boolean = false;
@@ -1746,8 +1749,11 @@ export class NonNullableFormBuilder {
 
   /** The root injector's NonNullableFormBuilder, which `inject(NonNullableFormBuilder)` gives. */
   static get shared(): NonNullableFormBuilder {
-    if (!NonNullableFormBuilder._shared) NonNullableFormBuilder._shared = new NonNullableFormBuilder();
-    return NonNullableFormBuilder._shared;
+    const existing = NonNullableFormBuilder._shared;
+    if (existing) return existing;
+    const created = new NonNullableFormBuilder();
+    NonNullableFormBuilder._shared = created;
+    return created;
   }
 
   private readonly builder = FormBuilder._nonNullable();
@@ -1774,8 +1780,11 @@ export class UntypedFormBuilder {
 
   /** The root injector's UntypedFormBuilder, which `inject(UntypedFormBuilder)` gives. */
   static get shared(): UntypedFormBuilder {
-    if (!UntypedFormBuilder._shared) UntypedFormBuilder._shared = new UntypedFormBuilder();
-    return UntypedFormBuilder._shared;
+    const existing = UntypedFormBuilder._shared;
+    if (existing) return existing;
+    const created = new UntypedFormBuilder();
+    UntypedFormBuilder._shared = created;
+    return created;
   }
 
   private readonly builder = new FormBuilder();

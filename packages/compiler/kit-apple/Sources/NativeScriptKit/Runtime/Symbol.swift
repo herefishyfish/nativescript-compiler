@@ -129,7 +129,8 @@ public protocol JSToStringTag: AnyObject {
 
 /// `Object.getOwnPropertySymbols(value)`.
 public func jsOwnPropertySymbols(_ value: Any?) -> JSArray<JSSymbol> {
-    guard let keyed = jsFlat(value) as? JSSymbolKeyed else { return JSArray() }
+    let flat = jsFlat(value)
+    guard let keyed = ((flat as? JSRecordWrapper)?.jsRecordObject ?? flat) as? JSSymbolKeyed else { return JSArray() }
     return JSArray(keyed.jsSymbolKeys.compactMap(JSSymbol.of(key:)))
 }
 

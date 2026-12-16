@@ -13,13 +13,46 @@ export const nativeTypesMethods = {
 		return !!d && this.isNativeDeclaration(d);
 	},
 
+	/**
+	 * Resolves a native class or enum symbol, unwrapping `ns:native/android/*` global re-exports
+	 * (`const View: typeof import("ns:native/android/android.view").View` / `type View = import(...).View`)
+	 * to the underlying `export class` / `export enum` symbol inside the ambient module.
+	 */
+	unwrapNativeClassSymbol(this: AndroidNativeAPI, sym: ts.Symbol | undefined, includeEnumMember = false): ts.Symbol | undefined {
+		if (!sym) return undefined;
+		if (sym.flags & ts.SymbolFlags.Alias) {
+			const aliased = this.t.checker.getAliasedSymbol(sym);
+			if (aliased && aliased !== sym) sym = aliased;
+		}
+		// A member of an enum the typings declare (`GridUnitType.auto`) is a constant of that Java enum (only for type lookup, never class-alias detection).
+		if (includeEnumMember && sym.flags & ts.SymbolFlags.EnumMember) sym = (sym as ts.Symbol & { parent?: ts.Symbol }).parent;
+		if (!sym || !this.isNativeSymbol(sym)) return undefined;
+		if (sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum)) return sym;
+		const vd = sym.declarations?.find((d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && !!d.type && ts.isTypeQueryNode(d.type));
+		if (vd) {
+			const target = this.t.checker.getTypeOfSymbolAtLocation(sym, vd).getSymbol();
+			if (target && target !== sym && target.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum) && this.isNativeSymbol(target)) return target;
+		}
+		if (sym.flags & ts.SymbolFlags.TypeAlias) {
+			const target = this.t.checker.getDeclaredTypeOfSymbol(sym).getSymbol();
+			if (target && target !== sym && target.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum) && this.isNativeSymbol(target)) return target;
+		}
+		return undefined;
+	},
+
+	/** Fully qualified Java dotted name for a native symbol, stripping `"ns:native/android/<pkg>".` module wrappers. */
+	nativeFullyQualifiedName(this: AndroidNativeAPI, sym: ts.Symbol): string {
+		const fqn = this.t.checker.getFullyQualifiedName(sym);
+		const m = /^"ns:native\/android\/([^"]+)"\.(.+)$/.exec(fqn);
+		return m ? `${m[1]}.${m[2]}` : fqn;
+	},
+
 	/** The Java class a native TypeScript class symbol declares (`android.view.View.OnClickListener` → `android/view/View$OnClickListener`). */
 	classOf(this: AndroidNativeAPI, sym: ts.Symbol | undefined, where?: ts.Node): JavaClass | null {
-		// A member of an enum the typings declare (`GridUnitType.auto`) is a constant of that Java enum.
-		if (sym && sym.flags & ts.SymbolFlags.EnumMember) sym = (sym as ts.Symbol & { parent?: ts.Symbol }).parent;
-		if (!sym || !(sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum)) || !this.isNativeSymbol(sym)) return null;
+		sym = this.unwrapNativeClassSymbol(sym, true);
+		if (!sym) return null;
 		if (!this.symbols.has(sym)) {
-			const segs = this.t.checker.getFullyQualifiedName(sym).split('.');
+			const segs = this.nativeFullyQualifiedName(sym).split('.');
 			let found: JavaClass | null = null;
 			for (let k = segs.length - 1; k >= 1 && !found; k--) found = this.classpath.get(`${segs.slice(0, k).join('/')}/${segs.slice(k).join('$')}`);
 			this.symbols.set(sym, found);
@@ -253,13 +286,15 @@ export const nativeTypesMethods = {
 		if (!c) return null;
 		// Android `@IntDef` marker annotations (e.g. `ActionCodeResult.Operation`): primitive `int` at runtime, never an annotation instance.
 		if (c.access & ACC_ANNOTATION && !c.methods.length) return 'Double';
-		return this.classRef(c, (t as ts.TypeReference).typeArguments, '*', undefined, true);
+		return this.classRef(c, (t as ts.TypeReference).typeArguments ?? t.aliasTypeArguments, '*', undefined, true);
 	},
 
-	/** `androidNative.Array<T>`, NativeScript's type for a Java array, which translated code holds as a JSArray. */
+	/** `androidNative.Array<T>` (or `JavaArray<T>` from `ns:interop/android`), NativeScript's type for a Java array, which translated code holds as a JSArray. */
 	isJavaArray(this: AndroidNativeAPI, t: ts.Type): boolean {
 		const sym = t.getSymbol();
-		return !!sym && sym.name === 'Array' && this.isNativeSymbol(sym) && this.t.checker.getFullyQualifiedName(sym) === 'androidNative.Array';
+		if (!sym || !this.isNativeSymbol(sym)) return false;
+		const fqn = this.t.checker.getFullyQualifiedName(sym);
+		return (sym.name === 'Array' && fqn === 'androidNative.Array') || (sym.name === 'JavaArray' && fqn === '"ns:interop/android".JavaArray');
 	},
 
 	/** The nearest class the Java classes of these types all extend (`StyleableTextView` and `EditText`: a `TextView`), as Kotlin names it. */
@@ -339,10 +374,10 @@ export const nativeTypesMethods = {
 			const classes = type.types.filter((x) => !(x.flags & ts.TypeFlags.TypeParameter)).flatMap((x) => this.classesOf(x, seen) ?? []);
 			return classes.length ? classes : null;
 		}
-		const sym = type.getSymbol();
+		const sym = type.aliasSymbol ?? type.getSymbol();
 		if (!sym) return null;
 		if (this.isNativeSymbol(sym)) {
-			if (!(sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum | ts.SymbolFlags.EnumMember)) || this.isJavaArray(type)) return null;
+			if (this.isJavaArray(type)) return null;
 			const cls = this.classOf(sym);
 			return cls ? [cls.name] : null;
 		}

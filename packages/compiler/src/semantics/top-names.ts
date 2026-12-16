@@ -1,8 +1,8 @@
 // Module-level names both backends share: Swift's app module and Kotlin's app package are each one namespace, so the
 // program's declarations of one name in several modules take their modules' names apart.
 import ts from 'typescript';
-import { intersectionAliasMembers } from './lang.ts';
-import { hasModifier } from './ast.ts';
+import { dollarIdent, intersectionAliasMembers } from './lang.ts';
+import { boundNames, hasModifier } from './ast.ts';
 
 /**
  * App mode: a module-level object type the backends declare as a type of its name (an interface, or an alias of a type
@@ -101,24 +101,84 @@ export function isMultiArityCallable(calls: readonly ts.Signature[], impl: ts.De
 
 /** Records a top-level declaration in `byName`, separating a same-file type/value pair into `sameFileTypes` so neither hides the other. */
 export function recordTopDecl(
-	byName: Map<string, { decl: ts.Node; file: ts.SourceFile }[]>,
+	byName: Map<string, { decl: ts.Node; file: ts.SourceFile; rawName?: string }[]>,
 	sameFileTypes: { name: string; decl: ts.Node; file: ts.SourceFile }[],
 	name: string,
 	decl: ts.Node,
 	sf: ts.SourceFile,
 ): void {
-	const list = byName.get(name) ?? [];
-	const same = list.find((x) => x.file === sf && !(ts.isClassDeclaration(decl) && ts.isClassDeclaration(x.decl) && decl !== x.decl));
+	const key = dollarIdent(name) ?? name.replace(/\$/g, '_');
+	const list = byName.get(key) ?? [];
+	const same = list.find((x) => x.file === sf && (x.rawName ?? key) === name && !(ts.isClassDeclaration(decl) && ts.isClassDeclaration(x.decl) && decl !== x.decl));
 	const isType = (d: ts.Node) => ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d);
 	if (same && isType(same.decl) !== isType(decl)) {
-		sameFileTypes.push({ name, decl: isType(decl) ? decl : same.decl, file: sf });
+		sameFileTypes.push({ name: key, decl: isType(decl) ? decl : same.decl, file: sf });
 		if (isType(same.decl)) same.decl = decl;
-		byName.set(name, list);
+		byName.set(key, list);
 		return;
 	}
-	if (!same) list.push({ decl, file: sf });
+	if (!same) list.push(key === name ? { decl, file: sf } : { decl, file: sf, rawName: name });
 	else if (ts.isFunctionDeclaration(decl)) same.decl = decl.body ? decl : same.decl;
-	byName.set(name, list);
+	byName.set(key, list);
+}
+
+/** Collects module-level declarations across `sourceFiles`, grouped by sanitized native name, separating same-file type/value pairs. */
+export function collectTopDecls(
+	sourceFiles: readonly ts.SourceFile[],
+	checker: ts.TypeChecker,
+	isLibraryFile: (sf: ts.SourceFile) => boolean,
+	extra?: (sf: ts.SourceFile, add: (name: string, decl: ts.Node) => void) => void,
+): { byName: Map<string, { decl: ts.Node; file: ts.SourceFile; rawName?: string }[]>; sameFileTypes: { name: string; decl: ts.Node; file: ts.SourceFile }[] } {
+	const byName = new Map<string, { decl: ts.Node; file: ts.SourceFile; rawName?: string }[]>();
+	const sameFileTypes: { name: string; decl: ts.Node; file: ts.SourceFile }[] = [];
+	for (const sf of sourceFiles) {
+		if (sf.isDeclarationFile) continue;
+		const add = (name: string, decl: ts.Node) => recordTopDecl(byName, sameFileTypes, name, decl, sf);
+		const lib = isLibraryFile(sf);
+		for (const st of sf.statements) {
+			if (ts.isClassDeclaration(st) && st.name) add(st.name.text, st);
+			if (ts.isEnumDeclaration(st) && !hasModifier(st, ts.SyntaxKind.DeclareKeyword)) add(st.name.text, st);
+			if (ts.isModuleDeclaration(st) && ts.isIdentifier(st.name) && !hasModifier(st, ts.SyntaxKind.DeclareKeyword)) add(st.name.text, st);
+			if (lib ? ts.isInterfaceDeclaration(st) || (ts.isTypeAliasDeclaration(st) && ts.isTypeLiteralNode(st.type)) : namedObjectType(st, checker)) add((st as ts.InterfaceDeclaration | ts.TypeAliasDeclaration).name.text, st);
+			if (lib) continue;
+			if (ts.isFunctionDeclaration(st) && st.name) add(st.name.text, st);
+			if (ts.isFunctionDeclaration(st) && !st.name && st.body && hasModifier(st, ts.SyntaxKind.DefaultKeyword)) add('__default', st);
+			if (ts.isVariableStatement(st) && !hasModifier(st, ts.SyntaxKind.DeclareKeyword)) {
+				for (const d of st.declarationList.declarations) {
+					if (ts.isIdentifier(d.name)) add(d.name.text, d);
+					else for (const n of boundNames(d.name)) add(n.text, n.parent);
+				}
+			}
+		}
+		extra?.(sf, add);
+	}
+	return { byName, sameFileTypes };
+}
+
+/** Records nested classes declared inside namespaces into `renamedTop` as `<namespacePath>.<ClassName>`. */
+export function recordNamespaceClasses(sourceFiles: readonly ts.SourceFile[], namespacePath: (md: ts.ModuleDeclaration) => string | null | undefined, renamedTop: Map<ts.Node, string>): void {
+	const nested = (md: ts.ModuleDeclaration) => {
+		if (!md.body || !ts.isModuleBlock(md.body)) return;
+		for (const st of md.body.statements) {
+			if (ts.isClassDeclaration(st) && st.name) renamedTop.set(st, `${namespacePath(md)}.${st.name.text}`);
+			if (ts.isModuleDeclaration(st)) nested(st);
+		}
+	};
+	for (const sf of sourceFiles) if (!sf.isDeclarationFile) for (const st of sf.statements) if (ts.isModuleDeclaration(st)) nested(st);
+}
+
+/** Collects interfaces and type-literal aliases declared inside non-ambient namespaces across `sourceFiles`. */
+export function collectNamespaceTypes(sourceFiles: readonly ts.SourceFile[]): Map<string, { decl: ts.Node; ns: ts.ModuleDeclaration }[]> {
+	const hoisted = new Map<string, { decl: ts.Node; ns: ts.ModuleDeclaration }[]>();
+	const collect = (md: ts.ModuleDeclaration) => {
+		if (!md.body || !ts.isModuleBlock(md.body) || hasModifier(md, ts.SyntaxKind.DeclareKeyword)) return;
+		for (const st of md.body.statements) {
+			if (ts.isInterfaceDeclaration(st) || (ts.isTypeAliasDeclaration(st) && ts.isTypeLiteralNode(st.type))) hoisted.set(st.name.text, [...(hoisted.get(st.name.text) ?? []), { decl: st, ns: md }]);
+			if (ts.isModuleDeclaration(st)) collect(st);
+		}
+	};
+	for (const sf of sourceFiles) if (!sf.isDeclarationFile) for (const st of sf.statements) if (ts.isModuleDeclaration(st)) collect(st);
+	return hoisted;
 }
 
 /** A declaration's name with its module's: the shortest end of the module's path no name in `taken` has (`label__index`, else `label__two_index`). */

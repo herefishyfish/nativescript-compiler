@@ -9,6 +9,7 @@ import { constructorOf, hasUntypedOverrideParam, overloadInstantiatedParam, reso
 import { isStatic } from '../semantics/throws.ts';
 import { untypedGeneric } from '../semantics/spelled.ts';
 import { boundRestParameter } from '../semantics/shapes.ts';
+import { untypedRuntimeParam } from '../semantics/lang.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
 
 export const argumentsMethods = {
@@ -18,6 +19,7 @@ export const argumentsMethods = {
 		const p = params[Math.min(k, params.length - 1)];
 		const decl = p?.valueDeclaration;
 		const at = { call: e, k, a };
+		if (!this.library && decl && ts.isParameter(decl) && untypedRuntimeParam(decl, this.checker)) return argumentSlot(this.placement, 'Any?', decl, at);
 		if (decl && this.states.nullishHeld(decl)) return argumentSlot(this.placement, nullishType(this.type(this.checker.getTypeOfSymbolAtLocation(p, e), e)), decl, at, { nullish: true });
 		let pt = decl && this.states.nullish().held.has(decl) ? 'Any?' : this.heldElements(decl && ts.isParameter(decl) ? decl : e, this.type(this.checker.getTypeOfSymbolAtLocation(p, e), e));
 		const firstP = !this.library ? firstOverloadedInterfaceParam(e, decl, k, this.checker) : null;
@@ -156,14 +158,15 @@ export const argumentsMethods = {
 				const erasedRest = this.library && !!restDecl && ts.isParameter(restDecl) && (!!(restDecl.parent as ts.SignatureDeclaration).typeParameters?.length || (ts.isClassLike(restDecl.parent.parent) && !!restDecl.parent.parent.typeParameters?.length));
 				const overloadedRest = !!impl && impl !== sig?.getDeclaration();
 				const calleeParam = ts.isCallExpression(e) && !erasedRest && !overloadedRest ? functionTypeParts(this.typeOf(e.expression).replace(/^\((.*)\)\?$/, '$1'))?.params[restAt] : undefined;
-				if (calleeParam && /^(Pair|Triple)<(.*)>$/.test(calleeParam) && !list.slice(k).some(ts.isSpreadElement)) {
-					const kinds = splitTopLevel(calleeParam.replace(/^(Pair|Triple)<(.*)>$/, '$2'));
-					const ctor = calleeParam.startsWith('Triple<') ? 'Triple' : 'Pair';
+				const rest = restArray ?? (calleeParam?.startsWith('JSArray<') && calleeParam.endsWith('>') ? calleeParam : this.restType(params[restAt]));
+				const tupleRest = calleeParam && /^(Pair|Triple)<(.*)>$/.test(calleeParam) ? calleeParam : /^(Pair|Triple)<(.*)>$/.test(rest) ? rest : null;
+				if (tupleRest && !list.slice(k).some(ts.isSpreadElement)) {
+					const kinds = splitTopLevel(tupleRest.replace(/^(Pair|Triple)<(.*)>$/, '$2'));
+					const ctor = tupleRest.startsWith('Triple<') ? 'Triple' : 'Pair';
 					const items = list.slice(k);
 					out.push(`${ctor}(${kinds.map((kt, idx) => (idx < items.length ? this.coerce(items[idx], kt) : 'null')).join(', ')})`);
 					break;
 				}
-				const rest = restArray ?? (calleeParam?.startsWith('JSArray<') && calleeParam.endsWith('>') ? calleeParam : this.restType(params[restAt]));
 				out.push(this.packed(list.slice(k), rest, this.restSlot(e, rest.replace(/^JSArray<(.*)>$/, '$1'), restDecl)));
 				break;
 			}
@@ -377,14 +380,14 @@ export const argumentsMethods = {
 		const isIdent = ts.isIdentifier(x);
 		// A rest parameter of a tuple type is an array in Kotlin where its reads are typed as a Pair or Triple.
 		const d = isIdent ? this.resolve(x)?.valueDeclaration : undefined;
-		if (d && ts.isParameter(d) && d.dotDotDotToken && /^(Pair|Triple)</.test(this.typeOf(x))) return null;
+		const restTupleParam = !!(d && ts.isParameter(d) && d.dotDotDotToken && /^(Pair|Triple)</.test(this.typeOf(x)));
 		const tuple = this.checker.isTupleType(st) ? ((st as ts.TypeReference).target as ts.TupleType) : null;
 		const length = tuple && !tuple.hasRestElement ? this.checker.getTypeArguments(st as ts.TypeReference).length : null;
 		const canBind = !isIdent && this.spreadBindings !== null && length !== null && restAt < 0;
 		if (!isIdent && !canBind) return null;
-		const present = tuple ? tuple.minLength : 0;
+		const present = restTupleParam ? 0 : tuple ? tuple.minLength : 0;
 		if (restAt >= 0 ? !appDeclared || k >= restAt : length === null || k + length > params.length) return null;
-		const held = this.typeOf(x);
+		const held = restTupleParam ? 'JSArray<Any?>' : this.typeOf(x);
 		const pair = /^(Pair|Triple)<(.*)>$/.exec(held),
 			array = /^JSArray<(.*)>$/.exec(held);
 		if (!pair && !array) return null;

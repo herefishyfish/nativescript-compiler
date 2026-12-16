@@ -242,7 +242,10 @@ export const typeFactsMethods = {
 		// A `.js` class property synthesized by `jsAssignedOwnFields` / `jsAssignedStaticFields` has no `PropertyDeclaration` and is emitted as `Any?`.
 		if (isJsSynthesizedField(e, decl, this.library)) return 'Any?';
 		// A local variable declared `Any?` in Swift (`declarations.ts` uses `this.typeOf(d.name)`), even if `undefinedVars` or TypeScript narrowing says a concrete class.
-		if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && isUntyped(spelledType(this.typeOf(decl.name)))) return 'Any?';
+		if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name)) {
+			const dt = this.typeOf(decl.name);
+			if (isUntyped(spelledType(dt)) || dt === 'InteropReference' || dt === 'InteropPointer') return dt;
+		}
 		const maybe = this.undefinedVars.get(sym) ?? (ts.isVariableDeclaration(decl) ? this.heldUndefined(decl) : this.states.arrayPiece(decl) || this.states.optionalObjectPiece(decl) ? optionalType(this.typeOf((decl as ts.BindingElement).name)) : null);
 		if (maybe) return maybe;
 		if (ts.isIdentifier(e) && this.unsetGroups(e) && !/^JSMatch[?!]?$/.test(this.typeOf(decl))) return 'JSArray<String?>';

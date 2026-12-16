@@ -15,7 +15,7 @@ import { recognizePatterns, type Patterns } from '../program/patterns.ts';
 import { rethrowUnlessRefused } from '../semantics/refusals.ts';
 import { ShapeMap, type ShapeFacts } from '../semantics/shapes.ts';
 import type { SwiftTranslatorView } from '../api/adapter-api.ts';
-import { Throws, isAsync, isStatic } from '../semantics/throws.ts';
+import { IOS_NATIVE_DECL_RE, Throws, isAsync, isStatic } from '../semantics/throws.ts';
 import { assertedOperand, implementedInterfaces, substitutedExpr, uncheckedMatch } from '../semantics/lang.ts';
 import { unsetGroupTyping, type UnsetGroupTyping } from '../semantics/regexp.ts';
 import { strictFile, type TrustScope } from '../semantics/trust.ts';
@@ -505,7 +505,8 @@ export class Translator implements AsyncTranslator {
 	// ---- Statements --------------------------------------------------------------------------------
 
 	/** Variables a function declared before them reads: declared first, assigned where they are declared. */
-	forwardDeclared = new Set<ts.VariableDeclaration>();
+	forwardDeclared = new Set<ts.VariableDeclaration | ts.ClassDeclaration>();
+	thisFunctionLocals = new Map<ts.FunctionDeclaration, string>();
 
 	/**
 	 * A block run as a scope of its own: its statements where it stands when no name it declares is spelled anywhere else in
@@ -546,7 +547,7 @@ export class Translator implements AsyncTranslator {
 		return (this.trustScope ??= {
 			checker: this.checker,
 			strictFile: (f) => strictFile(f.fileName, { lenient: this.lenientAll, lenientApp: this.lenientApp, pluginFiles: this.pluginFiles, lenientFiles: this.lenientFiles, ledger: this.ledger }),
-			nativeDeclaration: (d) => /[\\/]objc![^\\/]+\.d\.ts$/.test(d.getSourceFile().fileName),
+			nativeDeclaration: (d) => IOS_NATIVE_DECL_RE.test(d.getSourceFile().fileName),
 			looseSlot: (d) => this.states.looseSlots.has(d),
 		});
 	}

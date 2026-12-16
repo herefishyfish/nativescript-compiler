@@ -1,12 +1,19 @@
 import Foundation
 
+protocol JSRecordWrapper: AnyObject {
+    var jsRecordObject: JSObject { get }
+    var jsRecordBacking: JSDynamic? { get }
+}
+
 /// An object used as a dictionary (`Record<string, V>`, `{ [key: string]: V }`):
 /// JavaScript's key order (integer-like keys ascending, then insertion order)
 /// and reference semantics, which a Swift Dictionary has neither of.
-public final class JSRecord<Value>: JSDynamic, JSReactiveConvertible, ExpressibleByDictionaryLiteral {
+public final class JSRecord<Value>: JSDynamic, JSRecordWrapper, JSReactiveConvertible, ExpressibleByDictionaryLiteral {
     nonisolated deinit {}
     public let object: JSObject
     internal var backing: JSDynamic?
+    var jsRecordObject: JSObject { object }
+    var jsRecordBacking: JSDynamic? { backing }
 
     public init(object: JSObject = JSObject()) {
         self.object = object

@@ -156,6 +156,7 @@ export const literalsMethods = {
 		}
 		const held = spelledType(name);
 		if (isKit(held, 'JSRecord')) {
+			if (e.properties.some(ts.isAccessor)) return this.fromAnyCode(this.dynamicObject(e), name);
 			const v = spell(held.args[0]);
 			if (e.properties.some(ts.isSpreadAssignment) || e.properties.length > 64) {
 				const r = this.fresh('__r');

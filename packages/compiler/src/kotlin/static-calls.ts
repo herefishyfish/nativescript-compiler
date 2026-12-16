@@ -76,7 +76,11 @@ export const staticCallsMethods = {
 				const definedOn = (x: ts.Expression) => (ts.isIdentifier(x) && this.resolve(x)?.valueDeclaration && ts.isFunctionDeclaration(this.resolve(x)!.valueDeclaration!) ? this.functionValue(x) : this.coerce(x, 'Any?'));
 				if (method === 'getOwnPropertyDescriptor') return `${RT.jsOwnPropertyDescriptor}(${definedOn(arg(0))}, ${this.propertyKey(arg(1))})`;
 				if (method === 'groupBy') return `${RT.jsObjectGroupBy}<${this.elementTypeOf(arg(0))}, ${T().replace(/^JSRecord<(.*)>\??$/, '$1')}>(${this.iterable(arg(0))}, ${this.fn(arg(1), this.groupKeySlot(arg(0), arg(1), 'Any?'))})`;
-				if (method === 'create' && e.arguments.length === 1) return `${RT.jsObjectCreate}(${this.restArgument(e, arg(0), 'Any?')})`;
+				if (method === 'create' && (e.arguments.length === 1 || e.arguments.length === 2)) {
+					return e.arguments.length === 1
+						? `${RT.jsObjectCreate}(${this.restArgument(e, arg(0), 'Any?')})`
+						: `${RT.jsObjectCreate}(${this.restArgument(e, arg(0), 'Any?')}, ${this.restArgument(e, arg(1), 'Any?')})`;
+				}
 				if (method === 'defineProperty' || method === 'defineProperties') this.refuseRunTimeDefine(e);
 				if (method === 'defineProperty') {
 					const d = arg(2);

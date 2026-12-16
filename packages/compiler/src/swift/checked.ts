@@ -153,7 +153,7 @@ export const checkedMethods = {
 		if ((ts.isObjectLiteralExpression(init) || ts.isNewExpression(init) || ts.isCallExpression(init)) && functionsReferTo(init, sym, this.checker)) return false;
 		// A native initializer with arguments (`new UIImage({ data, scale })`, `new NSURL({ string })`) may be failable (`init?`) in Swift.
 		const maybeFailableNative = ts.isNewExpression(init) && !!this.native.symbolModule(this.resolve(init.expression)) && !!init.arguments?.length;
-		return (ts.isNewExpression(init) && !this.isAny(init.expression) && !maybeFailableNative) || ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init) || ts.isArrowFunction(init) || ts.isFunctionExpression(init) || ts.isClassExpression(init) || init.kind === ts.SyntaxKind.ThisKeyword || this.nativeConstruction(init);
+		return (ts.isNewExpression(init) && (!this.isAny(init.expression) || this.typeOf(init) === 'InteropReference' || this.typeOf(init) === 'InteropPointer') && !maybeFailableNative) || ts.isObjectLiteralExpression(init) || ts.isArrayLiteralExpression(init) || ts.isArrowFunction(init) || ts.isFunctionExpression(init) || ts.isClassExpression(init) || init.kind === ts.SyntaxKind.ThisKeyword || this.nativeConstruction(init);
 	},
 
 	/** A module's constant Swift declares as its type with its value (`let DEFAULTS: Object_duration = …`), not optional. */

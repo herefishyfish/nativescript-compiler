@@ -340,7 +340,7 @@ export const conversionMethods = {
 		if (arrEl && toTuple && !functionParts(to.replace(/[?!]$/, ''))) {
 			const items = splitTopLevel(toTuple[1]);
 			if (items.length > 1) {
-				const converted = items.map((it, k) => this.convert(`__a[${k}]`, arrEl, it));
+				const converted = items.map((it, k) => this.convert(arrEl === 'Any?' ? `${RT.jsArg}(__a.storage, ${k})` : `__a[${k}]`, arrEl, it));
 				const throws = converted.some((c) => /\btry\s/.test(c));
 				const tup = `(${converted.join(', ')})`;
 				const opt = isOptional(from) || from.endsWith('!');

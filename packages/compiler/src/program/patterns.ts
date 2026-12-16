@@ -126,7 +126,9 @@ export function isNativePropertyDecorator(fn: ts.FunctionDeclaration): boolean {
 
 /** Whether `fn` is a per-instance `@memoize` decorator implementation (`hasOwnProperty` + `Object.defineProperty` on `descriptor`). */
 export function isMemoizeDecoratorFn(fn: ts.FunctionDeclaration): boolean {
-	if (!fn.body) return false;
+	if (!fn.body || fn.parameters.length !== 3) return false;
+	const desc = fn.parameters[2].name;
+	if (!ts.isIdentifier(desc) || !/desc/i.test(desc.text)) return false;
 	const text = fn.body.getText();
 	return text.includes('Object.defineProperty') && text.includes('hasOwnProperty') && /\bdescriptor\b/.test(text);
 }

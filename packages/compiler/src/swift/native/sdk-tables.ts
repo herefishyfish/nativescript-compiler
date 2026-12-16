@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { IOS_NATIVE_DECL_RE } from '../../semantics/throws.ts';
 import { buildCache } from '../../program/build-caches.ts';
 import { cacheDir } from '../../driver/paths.ts';
 import { compiledEnv } from '../../program/env.ts';
@@ -143,7 +144,7 @@ export function moduleOfDeclaration(fileName: string, symbolName?: string): stri
 		const exact = declarationSymbolModules.get(`${resolved}\0${symbolName}`);
 		if (exact) return exact;
 	}
-	return declarationModules.get(resolved) ?? /^objc!(.+)\.d\.ts$/.exec(basename(fileName))?.[1] ?? null;
+	return declarationModules.get(resolved) ?? IOS_NATIVE_DECL_RE.exec(fileName)?.[1] ?? /^objc!(.+)\.d\.ts$/.exec(basename(fileName))?.[1] ?? null;
 }
 
 // ---------------------------------------------------------------- generation

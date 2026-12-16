@@ -11,7 +11,7 @@ export const TYPED_ARRAYS: readonly string[] = ['Int8Array', 'Uint8Array', 'Uint
 export const BUFFER_TYPES: ReadonlySet<string> = new Set(['ArrayBuffer', ...TYPED_ARRAYS, 'DataView']);
 
 // No prototype: a name like `toString` is no error class.
-export const ERRORS: Readonly<Record<string, string>> = Object.assign(Object.create(null), { Error: 'JSError', TypeError: 'JSTypeError', RangeError: 'JSRangeError', SyntaxError: 'JSSyntaxError', ReferenceError: 'JSReferenceError', AggregateError: 'JSAggregateError' });
+export const ERRORS: Readonly<Record<string, string>> = Object.assign(Object.create(null), { Error: 'JSError', TypeError: 'JSTypeError', RangeError: 'JSRangeError', SyntaxError: 'JSSyntaxError', ReferenceError: 'JSReferenceError', EvalError: 'JSEvalError', AggregateError: 'JSAggregateError' });
 
 /** The kit error class for an `extends Error` / `extends globalThis.Error` base name, or undefined if not a built-in error. */
 export function errorClassName(baseName: string): string | undefined {
@@ -78,7 +78,7 @@ export const SHARED_LIB_CONSTANTS: Readonly<Record<string, string>> = {
 	...Object.fromEntries(TYPED_ARRAYS.map((t) => [`${t}.BYTES_PER_ELEMENT`, `JS${t}.BYTES_PER_ELEMENT`])),
 };
 
-const LIB_GLOBALS = new Set(['Math', 'JSON', 'Object', 'Array', 'Number', 'Promise', 'console', 'String', 'Boolean', 'Map', 'Set', 'Date', 'RegExp', 'WeakRef', 'Symbol', 'WeakMap', 'WeakSet', 'BigInt']);
+const LIB_GLOBALS = new Set(['Math', 'JSON', 'Object', 'Array', 'Number', 'Promise', 'console', 'String', 'Boolean', 'Map', 'Set', 'Date', 'RegExp', 'WeakRef', 'Symbol', 'WeakMap', 'WeakSet', 'BigInt', 'Reflect']);
 
 /** `id` names one of the library's globals itself, not a program's declaration of that name. */
 export function isLibGlobal(b: Pick<StateBackend, 'resolve'>, id: ts.Identifier): boolean {

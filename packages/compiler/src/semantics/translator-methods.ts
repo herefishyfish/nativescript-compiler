@@ -533,8 +533,8 @@ export const frontMethods = traceMethods('front', {
 	 * The iterator an array pattern steps (`const [a, b] = x`): a script iterator's, or GetIterator of a value held
 	 * untyped, whatever it holds; null where the pattern reads the value's elements in place.
 	 */
-	patternIteration(this: Front & { iteratorCode(e: ts.Expression, called?: boolean, message?: string): string; isAny(n: ts.Node): boolean; isString(n: ts.Node): boolean; jsIteration(e: ts.Expression): string | null }, e: ts.Expression): string | null {
-		return this.jsIteration(e) ?? (this.isAny(e) || this.isString(e) ? this.iteratorCode(e, false, notIterable(e)) : null);
+	patternIteration(this: Front & { iteratorCode(e: ts.Expression, called?: boolean, message?: string): string; isAny(n: ts.Node): boolean; isString(n: ts.Node): boolean; jsIteration(e: ts.Expression): string | null; typeOf(n: ts.Node): string }, e: ts.Expression): string | null {
+		return this.jsIteration(e) ?? (this.isAny(e) || this.isString(e) || /^JS(Set|Map)</.test(this.typeOf(e).replace(/[?!]$/, '')) ? this.iteratorCode(e, false, notIterable(e)) : null);
 	},
 
 	/**

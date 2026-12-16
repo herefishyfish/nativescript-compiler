@@ -422,3 +422,90 @@ export function run(x: number): Promise<any> {
 	const sw = translateSwift({ 'index.ts': src });
 	assert.ok(!sw.includes('if let __f = countdown'), `must not optional-bind non-optional callback:\n${sw}`);
 });
+
+test('Kotlin AndroidNativeAPI resolves ns:native/android/* global re-exports (NativeScript#11779)', () => {
+	const code = translateKotlin(
+		{
+			'/virtual-test-app/node_modules/@nativescript/types-android/lib/android/android-platform-37.d.ts': `
+declare module "ns:native/android/android.util" {
+  export class DisplayMetrics { widthPixels: number; heightPixels: number; density: number; }
+}
+declare module "ns:native/android/android.content.res" {
+  import * as ns_util from "ns:native/android/android.util";
+  export class Resources { getDisplayMetrics(): ns_util.DisplayMetrics; }
+}
+declare module "ns:native/android/android.view" {
+  import * as ns_res from "ns:native/android/android.content.res";
+  export class View { getResources(): ns_res.Resources; }
+}
+`,
+			'/virtual-test-app/node_modules/@nativescript/types-android/lib/android/android-platform-37.globals.d.ts': `
+declare namespace android.util {
+  const DisplayMetrics: typeof import("ns:native/android/android.util").DisplayMetrics;
+  type DisplayMetrics = import("ns:native/android/android.util").DisplayMetrics;
+}
+declare namespace android.content.res {
+  const Resources: typeof import("ns:native/android/android.content.res").Resources;
+  type Resources = import("ns:native/android/android.content.res").Resources;
+}
+declare namespace android.view {
+  const View: typeof import("ns:native/android/android.view").View;
+  type View = import("ns:native/android/android.view").View;
+}
+`,
+			'metrics.ts': `
+export function size(view: android.view.View): number {
+  const ViewCls = android.view.View;
+  void ViewCls;
+  const { widthPixels, heightPixels, density } = view.getResources().getDisplayMetrics();
+  return widthPixels + heightPixels + density;
+}
+`,
+		},
+		{ withCore: false, native: (t) => new AndroidNativeAPI(t, displayMetricsClasspath() as any) },
+	);
+	assert.ok(code.includes('view: android.view.View'), `expected native View parameter type:\n${code}`);
+	assert.ok(code.includes('val widthPixels: Double = __d_1.widthPixels.toDouble()'), `expected widthPixels.toDouble():\n${code}`);
+	assert.ok(!code.includes('jsGet('), `must resolve ns:native/android/* natively without jsGet fallback:\n${code}`);
+});
+
+test('Kotlin byKey optional chaining on nullable JSRecord emits ?.get(...) instead of [...]', () => {
+	const files = new Map([
+		[
+			'/virtual-form/form.ts',
+			`
+interface Control { touched: boolean; }
+class Form {
+  get formControls(): { [key: string]: Control } {
+    return {};
+  }
+  isTouched(): boolean {
+    return !!this.formControls?.birthDate.touched;
+  }
+}
+export function check(f: Form): boolean {
+  return f.isTouched();
+}
+`,
+		],
+	]);
+	const prog = createProgram(['/virtual-form/form.ts'], files, 'android', modulesDir, undefined, [], {}, { strict: false, strictNullChecks: false }, undefined, true);
+	const kt = new Translator(prog.checker, new Map(), prog.files, {
+		lenientApp: true,
+		properties: collectProperties(prog.checker, prog.files),
+	}).module(prog.files[0]).code;
+	assert.ok(kt.includes('this.formControls?.get("birthDate")'), `expected ?.get("birthDate") for optional-chained JSRecord property read:\n${kt}`);
+	assert.ok(!kt.includes('this.formControls["birthDate"]?.let'), `must not emit unguarded [] subscript on optional-chained JSRecord:\n${kt}`);
+});
+
+test('Swift Array.prototype.filter with 0-arg literal closure passes padded unused parameter', () => {
+	const sw = translateSwift({
+		'filter.ts': `
+export function empty(): number[] {
+  return [11].filter(function() {});
+}
+`,
+	});
+	assert.ok(sw.includes(')(__e)'), `expected 0-arg literal callback with 1 padded Swift param to be invoked with (__e):\n${sw}`);
+	assert.ok(!sw.includes(')()'), `must not invoke padded 1-param Swift closure with 0 args:\n${sw}`);
+});

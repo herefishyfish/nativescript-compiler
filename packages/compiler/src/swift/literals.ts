@@ -171,6 +171,7 @@ export const literalsMethods = {
 		}
 		const held = spelledType(name);
 		if (isKit(held, 'JSRecord')) {
+			if (e.properties.some(ts.isAccessor)) return this.fromAnyCode(this.dynamicObject(e), name);
 			const v = spell(held.args[0]);
 			if (e.properties.some(ts.isSpreadAssignment) || e.properties.length > 64) {
 				const r = this.fresh('__r');
@@ -182,8 +183,9 @@ export const literalsMethods = {
 					if (ts.isMethodDeclaration(p)) return `${r}.object[${ts.isComputedPropertyName(p.name) ? `${this.tryPrefix(p.name.expression)}${this.propertyKey(p.name.expression)}` : swiftString(literalKey(p.name, this.checker) ?? p.name.getText())}] = ${this.untypedMethod(p)}`;
 					throw this.error(p, 'this member in a dictionary literal');
 				});
-				const throws = this.throwsInfo.expr(e) || steps.some((x) => x.includes('try '));
-				return `{ () ${throws ? 'throws ' : ''}-> ${name} in let ${r} = ${name}(); ${steps.join('; ')}; return ${r} }()`;
+				const throws = this.throwsInfo.expr(e) || steps.some((x) => x.startsWith('try ') || /^__r_\d+(?:\.object)?\[try\s/.test(x) || /^__r_\d+(?:\.object)?\[[^\]]+\] = try\s/.test(x));
+				const iife = `{ () ${throws ? 'throws ' : ''}-> ${name} in let ${r} = ${name}(); ${steps.join('; ')}; return ${r} }()`;
+				return throws && !this.throwsInfo.expr(e) ? this.marks.tryCode(iife) : iife;
 			}
 			const entries = e.properties.map((p) => {
 				if (ts.isPropertyAssignment(p)) return `(${ts.isComputedPropertyName(p.name) ? this.propertyKey(p.name.expression) : swiftString(literalKey(p.name, this.checker) ?? p.name.getText())}, ${this.stored(p.initializer, p, v)})`;
@@ -567,7 +569,9 @@ export const literalsMethods = {
 					st = pair.find(ts.isSetAccessorDeclaration);
 				const get = g ? `get: { (__this: Any?) throws -> Any? in${this.withThis(g, '__this', true, () => this.functionBody(g, 'Any?', this.indent)).slice(1)}` : '';
 				const v = st && (st.parameters[0].name as ts.Identifier);
-				const set = st && v ? `set: { (__this: Any?, ${ident(v.text)}: Any?) throws -> Void in${this.withThis(st, '__this', true, () => this.functionBody(st, 'Void', this.indent)).slice(1)}` : '';
+				const vt = st && v ? this.paramType(st.parameters[0]) : 'Any?';
+				const setBody = st && v ? this.withThis(st, '__this', true, () => this.functionBody(st, 'Void', this.indent)).slice(1) : '';
+				const set = st && v ? (isUntyped(spelledType(vt)) ? `set: { (__this: Any?, ${ident(v.text)}: Any?) throws -> Void in${setBody}` : `set: { (__this: Any?, __v: Any?) throws -> Void in let ${ident(v.text)}: ${vt} = ${this.presentFromAny('__v', vt, true, true)};${setBody}`) : '';
 				// A configurable property of an object being made: defining it cannot fail.
 				return [`_ = try? ${o}.defineProperty(${key(p.name)}, JSPropertyDescriptor(${[get, set, 'enumerable: true', 'configurable: true'].filter(Boolean).join(', ')}))`];
 			}

@@ -40,8 +40,8 @@ export const declarationsMethods = {
 				if (sym) this.undefinedVars.set(sym, optionalType(t));
 				return `${i}var ${name}: ${optionalType(t)} = nil`;
 			}
-			// Swift cannot always see that every path assigns a value TypeScript left undeclared (a switch without a default).
-			if (!d.initializer) return `${i}var ${name}: ${lowered || t.endsWith('?') || this.zero(t) === null ? this.deferred(t) : t}`;
+			// Swift cannot always see that every path assigns a value TypeScript left undeclared (a switch without a default, or `let x!: T`).
+			if (!d.initializer) return `${i}var ${name}: ${lowered || !!d.exclamationToken || t.endsWith('?') || this.zero(t) === null ? this.deferred(t) : t}`;
 			const initBare = ts.skipOuterExpressions(d.initializer);
 			if (!d.type && (ts.isArrowFunction(initBare) || ts.isFunctionExpression(initBare)) && isFunctionType(t)) {
 				const ct = this.closureType(initBare);
@@ -335,7 +335,7 @@ export const declarationsMethods = {
 				const firstKey = firstProp && (ts.isIdentifier(firstProp) || ts.isStringLiteral(firstProp)) ? swiftString(firstProp.text) : 'nil';
 				const rawEl = /^JSArray<Any\?>[?!]?$/.test(_type) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k);
 				read = this.marks.ownTried(`${RT.jsDestructured}(${rawEl}, ${firstKey})`);
-			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (/^JSArray<.*\?>[?!]?$/.test(_type) || (meets !== 'element' && isOptional(this.partType(name, el, k, source, _type) ?? '')) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
+			} else read = arrayValue && ts.isIdentifier(el.name) && meets !== 'element' && (!el.initializer || /[?!]$/.test(this.typeOf(el.name))) ? this.undefinedAs(this.marks.elementOf(value, k), this.typeOf(el.name)) : arrayValue && el.initializer ? (meets !== 'element' && (/^JSArray<.*\?>[?!]?$/.test(_type) || isOptional(this.partType(name, el, k, source, _type) ?? '')) ? this.marks.orNil(this.marks.elementOf(value, k)) : this.marks.elementOf(value, k)) : `${value}[${k}]`;
 			let initTarget: string | undefined;
 			if (el.initializer && meets !== 'never') {
 				const target = meets === 'keyed' ? 'Any?' : ts.isIdentifier(el.name) ? this.typeOf(el.name) : (this.partType(name, el, k, source, _type) ?? this.typeOf(el.name));

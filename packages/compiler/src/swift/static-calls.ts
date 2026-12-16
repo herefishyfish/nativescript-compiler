@@ -72,10 +72,18 @@ export const staticCallsMethods = {
 					if (!ts.isObjectLiteralExpression(d)) this.checkFieldDefinition(arg(0), undefined, d);
 					else for (const p of d.properties) this.checkFieldDefinition(arg(0), ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name) ? p.name : undefined, ts.isPropertyAssignment(p) ? p.initializer : p);
 				}
-				if (method === 'defineProperties' && ts.isObjectLiteralExpression(arg(1))) return this.defineProperties(arg(0), arg(1) as ts.ObjectLiteralExpression);
+				if (method === 'defineProperties') {
+					if (ts.isObjectLiteralExpression(arg(1))) return this.defineProperties(arg(0), arg(1) as ts.ObjectLiteralExpression);
+					const code = `${RT.jsDefineProperties}(${this.restArgument(e, arg(0), 'Any?')}, ${this.coerce(arg(1), 'Any?')})`;
+					return isUntyped(spelledType(T())) || statementLevel(e) ? code : this.fromAnyCode(code, T(), true);
+				}
 				// The overload by result: `Partial<Record<K, T[]>>` holds optional groups.
 				if (method === 'groupBy') return /^JSRecord<.*>$/.test(T()) ? `(${RT.jsObjectGroupBy}(${this.iterable(arg(0))}, ${this.fn(arg(1))}) as ${T()})` : this.fromAnyCode(`${RT.jsObjectGroupBy}(${this.iterable(arg(0))}, ${this.fn(arg(1))}) as JSRecord<Any?>`, T(), true);
-				if (method === 'create' && e.arguments.length === 1) return `${RT.jsObjectCreate}(${this.restArgument(e, e.arguments[0], 'Any?')})`;
+				if (method === 'create' && (e.arguments.length === 1 || e.arguments.length === 2)) {
+					return e.arguments.length === 1
+						? `${RT.jsObjectCreate}(${this.restArgument(e, e.arguments[0], 'Any?')})`
+						: `${RT.jsObjectCreate}(${this.restArgument(e, e.arguments[0], 'Any?')}, ${this.restArgument(e, e.arguments[1], 'Any?')})`;
+				}
 				if (method === 'defineProperty') {
 					const d = arg(2);
 					this.checkFieldDefinition(arg(0), arg(1), d);

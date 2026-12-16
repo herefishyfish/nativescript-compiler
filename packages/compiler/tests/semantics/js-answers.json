@@ -1,5 +1,5 @@
 {
-	"node": "v26.10.0",
+	"node": "v26.14.0",
 	"answers": {
 		"Math.abs": {
 			"length": 1,
@@ -254,7 +254,7 @@
 		"Object.create": {
 			"length": 2,
 			"result": "object",
-			"throws": false
+			"throws": true
 		},
 		"Object.defineProperties": {
 			"length": 2,
@@ -283,6 +283,11 @@
 		},
 		"Object.getOwnPropertyDescriptor": {
 			"length": 2,
+			"result": "object",
+			"throws": true
+		},
+		"Object.getOwnPropertyDescriptors": {
+			"length": 1,
 			"result": "object",
 			"throws": true
 		},
@@ -350,6 +355,41 @@
 			"length": 1,
 			"result": "object",
 			"throws": false
+		},
+		"Reflect.deleteProperty": {
+			"length": 2,
+			"result": "boolean",
+			"throws": true
+		},
+		"Reflect.get": {
+			"length": 2,
+			"result": "number",
+			"throws": true
+		},
+		"Reflect.getOwnPropertyDescriptor": {
+			"length": 2,
+			"result": "object",
+			"throws": true
+		},
+		"Reflect.getPrototypeOf": {
+			"length": 1,
+			"result": "object",
+			"throws": true
+		},
+		"Reflect.has": {
+			"length": 2,
+			"result": "boolean",
+			"throws": true
+		},
+		"Reflect.isExtensible": {
+			"length": 1,
+			"result": "boolean",
+			"throws": true
+		},
+		"Reflect.ownKeys": {
+			"length": 1,
+			"result": "object",
+			"throws": true
 		},
 		"Number.isFinite": {
 			"length": 1,

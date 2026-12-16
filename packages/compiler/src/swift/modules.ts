@@ -125,7 +125,8 @@ export const modulesMethods = {
 				// A function the kit implements in its place (core calling an npm package): references call the kit's.
 				if (ts.isFunctionDeclaration(st) && st.name && this.library?.counterpart?.(sf.fileName, st.name.text) && !this.functionCounterpart(st)) continue;
 				if (ts.isFunctionDeclaration(st)) {
-					if (st.name && st.body && !isMemoizeDecoratorFn(st)) member([...this.docLines(st, ''), this.memberFunc(st, ident(library ? st.name.text : this.topName(st, st.name.text)), library ? 'static ' : '')].join('\n'));
+					const fnName = st.name?.text ?? this.topNames().get(st);
+					if (fnName && st.body && !isMemoizeDecoratorFn(st)) member([...this.docLines(st, ''), this.memberFunc(st, ident(library ? fnName : this.topName(st, fnName)), library ? 'static ' : '')].join('\n'));
 					continue;
 				}
 				if (ts.isClassDeclaration(st)) {

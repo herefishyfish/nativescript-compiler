@@ -4,12 +4,13 @@ import { LIB_FUNCTION_VALUES } from './library.ts';
 import { ident, identPath, scriptLength, swiftString, RT, SWIFT_NATIVE_TYPES } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { runtimeTypeName, isArguments, canReadArguments, objectMethod } from '../semantics/lang.ts';
-import { boundNames, hasModifier, isAppDeclarationFile, isBuildFlagGlobal, isLibDeclaration, isWriteTarget, declaresThis } from '../semantics/ast.ts';
+import { hasModifier, isAppDeclarationFile, isBuildFlagGlobal, isLibDeclaration, isWriteTarget, declaresThis } from '../semantics/ast.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
-import { clashingFunctionObjectTypes, declarationsNamedWith, keptDeclaration, moduleSuffixedName, namedObjectType, recordTopDecl } from '../semantics/top-names.ts';
+import { clashingFunctionObjectTypes, collectNamespaceTypes, collectTopDecls, declarationsNamedWith, keptDeclaration, moduleSuffixedName, recordNamespaceClasses } from '../semantics/top-names.ts';
 import { moduleOfDeclaration, nativeTable, swiftTypeNames } from './native/sdk.ts';
 import { isLibGlobal } from '../semantics/globals.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
+import { dynamicEmptySubclass } from '../semantics/classes.ts';
 import { isAmbientJavaDeclaration } from './types.ts';
 
 export const namesMethods = {
@@ -20,16 +21,7 @@ export const namesMethods = {
 		if (parse) return parse.code;
 		// A function declaring `this`, as a value: a method value calling it with the receiver it is given.
 		const thisFn = this.thisFunction(e);
-		if (thisFn) {
-			const declared = declaresThis(thisFn);
-			const params = declared ? thisFn.parameters.slice(1) : [...thisFn.parameters];
-			const args = this.readsArguments(thisFn) ? ['JSArray<Any?>(__a)'] : params.map((p, k) => this.fromAnyCode(`${RT.jsArg}(__a, ${k})`, this.paramType(p), true));
-			const self = declared ? this.paramType(thisFn.parameters[0]) : 'Any?';
-			const call = this.marks.tryIf(this.throwsInfo.fn(thisFn), `${this.refName(e)}(${[isUntyped(spelledType(self)) ? '__this' : this.fromAnyCode('__this', self, true), ...args].join(', ')})`);
-			const ret = this.returnTypeOf(thisFn);
-			const method = `{ (__this: Any?, __a: [Any?]) throws -> Any? in ${ret === 'Void' ? `${call}; return nil` : `return ${this.convert(call, ret, 'Any?')}`} }`;
-			return this.library ? `(${method} as JSMethod)` : `${RT.jsMethodFunction}(${swiftString(thisFn.name!.text)}, ${scriptLength(thisFn)}, ${method})`;
-		}
+		if (thisFn) return this.thisFunctionLocals.get(thisFn) ?? this.thisFunctionValue(thisFn, this.refName(e));
 		if (isArguments(e, this.checker)) {
 			if (!canReadArguments(e, (fn) => this.readsArguments(fn), !!this.library)) throw this.error(e, '`arguments` of a function expression', 'function-arguments');
 			return '__arguments';
@@ -81,8 +73,9 @@ export const namesMethods = {
 			if (nativeFn) return nativeFn;
 			return 'jsGlobalThis[jsKey: ' + swiftString(name) + ']';
 		}
-		// `Object` as a value, not the receiver of a call the translation knows (`(<any>Object).entries(o)`): its functions as script has them.
+		// `Object` / `Function` as values, not the receiver of a call the translation knows (`(<any>Object).entries(o)`, `const F = Function`): the runtime's.
 		if (name === 'Object' && isLibDeclaration(libDecl) && !(ts.isPropertyAccessExpression(e.parent) && e.parent.expression === e)) return 'jsObjectBuiltin';
+		if (name === 'Function' && isLibDeclaration(libDecl) && !(ts.isPropertyAccessExpression(e.parent) && e.parent.expression === e)) return 'jsFunctionConstructor';
 		if (name === 'parseFloat' && isLibDeclaration(libDecl) && !(ts.isCallExpression(e.parent) && e.parent.expression === e)) return RT.jsParseFloat;
 		if (name === 'decodeURIComponent' && isLibDeclaration(libDecl) && !(ts.isCallExpression(e.parent) && e.parent.expression === e)) return 'jsDecodeURIComponent';
 		if (name === 'encodeURIComponent' && isLibDeclaration(libDecl) && !(ts.isCallExpression(e.parent) && e.parent.expression === e)) return 'jsEncodeURIComponent';
@@ -107,6 +100,7 @@ export const namesMethods = {
 		if (sym && sym.flags & ts.SymbolFlags.Class && !(ts.isPropertyAccessExpression(p) && p.expression === e) && !(ts.isNewExpression(p) && p.expression === e) && !(ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && p.right === e) && !ts.isHeritageClause(p.parent ?? p)) {
 			// A component as a value (`dialog.open(Sheet)`): what creating and rendering it gives.
 			const decl = sym.valueDeclaration;
+			if (decl && ts.isClassDeclaration(decl) && dynamicEmptySubclass(decl, this.checker)) return ident(e.text);
 			const component = decl && ts.isClassDeclaration(decl) && this.framework.componentClass(decl, true) ? this.framework.hooks.componentAsValue?.(this, decl, ident(this.declaredName(e))) : undefined;
 			if (component !== undefined) return component;
 			const name = (!this.library && decl && isCoreDeclaration(decl) && this.core.kitTypeName(sym.name)) || identPath(this.declaredName(e));
@@ -141,6 +135,18 @@ export const namesMethods = {
 		}
 		const declared = this.declaredFunctionRead(e);
 		return this.narrowed(e, declared ? this.declaredValue(qualified, declared) : qualified);
+	},
+
+	/** A function declaration reading `this`, wrapped as a callable/constructible JS method value. */
+	thisFunctionValue(this: Translator, thisFn: ts.FunctionDeclaration, ref: string): string {
+		const declared = declaresThis(thisFn);
+		const params = declared ? thisFn.parameters.slice(1) : [...thisFn.parameters];
+		const args = this.readsArguments(thisFn) ? ['JSArray<Any?>(__a)'] : params.map((p, k) => this.fromAnyCode(`${RT.jsArg}(__a, ${k})`, this.paramType(p), true));
+		const self = declared ? this.paramType(thisFn.parameters[0]) : 'Any?';
+		const call = this.marks.tryIf(this.throwsInfo.fn(thisFn), `${ref}(${[isUntyped(spelledType(self)) ? '__this' : this.fromAnyCode('__this', self, true), ...args].join(', ')})`);
+		const ret = this.returnTypeOf(thisFn);
+		const method = `{ (__this: Any?, __a: [Any?]) throws -> Any? in ${ret === 'Void' ? `${call}; return nil` : `return ${this.convert(call, ret, 'Any?')}`} }`;
+		return this.library ? `(${method} as JSMethod)` : `${RT.jsMethodFunction}(${swiftString(thisFn.name!.text)}, ${scriptLength(thisFn)}, ${method})`;
 	},
 
 	/** A name imported from a module a compiled app has no use for (library mode): a value whose use throws. */
@@ -224,27 +230,15 @@ export const namesMethods = {
 	 */
 	topNames(this: Translator): Map<ts.Node, string> {
 		if (this.renamedTop) return this.renamedTop;
-		const byName = new Map<string, { decl: ts.Node; file: ts.SourceFile }[]>();
-		const sameFileTypes: { name: string; decl: ts.Node; file: ts.SourceFile }[] = [];
-		for (const sf of this.sourceFiles) {
-			if (sf.isDeclarationFile) continue;
-			const add = (name: string, decl: ts.Node) => recordTopDecl(byName, sameFileTypes, name, decl, sf);
-			const library = !!this.library?.moduleName(sf.fileName);
-			for (const st of sf.statements) {
-				if ((ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && st.name) add(st.name.text, st);
-				if (ts.isModuleDeclaration(st) && ts.isIdentifier(st.name) && !hasModifier(st, ts.SyntaxKind.DeclareKeyword)) add(st.name.text, st);
-				// An object type is a Swift type of its name (a class in library mode, else a protocol or object class), so it shares the
-				// namespace with the classes (sqlite's `SQLiteDatabase` interface in its common file, the class in its iOS one).
-				if (library ? ts.isInterfaceDeclaration(st) || (ts.isTypeAliasDeclaration(st) && ts.isTypeLiteralNode(st.type)) : namedObjectType(st, this.checker)) add((st as ts.InterfaceDeclaration | ts.TypeAliasDeclaration).name.text, st);
-				if (library) continue;
-				if (ts.isFunctionDeclaration(st) && st.name) add(st.name.text, st);
-				if (ts.isVariableStatement(st) && !hasModifier(st, ts.SyntaxKind.DeclareKeyword)) for (const d of st.declarationList.declarations) for (const n of boundNames(d.name)) add(n.text, n.parent);
-			}
-		}
+		const { byName, sameFileTypes } = collectTopDecls(this.sourceFiles, this.checker, (sf) => !!this.library?.moduleName(sf.fileName));
 		this.renamedTop = new Map();
 		for (const name of byName.keys()) this.topTaken.add(name);
 		for (const x of sameFileTypes) this.renamedTop.set(x.decl, this.uniqueTopName(`${x.name}Interface`, x.file.fileName));
 		for (const [name, list] of byName) {
+			if (name === '__default') {
+				for (const x of list) this.renamedTop.set(x.decl, this.uniqueTopName('__default', x.file.fileName));
+				continue;
+			}
 			// A plugin's or the app's type named as a NativeScriptKit type takes its module's name too: a class (one extending core's
 			// `Observable`), and outside the kit a namespace, enum, interface or object type (ui-chart's `Utils`), since a declaration
 			// of the app's module hides the kit's of its name from every file of the app.
@@ -263,30 +257,15 @@ export const namesMethods = {
 			for (const x of list) {
 				if (x === keep) continue;
 				const renamed = this.uniqueTopName(name, x.file.fileName);
-				for (const d of declarationsNamedWith(x.decl, x.file, name, this.checker)) this.renamedTop.set(d, renamed);
+				for (const d of declarationsNamedWith(x.decl, x.file, x.rawName ?? name, this.checker)) this.renamedTop.set(d, renamed);
 			}
 		}
 		// A class a namespace declares is the namespace's nested class.
-		const nested = (md: ts.ModuleDeclaration) => {
-			if (!md.body || !ts.isModuleBlock(md.body)) return;
-			for (const st of md.body.statements) {
-				if (ts.isClassDeclaration(st) && st.name) this.renamedTop!.set(st, `${this.namespacePath(md)}.${st.name.text}`);
-				if (ts.isModuleDeclaration(st)) nested(st);
-			}
-		};
-		for (const sf of this.sourceFiles) if (!sf.isDeclarationFile) for (const st of sf.statements) if (ts.isModuleDeclaration(st)) nested(st);
+		recordNamespaceClasses(this.sourceFiles, (md) => this.namespacePath(md), this.renamedTop);
 		// A namespace's interface is a class of the module's (see `namespaceDecl`): where another declaration of the module, another
 		// namespace's interface or the kit has its name, it takes its namespace's.
 		if (!this.library) {
-			const hoisted = new Map<string, { decl: ts.Node; ns: ts.ModuleDeclaration }[]>();
-			const collect = (md: ts.ModuleDeclaration) => {
-				if (!md.body || !ts.isModuleBlock(md.body) || hasModifier(md, ts.SyntaxKind.DeclareKeyword)) return;
-				for (const st of md.body.statements) {
-					if (ts.isInterfaceDeclaration(st) || (ts.isTypeAliasDeclaration(st) && ts.isTypeLiteralNode(st.type))) hoisted.set(st.name.text, [...(hoisted.get(st.name.text) ?? []), { decl: st, ns: md }]);
-					if (ts.isModuleDeclaration(st)) collect(st);
-				}
-			};
-			for (const sf of this.sourceFiles) if (!sf.isDeclarationFile) for (const st of sf.statements) if (ts.isModuleDeclaration(st)) collect(st);
+			const hoisted = collectNamespaceTypes(this.sourceFiles);
 			for (const [name, list] of hoisted) {
 				if (!byName.has(name) && list.length < 2 && !this.core.has(name) && !this.swiftTypeClash(name)) continue;
 				for (const x of list) this.renamedTop.set(x.decl, `${name}__${(this.namespacePath(x.ns) ?? '').replace(/\./g, '_')}`);

@@ -18,6 +18,7 @@ public func jsDelete(_ object: Any?, _ key: String) throws -> Bool {
     case let o as JSObject:
         if !o.delete(key) { throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Object>")) }
         return true
+    case let r as JSRecordWrapper: return try jsDelete(r.jsRecordObject, key)
     case let d as JSDynamic where jsRestriction(d) >= 2 && d.jsKeys.contains(key):
         throw JSException(JSTypeError("Cannot delete property '\(key)' of #<Object>"))
     case let d as JSDeletable: return d.jsDeleteOwn(key)
@@ -231,6 +232,7 @@ public func jsDefineProperty(_ object: Any?, _ key: String, _ descriptor: Any?) 
     case let cls as AnyClass:
         if case .some(let v) = d.value { JSPrototypes.declareStatics(cls, [(key, { v })]) }
     case let o as JSObject: try o.defineProperty(key, d)
+    case let r as JSRecordWrapper: try r.jsRecordObject.defineProperty(key, d)
     case let definable as JSDefinable where definable.jsDefinable(key):
         let own = jsSideProperties(definable, create: true)!
         // A declared field is an own property already; an accessor's key becomes one only now.
@@ -243,6 +245,7 @@ public func jsDefineProperty(_ object: Any?, _ key: String, _ descriptor: Any?) 
         if made, let ordered = expando as? JSKeyOrdered, ordered.jsOrder != nil, !jsIsSymbolKey(key) { ordered.jsKeyMade(key) }
         if made, let record = expando as? JSKeysMade, record.jsMade != nil, !jsIsSymbolKey(key) { jsMadeAgain(&record.jsMade, key) }
     case let function as JSFunctionObject: try function.defineOwn(key, d)
+    case let error as JSError: try error.defineOwn(key, d)
     case let dynamic as JSDynamic:
         // A field the class declares is a Swift stored property: it can take a value, not become an accessor.
         if d.get != nil || d.set != nil { throw JSException(JSTypeError("Cannot define an accessor on a typed object: \(key)")) }
@@ -310,8 +313,10 @@ public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
     switch jsFlat(object) {
     case is AnyClass: return nil
     case let o as JSObject: return o.descriptor(key)
+    case let r as JSRecordWrapper: return r.jsRecordObject.descriptor(key)
     case let expando as JSExpando where expando.jsExpando?.has(key) == true: return expando.jsExpando!.descriptor(key)
     case let function as JSFunctionObject: return function.ownDescriptor(key)
+    case let error as JSError where error.hasOwnProp(key): return error.ownDescriptor(key)
     case let array as JSArrayProtocol where key != "length" && jsArrayIndex(key) == nil: return jsSideProperties(array, create: false)?.descriptor(key)
     case let definable as JSDefinable where jsSideProperties(definable, create: false)?.has(key) == true:
         return jsSideProperties(definable, create: false)!.descriptor(key)
@@ -327,10 +332,71 @@ public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
 public func jsOwnPropertyNames(_ value: Any?) -> JSArray<String> {
     switch jsFlat(value) {
     case let o as JSObject: return JSArray(o.ownPropertyNames)
+    case let r as JSRecordWrapper: return JSArray(r.jsRecordObject.ownPropertyNames)
     case let array as JSArrayProtocol: return JSArray((0..<array.jsLength).filter(array.jsHasElement).map { String($0) } + ["length"] + (jsSideProperties(array, create: false)?.ownPropertyNames ?? []))
     case let string as String: return JSArray((0..<string.utf16.count).map { String($0) } + ["length"])
     default: return JSArray(jsKeysOf(value))
     }
+}
+
+/// `Object.defineProperties(target, descriptors)`: defines every enumerable own string and symbol property descriptor.
+@discardableResult
+public func jsDefineProperties(_ target: Any?, _ descriptors: Any?) throws -> Any? {
+    for key in jsKeysOf(descriptors) {
+        _ = try jsDefineProperty(target, key, try jsGet(descriptors, key))
+    }
+    for sym in jsOwnPropertySymbols(descriptors).storage {
+        let desc = jsOwnPropertyDescriptor(descriptors, sym.key) as? JSObject
+        if ((try desc?.get("enumerable")) as? Bool) ?? true {
+            _ = try jsDefineProperty(target, sym.key, try jsGet(descriptors, sym.key))
+        }
+    }
+    return target
+}
+
+/// `Object.getOwnPropertyDescriptors(value)`.
+public func jsOwnPropertyDescriptors(_ value: Any?) throws -> JSObject {
+    let flat = jsFlat(value)
+    guard let v = flat, !(v is JSNull) else {
+        throw JSException(JSTypeError("Cannot convert undefined or null to object"))
+    }
+    let out = JSObject()
+    for name in jsOwnPropertyNames(v).storage {
+        if let desc = jsOwnPropertyDescriptor(v, name) { try out.put(name, desc) }
+    }
+    for sym in jsOwnPropertySymbols(v).storage {
+        if let desc = jsOwnPropertyDescriptor(v, sym.key) { try out.put(sym.key, desc) }
+    }
+    return out
+}
+
+/// `Reflect.ownKeys(target)`.
+public func jsOwnKeys(_ value: Any?) throws -> JSArray<Any?> {
+    let flat = jsFlat(value)
+    guard let v = flat, !(v is JSNull), jsIsObject(v) || jsIsFunction(v) else {
+        throw JSException(JSTypeError("Reflect.ownKeys called on non-object"))
+    }
+    var out: [Any?] = jsOwnPropertyNames(v).storage.map { $0 as Any? }
+    for sym in jsOwnPropertySymbols(v).storage { out.append(sym) }
+    return JSArray(out)
+}
+
+/// `Reflect.has(target, key)`.
+public func jsReflectHas(_ target: Any?, _ key: String) throws -> Bool {
+    let flat = jsFlat(target)
+    guard let v = flat, !(v is JSNull), jsIsObject(v) || jsIsFunction(v) else {
+        throw JSException(JSTypeError("Reflect.has called on non-object"))
+    }
+    return jsHasKey(v, key)
+}
+
+/// `Reflect.deleteProperty(target, key)`.
+public func jsReflectDelete(_ target: Any?, _ key: String) throws -> Bool {
+    let flat = jsFlat(target)
+    guard let v = flat, !(v is JSNull), jsIsObject(v) || jsIsFunction(v) else {
+        throw JSException(JSTypeError("Reflect.deleteProperty called on non-object"))
+    }
+    return (try? jsDelete(v, key)) ?? false
 }
 
 private var jsRestricted: [ObjectIdentifier: JSRestriction] = [:]

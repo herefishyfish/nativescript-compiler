@@ -7,7 +7,7 @@ import { intlConstructor } from '../semantics/lang.ts';
 import { isKit, isUntyped, parseNativeType, spelledType } from '../semantics/types.ts';
 import { hasModifier, mapSourceEntryTypes } from '../semantics/ast.ts';
 import { isPromiseType } from '../semantics/spelled.ts';
-import { constClassExpr, constructorOf, newClassExprCaptures, spellInstantiatedCollection } from '../semantics/classes.ts';
+import { constClassExpr, constructorOf, dynamicEmptySubclass, newClassExprCaptures, spellInstantiatedCollection } from '../semantics/classes.ts';
 import { resolveWorkerScript } from '../semantics/worker-state.ts';
 
 export const constructionMethods = {
@@ -148,7 +148,7 @@ export const constructionMethods = {
 
 	newExprRest(this: Translator, e: ts.NewExpression, t: string, callee: ts.Expression, name: string): string {
 		// `new Trace.Writer()`: a namespace's class.
-		if (ts.isPropertyAccessExpression(callee) && this.namespaceMember(callee)) return `${t}(${this.args(e).join(', ')})`;
+		if (ts.isPropertyAccessExpression(callee) && this.namespaceMember(callee) && !isUntyped(spelledType(t))) return `${t}(${this.args(e).join(', ')})`;
 		if (!this.library && this.constructsHeldClass(e)) {
 			const code = `${RT.jsNew}(${this.coerce(callee, 'Any?')}${this.untypedArgs(e)})`;
 			return isUntyped(spelledType(t)) ? code : this.fromAnyCode(code, t);
@@ -158,7 +158,7 @@ export const constructionMethods = {
 			if (hooked !== undefined) return hooked;
 			this.refuseFunctionNew(e);
 			const decl = this.checker.getTypeAtLocation(callee).getSymbol()?.valueDeclaration;
-			if (decl && ts.isClassLike(decl) && !decl.getSourceFile().isDeclarationFile) return `${isUntyped(spelledType(t)) && ts.isClassDeclaration(decl) ? this.className(decl) : t}(${this.args(e).join(', ')})`;
+			if (decl && ts.isClassLike(decl) && !decl.getSourceFile().isDeclarationFile && !(ts.isClassDeclaration(decl) && dynamicEmptySubclass(decl, this.checker))) return `${isUntyped(spelledType(t)) && ts.isClassDeclaration(decl) ? this.className(decl) : t}(${this.args(e).join(', ')})`;
 			// Library mode: a variable holding a class (`new ListViewAdapterClass(this)`): the class its instances have, else the one it holds when this runs.
 			const held = this.resolve(callee)?.valueDeclaration;
 			if (this.library && held && ts.isVariableDeclaration(held) && !held.getSourceFile().isDeclarationFile) {

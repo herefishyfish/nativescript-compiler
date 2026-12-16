@@ -2,17 +2,18 @@
 import ts from 'typescript';
 import { DESCRIPTORS } from './library.ts';
 import { WEB_DICTIONARIES, webClassName } from '../semantics/globals.ts';
-import { SPELLING, spell, functionParts, heldType, isFunctionLiteral, isFunctionType, isMethodValue, isOptional, nullishType, optionalElementsType, optionalType, returningAny, swiftString, RT } from './syntax.ts';
+import { SPELLING, spell, functionParts, heldType, identPath, isFunctionLiteral, isFunctionType, isMethodValue, isOptional, nullishType, optionalElementsType, optionalType, returningAny, swiftString, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { literalOverArray, membersOverTypeParameter, readByKey, definedField, untypedResultBinding, untypedResultField } from '../semantics/shapes.ts';
-import { ambientAddedMemberOf, ambientBase, augmentedPropertyRead, evolvingArrayRead, evolvingArrayType, isAmbientClass, isRegExpProtocol, mergedInterfaceMemberOf, methodValues, statementLevel, tokenClassBase, undeclaredReadOf, isArguments, nullableTypeNode, untypedSetNativeParam } from '../semantics/lang.ts';
+import { ambientAddedMemberOf, ambientBase, augmentedPropertyRead, untypedRuntimeParam, evolvingArrayRead, evolvingArrayType, isAmbientClass, isRegExpProtocol, mergedInterfaceMemberOf, methodValues, statementLevel, tokenClassBase, undeclaredReadOf, isArguments, nullableTypeNode, untypedSetNativeParam } from '../semantics/lang.ts';
 import { isGivenNullSignalValue, nullishSignalType } from '../semantics/signals.ts';
 import { hasModifier, isLibDeclaration, isSymbolIterator, isWriteTarget, implementationOf, declaresThis, parameterDeclOf } from '../semantics/ast.ts';
+import { IOS_NATIVE_DECL_RE } from '../semantics/throws.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
 import { isMultiArityCallable, outerTypeParameterOfFunctionType, renamedTypeOf, typeDeclOf } from '../semantics/top-names.ts';
 import { allDynamicShapes, coreTypeKind, eraseSignatureTypeParams, eventDataTypeLiteral, hasMappedIntersection, isCallableWithProperties, isJsDocConstructorFunction, isKit, isLibObjectType, isUntyped, libraryNativeType, libraryType, mappedOrErasedType, nonNullableInner, nonOptionalSpelling, parseNativeType, spelledType, valueModuleKind } from '../semantics/types.ts';
 import { keepsIdentity } from '../semantics/conversion.ts';
-import { extendedClass, isEventData } from '../semantics/classes.ts';
+import { dynamicEmptySubclass, extendedClass, isEventData } from '../semantics/classes.ts';
 import { otherPlatformTypings } from '../semantics/platform-globals.ts';
 
 const STRICT_JAVA_ROOTS = new Set(['android', 'androidx', 'java', 'javax', 'kotlin', 'kotlinx']);
@@ -50,6 +51,7 @@ export const typesMethods = {
 		const file = decl?.getSourceFile().fileName;
 		if (!file || !this.pluginFiles.has(file)) return false;
 		if (ts.isClassDeclaration(decl!) && this.isComponentClass(decl)) return true;
+		if (ts.isClassDeclaration(decl!) && this.reach && !this.reach.keeps(decl)) return true;
 		if (!this.compiledFiles || this.compiledFiles.has(file)) return false;
 		// An interface extending a class (`MenuView extends View`) is that class.
 		return !(t.isClassOrInterface() && t.symbol.flags & ts.SymbolFlags.Interface && this.checker.getBaseTypes(t as ts.InterfaceType).some((b) => b.symbol?.flags & ts.SymbolFlags.Class));
@@ -153,6 +155,7 @@ export const typesMethods = {
 		}
 		// A component class as a value (`typeof SheetComponent`) is what creating and rendering it gives.
 		const classDecl = sym?.valueDeclaration;
+		if (classDecl && ts.isClassDeclaration(classDecl) && dynamicEmptySubclass(classDecl, this.checker)) return 'Any?';
 		if (classDecl && ts.isClassDeclaration(classDecl) && t.getConstructSignatures().length && this.framework.componentClass(classDecl, true)) return this.framework.hooks.componentValueType!;
 		// An Android type in an iOS build names a value only Android code holds: here it is always undefined.
 		if (sym?.declarations?.[0] && otherPlatformTypings(this.ledger).test(sym.declarations[0].getSourceFile().fileName)) return 'Any?';
@@ -249,7 +252,7 @@ export const typesMethods = {
 							const et = this.type(u, where);
 							return et === 'Never' ? 'Any?' : isFunctionType(et) ? `@escaping ${et}` : et;
 						});
-						if (elems.length) return elems;
+						if (elems.length || !((rawType as ts.TypeReference).target as ts.TupleType).hasRestElement) return elems;
 					}
 					const plain = this.type(rawType, where);
 					if (p.valueDeclaration && ts.isParameter(p.valueDeclaration) && p.valueDeclaration.dotDotDotToken && isUntyped(spelledType(plain))) return ['JSArray<Any?>'];
@@ -300,18 +303,19 @@ export const typesMethods = {
 		if (tokenBase) return tokenBase === 'any' ? 'Any?' : this.type(c.getTypeAtLocation(tokenBase), where);
 		if (isJsDocConstructorFunction(sym, this.facts.sourceFileSet())) return 'Any?';
 		// `typeof Cls`: the class itself.
-		if (!this.ledger.appClassValuesUntyped && sym && sym.flags & ts.SymbolFlags.Class && t.getConstructSignatures().length && classDecl && !classDecl.getSourceFile().isDeclarationFile) return `${ts.isClassExpression(classDecl) ? this.classExprs.name(classDecl) : (this.topNames().get(classDecl) ?? (classDecl as ts.ClassDeclaration).name?.text ?? name)}.Type`;
+		if (!this.ledger.appClassValuesUntyped && sym && sym.flags & ts.SymbolFlags.Class && t.getConstructSignatures().length && classDecl && !classDecl.getSourceFile().isDeclarationFile) return `${ts.isClassExpression(classDecl) ? this.classExprs.name(classDecl) : identPath(this.topNames().get(classDecl) ?? (classDecl as ts.ClassDeclaration).name?.text ?? name ?? '')}.Type`;
 		if (classDecl && ts.isClassExpression(classDecl) && !classDecl.getSourceFile().isDeclarationFile) return `${this.classExprs.name(classDecl)}${this.classTypeArguments(t, classDecl, where)}`;
 		const renamed = renamedTypeOf(sym, this.topNames());
 		if (renamed) {
 			if (sym?.declarations?.some((d) => !d.getSourceFile().isDeclarationFile)) this.used.add(renamed.name);
-			return `${renamed.name}${this.classTypeArguments(t, classDecl, where)}`;
+			const outName = classDecl && ts.isClassDeclaration(classDecl) && !classDecl.getSourceFile().isDeclarationFile ? this.className(classDecl) : renamed.name;
+			return `${outName}${this.classTypeArguments(t, classDecl, where)}`;
 		}
 		// A mixin's class is the core class it is applied to.
 		const mixin = this.mixinOf(sym);
 		if (mixin) return mixin;
 		if (name && !name.startsWith('__') && this.inNativeClassBody && this.appModule && sym?.flags! & ts.SymbolFlags.Class && !isCoreDeclaration(sym?.declarations?.[0]) && sym?.declarations?.some((d) => !d.getSourceFile().isDeclarationFile)) {
-			return `${this.appModule}.${(typeDeclOf(sym) && this.topNames().get(typeDeclOf(sym)!)) ?? name}`;
+			return `${this.appModule}.${identPath((typeDeclOf(sym) && this.topNames().get(typeDeclOf(sym)!)) ?? name)}`;
 		}
 		if (name && !name.startsWith('__') && sym && sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface | ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Enum)) {
 			// An interface only a declaration file has (the DOM's `MediaQueryListEvent`, `AddEventListenerOptions`, `Document`, lib's `Math`/`JSON`, core's `AddChildFromBuilder` in library mode) has no Swift type.
@@ -324,7 +328,8 @@ export const typesMethods = {
 				const kit = this.core.platformClass(name);
 				return this.core.has(kit) ? kit : 'Any?';
 			}
-			return `${name}${this.classTypeArguments(t, classDecl, where)}`;
+			const outName = classDecl && ts.isClassDeclaration(classDecl) && !classDecl.getSourceFile().isDeclarationFile ? this.className(classDecl) : name;
+			return `${outName}${this.classTypeArguments(t, classDecl, where)}`;
 		}
 		if (eventDataTypeLiteral(t, this.checker)) return 'EventData';
 		return this.shape(t, where);
@@ -383,7 +388,7 @@ export const typesMethods = {
 				.replace(/^\w+\./, '');
 		else {
 			const cls = decl.parent;
-			if (!ts.isClassDeclaration(cls) || !cls.name || !decl.getSourceFile().isDeclarationFile || isLibDeclaration(decl) || /[\\/]objc![^\\/]+\.d\.ts$/.test(decl.getSourceFile().fileName)) return false;
+			if (!ts.isClassDeclaration(cls) || !cls.name || !decl.getSourceFile().isDeclarationFile || isLibDeclaration(decl) || IOS_NATIVE_DECL_RE.test(decl.getSourceFile().fileName)) return false;
 			name = cls.name.text;
 		}
 		if (!this.compiledClasses) {
@@ -478,6 +483,25 @@ export const typesMethods = {
 
 	plainTypeOf(this: Translator, n: ts.Node): string {
 		if (ts.isParenthesizedExpression(n)) return this.typeOf(n.expression);
+		const interopNew = (x: ts.Node | undefined): string | null =>
+			x && ts.isNewExpression(x) && ts.isPropertyAccessExpression(x.expression) && ts.isIdentifier(x.expression.expression) && x.expression.expression.text === 'interop'
+				? x.expression.name.text === 'Reference'
+					? 'InteropReference'
+					: x.expression.name.text === 'Pointer'
+						? 'InteropPointer'
+						: null
+				: null;
+		const directInterop = interopNew(n);
+		if (directInterop) return directInterop;
+		if (ts.isIdentifier(n)) {
+			const vd = ts.isVariableDeclaration(n.parent) && n.parent.name === n ? n.parent : this.resolve(n)?.valueDeclaration;
+			if (vd && ts.isVariableDeclaration(vd) && vd.initializer) {
+				const initInterop = interopNew(ts.skipOuterExpressions(vd.initializer));
+				if (initInterop) return initInterop;
+			}
+		}
+		if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'interop' && n.expression.name.text === 'bufferFromData') return 'JSArrayBuffer';
+		if (!this.library && untypedRuntimeParam(n, this.checker)) return 'Any?';
 		if (isArguments(n, this.checker)) return 'JSArray<Any?>';
 		const evolving = evolvingArrayRead(n, this.checker);
 		if (evolving) return this.typeOf(evolving.name);

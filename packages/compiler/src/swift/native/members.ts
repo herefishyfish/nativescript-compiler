@@ -429,20 +429,20 @@ export const nativeMembersMethods = {
 		const native = sym ? this.symbolModule(sym) : ts.isIdentifier(e.expression) ? this.globalNative(e.expression.text) : null;
 		if (!native) return null;
 		const en = lookupEnum(native.module, native.name);
+		// A C enum Swift imports as constants of no table (`qos_class_t.QOS_CLASS_DEFAULT`) where a number goes: its value, as the runtime gives it.
+		const value = this.t.checker.getConstantValue(e);
+		if (!en && typeof value === 'number' && (this.t.checker.getContextualType(e)?.flags ?? 0) & ts.TypeFlags.NumberLike) return `Double(${value})`;
 		if (ambientEnum && !en) return null;
 		const c = en?.cases[e.name.text] ?? (e.name.text.length ? en?.cases[e.name.text[0].toLowerCase() + e.name.text.slice(1)] : undefined);
 		const enMod = enumModule(native.module, native.name) ?? native.module;
 		this.uses(enMod);
 		const enSwift = en?.swift ? this.qualifyNative(enMod, en.swift) : en?.swift;
 		// An option set's zero member has no Swift case: it is the empty set.
-		if (en && !c && en.kind === 'options' && this.t.checker.getConstantValue(e) === 0) return `${enSwift}([])`;
-		// A C enum Swift imports as constants of no table (`qos_class_t.QOS_CLASS_DEFAULT`) where a number goes: its value, as the runtime gives it.
-		const value = this.t.checker.getConstantValue(e);
+		if (en && !c && en.kind === 'options' && value === 0) return `${enSwift}([])`;
 		if (en && !c && typeof value === 'number') {
 			this.typeAvailable(en);
 			return en.kind === 'options' ? `${enSwift}(rawValue: ${value})` : `${RT.jsNativeEnum}(${enSwift}.self, ${value})`;
 		}
-		if (!en && typeof value === 'number' && (this.t.checker.getContextualType(e)?.flags ?? 0) & ts.TypeFlags.NumberLike) return `Double(${value})`;
 		if (!en || !c) {
 			if (ambientEnum) return null;
 			throw this.t.error(e, `${native.name}.${e.name.text} (no Swift counterpart)`, 'native');

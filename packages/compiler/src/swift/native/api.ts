@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { DEPLOYMENT, RENAMED, exportedByModule, inStaticMember, optional, tableDeclares } from './bridging.ts';
 import { categoryModule, conformsTo, conformsToSwift, constantModule, enumModule, functionModule, isSubframework, lookupClass, lookupConstant, lookupEnum, lookupFunction, lookupMember, lookupStruct, lookupTypealias, moduleOfDeclaration, nativeTable, unavailableReason, type NativeMethod, type NativeProperty, type SwiftType } from './sdk.ts';
 import type { Translator } from '../translator.ts';
-import { isStatic } from '../../semantics/throws.ts';
+import { IOS_NATIVE_DECL_RE, isStatic } from '../../semantics/throws.ts';
 import { isUntyped, spelledType } from '../../semantics/types.ts';
 import { nativeCallsMethods } from './calls.ts';
 import { nativeConversionsMethods } from './conversions.ts';
@@ -34,7 +34,7 @@ export class NativeAPI {
 		if (!decl) return null;
 		const declName = 'name' in decl && decl.name && ts.isIdentifier(decl.name as ts.Node) ? (decl.name as ts.Identifier).text : undefined;
 		const known = moduleOfDeclaration(decl.getSourceFile().fileName, declName);
-		if (known && /[\\/]objc![^\\/]*\.d\.ts$/.test(decl.getSourceFile().fileName)) return known;
+		if (known && IOS_NATIVE_DECL_RE.test(decl.getSourceFile().fileName)) return known;
 		if (exportedByModule(decl)) return null;
 		if (known) return tableDeclares(known, decl) ? known : null;
 		// An app's own declaration of an SDK type newer than the published typings (`declare class UIArrangementViewController`

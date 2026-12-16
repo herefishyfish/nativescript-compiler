@@ -1,6 +1,6 @@
 // Values Kotlin holds untyped: this-values, untyped methods and functions, and module values.
 import ts from 'typescript';
-import { declOf, ident, isFunctionType, isThisParameter, jsObjectCode, kotlinString, lambda, returnsNull, RT } from './syntax.ts';
+import { declOf, ident, isFunctionType, isThisParameter, jsObjectCode, kotlinString, lambda, returnsNull, splitTopLevel, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { inferredFunctionName, methodValues } from '../semantics/lang.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
@@ -287,7 +287,18 @@ export const untypedValuesMethods = {
 			return `kotlin.run { val __f = ${this.closure(p, `(${types.join(', ')}) -> ${ret}`)}; { ${names.map((n) => `${n}: Any?`).join(', ')} -> ${ret === 'Unit' ? `${call}; Unit` : call} } }`;
 		}
 		const argBind = this.readsArguments(p) ? ['val __arguments = JSArray<Any?>(__a.toMutableList())'] : [];
-		const binds = [...argBind, ...p.parameters.filter((q) => !isThisParameter(q)).map((q, k) => `val ${ident((q.name as ts.Identifier).text)}: ${this.typeOf(q.name)} = ${q.dotDotDotToken ? `JSArray(__a.drop(${k}).map { ${this.fromAnyCode('it', this.typeOf(q.name).replace(/^JSArray<(.*)>$/, '$1'), true)} }.toMutableList())` : this.fromAnyCode(this.marks.pureCode(`__a.getOrNull(${k})`), this.typeOf(q.name), true)}`)];
+		const restRead = (k: number, qt: string) => {
+			const tuple = /^(Pair|Triple)<(.*)>$/.exec(qt);
+			if (tuple) {
+				const parts = splitTopLevel(tuple[2]);
+				return `${tuple[1]}(${parts.map((pt, idx) => this.fromAnyCode(this.marks.pureCode(`__a.getOrNull(${k + idx})`), pt, true)).join(', ')})`;
+			}
+			return `JSArray(__a.drop(${k}).map { ${this.fromAnyCode('it', qt.replace(/^JSArray<(.*)>$/, '$1'), true)} }.toMutableList())`;
+		};
+		const binds = [...argBind, ...p.parameters.filter((q) => !isThisParameter(q)).map((q, k) => {
+			const qt = this.typeOf(q.name);
+			return `val ${ident((q.name as ts.Identifier).text)}: ${qt} = ${q.dotDotDotToken ? restRead(k, qt) : this.fromAnyCode(this.marks.pureCode(`__a.getOrNull(${k})`), qt, true)}`;
+		})];
 		const body = this.withThis(p, '__this', true, () => this.functionBody(p, ret, this.indent));
 		return `JSMethod ${lambda(['__this', '__a'], `${binds.map((b) => b + '; ').join('')}(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`)}`;
 	},

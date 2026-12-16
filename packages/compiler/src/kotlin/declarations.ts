@@ -309,7 +309,7 @@ export const declarationsMethods = {
 		const statics = this.staticBindings(d, !constant);
 		if (statics !== null) return statics;
 		const tmp = this.fresh('__d');
-		return `${i}val ${tmp}${this.destructured(d.name, d.initializer!)}\n${this.bindTo(d.name, tmp, this.untypedPattern(d.name, d.initializer!) ? 'Any?' : '', !constant)}`;
+		return `${i}val ${tmp}${this.destructured(d.name, d.initializer!)}\n${this.bindTo(d.name, tmp, this.destructuredType(d.name, d.initializer!), !constant)}`;
 	},
 
 	/**
@@ -371,11 +371,14 @@ export const declarationsMethods = {
 		// A short tuple Kotlin holds as an array (one with a rest element, or on a recursive alias's cycle) is read as an array.
 		const tuple = count <= 3 && isKit(spelledType(held), 'JSArray') ? 0 : count;
 		// An array pattern over a non-array source (e.g. `null`/`undefined`/iterable) iterates through `jsIteratorOf`.
+		let iteratedAny = false;
 		if (ts.isArrayBindingPattern(name) && !tuple && !isUntyped(spelledType(type)) && !isKit(spelledType(held), 'JSArray') && held !== 'JSMatch') {
 			const iterTmp = this.fresh('__arr');
-			lines.push(`${i}val ${iterTmp} = JSArray(ArrayList(${RT.jsIteratorOf}(${value}).jsCollect()))`);
+			const hasRest = name.elements.some((el) => ts.isBindingElement(el) && !!el.dotDotDotToken);
+			lines.push(`${i}val ${iterTmp} = JSArray(ArrayList(${RT.jsIteratorOf}(${value}).${hasRest ? 'jsCollect()' : `jsTake(${name.elements.length})`}))`);
 			value = iterTmp;
 			held = 'JSArray<Any?>';
+			iteratedAny = true;
 		}
 		// A tuple of more than three elements is an untyped array: each element read as the pattern types it.
 		const elementType = (k: number) => this.typeOf((name.elements[k] as ts.BindingElement).name);
@@ -455,7 +458,7 @@ export const declarationsMethods = {
 			else if (meets === 'element') read = `(if (${k}.0 < ${value}.length) ${value}[${k}] else ${this.coerce(el.initializer!, t)})`;
 			else {
 				// An array pattern past the array's end binds undefined.
-				read = (count || !!el.initializer) && held === 'JSArray<Any?>' && !isUntyped(spelledType(t)) ? this.fromAny(`${value}.element(${k}.0)`, optionalType(t)) : `${value}.element(${k}.0)`;
+				read = (count || !!el.initializer || iteratedAny) && held === 'JSArray<Any?>' && !isUntyped(spelledType(t)) ? this.fromAny(`${value}.element(${k}.0)`, optionalType(t)) : `${value}.element(${k}.0)`;
 				if (this.matchGroupBinding(el) && ts.isIdentifier(el.name)) {
 					const sym = this.resolve(el.name);
 					if (sym) this.undefinedVars.set(sym, 'String?');
@@ -484,14 +487,14 @@ export const declarationsMethods = {
 					read = this.undefinedAs(read, t);
 				}
 			}
-			if (el.initializer && meets !== 'never' && meets !== 'element') read = `(${read} ?: ${(meets !== 'keyed' && this.patternDefault(el.initializer, el, t)) || this.coerce(el.initializer, meets === 'keyed' || untypedField || t === 'Unit' || !ts.isIdentifier(el.name) ? 'Any?' : t)})`;
+			if (el.initializer && meets !== 'never' && meets !== 'element') read = `(${read} ?: ${(meets !== 'keyed' && this.patternDefault(el.initializer, el, t)) || this.coerce(el.initializer, meets === 'keyed' || untypedField || t === 'Unit' ? 'Any?' : t)})`;
 			if (ts.isIdentifier(el.name)) {
 				const held = this.states.optionalObjectPiece(el) ? (mutable === 'assign' ? optionalType(t) : this.bindsOptional(el.name, t)) : t;
 				lines.push(declare(el.name, held, (this.isAny(name) || (isUntyped(spelledType(type)) && !tuple) || meets === 'keyed') && !isUntyped(spelledType(t)) ? (this.checkedBinding(el, read, held) ?? this.fromAny(read, held)) : read));
 			} else {
 				const tmp = this.fresh('__d');
 				// A typed pattern's part of an untyped value is untyped too.
-				const untypedPart = untypedField || ((this.isAny(name) || isUntyped(spelledType(type)) || meets === 'keyed') && !this.isAny(el.name));
+				const untypedPart = untypedField || ((this.isAny(name) || isUntyped(spelledType(type)) || meets === 'keyed' || iteratedAny) && !this.isAny(el.name));
 				lines.push(`${i}val ${tmp} = ${read}`, this.bindTo(el.name, tmp, untypedPart ? 'Any?' : '', mutable));
 			}
 		});
@@ -567,6 +570,15 @@ export const declarationsMethods = {
 	/** A pattern reading from a value held `Any?` (`destructured` keeps it so) whose own type is not untyped. */
 	untypedPattern(this: Translator, name: ts.BindingName, init: ts.Expression): boolean {
 		return !this.isAny(name) && !ts.isObjectLiteralExpression(init) && this.isAny(init) && !(ts.isArrayBindingPattern(name) && this.jsIteration(init));
+	},
+
+	/** The Kotlin type `destructured(name, init)` holds, so `bindTo` knows an iterated pattern is already a `JSArray`. */
+	destructuredType(this: Translator, name: ts.BindingName, init: ts.Expression): string {
+		if (this.untypedPattern(name, init)) return 'Any?';
+		if (ts.isArrayBindingPattern(name) && !/^JSMatch\??$/.test(this.typeOf(init)) && this.patternIteration(init)) {
+			return `JSArray<${this.isAny(init) ? 'Any?' : this.elementTypeOf(init)}>`;
+		}
+		return '';
 	},
 
 	/** The type and value a destructuring pattern reads from: an iterator yields only as many values as an array pattern names. */

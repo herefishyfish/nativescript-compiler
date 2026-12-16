@@ -3,24 +3,46 @@ import ts from 'typescript';
 import { atLossSite, HELD_LOSS } from '../semantics/losses.ts';
 import { place, returnCell, type ResultSlot, type ReturnCell } from '../semantics/placement.ts';
 import { TYPED_ARRAYS } from '../semantics/globals.ts';
-import { assignsTo, breaksOut, ident, RT } from './syntax.ts';
+import { assignsTo, breaksOut, ident, isThisParameter, kotlinString, lambda, optionalType, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { containsJump, shorthandOrLocalSymbol } from '../semantics/ast.ts';
 import { isPromiseType } from '../semantics/spelled.ts';
 import { isStatic } from '../semantics/throws.ts';
+import { dynamicEmptySubclass, isCapturedDynamicSubclass } from '../semantics/classes.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
 
 export const statementsMethods = {
 	statements(this: Translator, list: ts.Statement[]): string[] {
 		const { hoisted, cyclic } = this.hoistedFunctionPlan(list);
+		for (const f of cyclic) this.cyclicFunctions.add(f);
 		const hoistedSet: ReadonlySet<ts.Statement> = new Set(hoisted);
 		const cyclicDecls = [...cyclic].map((f) => `${this.indent}lateinit var ${ident(f.name!.text)}: (${f.parameters.map((p) => this.paramType(p)).join(', ')}) -> ${this.returnTypeOf(f)}`);
+		const thisFns = !this.library ? list.filter((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && !!s.name && !!s.body && (this.implicitThis(s) || s.parameters.some((q) => isThisParameter(q) && !this.voidThis(q)))) : [];
+		const thisDecls = thisFns.map((fn) => {
+			const local = ident(`__fn_${fn.name!.text}`);
+			this.thisFunctionLocals.set(fn, local);
+			return `${this.indent}lateinit var ${local}: JSMethod`;
+		});
 		const emitHoisted = (s: ts.FunctionDeclaration) => {
 			if (!cyclic.has(s) || !s.name || !s.body) return this.stmt(s);
 			const ret = this.returnTypeOf(s);
 			return `${this.indent}${ident(s.name.text)} = fun(${this.params(s, false)})${ret === 'Unit' ? '' : `: ${ret}`} ${this.functionBody(s, ret, this.indent)}`;
 		};
-		const prefix = [...this.scopedVars(list), ...this.forwardDeclarations(list), ...cyclicDecls, ...hoisted.map(emitHoisted).filter(Boolean)];
+		const hoistedBodies = hoisted.map(emitHoisted).filter(Boolean);
+		const emitThisInit = (fn: ts.FunctionDeclaration) => {
+			const self = fn.parameters.find((q) => isThisParameter(q) && !this.voidThis(q));
+			const rawThis = self ? this.type(this.checker.getTypeAtLocation(self.name), self) : 'Any?';
+			const thisType = self && (this.lenient || this.pluginFiles.has(fn.getSourceFile().fileName)) ? optionalType(rawThis) : rawThis;
+			const params = fn.parameters.filter((q) => !isThisParameter(q));
+			const arity = params.findIndex((q) => !!q.questionToken || !!q.initializer || !!q.dotDotDotToken);
+			const len = arity < 0 ? params.length : arity;
+			const args = this.readsArguments(fn) ? ['JSArray(__a.toMutableList())'] : params.map((q, k) => (q.dotDotDotToken ? `JSArray(__a.drop(${k}).map { ${this.fromAnyCode('it', this.typeOf(q.name).replace(/^JSArray<(.*)>$/, '$1'), true)} }.toMutableList())` : this.fromAnyCode(this.marks.pureCode(`__a.getOrNull(${k})`), this.paramType(q), true)));
+			const call = `${ident(fn.name!.text)}(${[isUntyped(spelledType(thisType)) ? '__self' : this.fromAnyCode('__self', thisType, true), ...args].join(', ')})`;
+			const body = this.returnTypeOf(fn) === 'Unit' ? `${call}; null` : call;
+			return `${this.indent}${this.thisFunctionLocals.get(fn)!} = JSMethod(${kotlinString(fn.name!.text)}, ${len}) ${lambda(['__self', '__a'], body)}`;
+		};
+		const thisInits = thisFns.filter((fn) => hoistedSet.has(fn)).map(emitThisInit);
+		const prefix = [...this.scopedVars(list), ...this.forwardDeclarations(list), ...cyclicDecls, ...thisDecls, ...hoistedBodies, ...thisInits];
 		// What follows a statement that never completes never runs: left out, as Kotlin would flag it.
 		// Checked after translating each statement so earlier declarations have registered nullable/undefined bindings.
 		const body: string[] = [];
@@ -28,6 +50,7 @@ export const statementsMethods = {
 			if (hoistedSet.has(s)) continue;
 			const code = this.stmt(s);
 			if (code) body.push(code);
+			if (ts.isFunctionDeclaration(s) && this.thisFunctionLocals.has(s)) body.push(emitThisInit(s));
 			if (this.exits(s)) break;
 		}
 		return [...prefix, ...body];
@@ -99,6 +122,11 @@ export const statementsMethods = {
 		const hoisted: ts.Statement[] = this.hoistedFunctions(list);
 		const forward: string[] = [];
 		list.forEach((st, k) => {
+			if (isCapturedDynamicSubclass(st, k, list, this.checker) && !this.forwardDeclared.has(st)) {
+				this.forwardDeclared.add(st);
+				forward.push(`${this.indent}var ${ident(st.name!.text)}: Any? = null`);
+				return;
+			}
 			if (!ts.isVariableStatement(st)) return;
 			// A `var` is its function's from the start (hoisted), undefined until its declaration runs.
 			const isVar = !(st.declarationList.flags & ts.NodeFlags.BlockScoped);
@@ -311,6 +339,13 @@ export const statementsMethods = {
 			return this.stmt(s.statement);
 		}
 		if (ts.isClassDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) {
+			if (ts.isClassDeclaration(s)) {
+				const dynBase = dynamicEmptySubclass(s, this.checker);
+				if (dynBase) {
+					const rhs = `${RT.jsSubclass}(${this.coerce(dynBase, 'Any?')}, ${kotlinString(s.name!.text)})`;
+					return this.forwardDeclared.has(s) ? `${i}${ident(s.name!.text)} = ${rhs}` : `${i}val ${ident(s.name!.text)}: Any? = ${rhs}`;
+				}
+			}
 			if (ts.isClassDeclaration(s) && this.capturesNothing(s)) {
 				// Core's and plugins' lazily defined classes (`@NativeClass class Impl extends android.…` inside `initializeX()`): declared once, at the top level.
 				const target = this.patterns.mixinTarget(s);

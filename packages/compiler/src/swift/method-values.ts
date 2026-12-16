@@ -1,6 +1,6 @@
 // Methods as values in Swift: types that hold methods, forwarding and `this` functions.
 import ts from 'typescript';
-import { ident, isMethodValue, optionalType, scriptLength, swiftString, RT } from './syntax.ts';
+import { ident, isMethodValue, optionalType, refersTo, scriptLength, swiftString, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { forwardedSetter, inferredFunctionName, methodValues } from '../semantics/lang.ts';
 import { declaresThis } from '../semantics/ast.ts';
@@ -145,6 +145,11 @@ export const methodValuesMethods = {
 		const result = ret === 'Void' ? `${call}; return nil` : `return ${this.convert(call, ret, 'Any?')}`;
 		const method = `{ (__this: Any?, __a: [Any?]) throws -> Any? in ${binds.join('; ')}${binds.length ? '; ' : ''}${result} }`;
 		const fnName = !this.library ? (fn.name?.text || inferredFunctionName(fn)) : '';
-		return !this.library ? `${RT.jsMethodFunction}(${swiftString(fnName)}, ${scriptLength(fn)}, ${method})` : `(${method} as JSMethod)`;
+		const made = !this.library ? `${RT.jsMethodFunction}(${swiftString(fnName)}, ${scriptLength(fn)}, ${method})` : `(${method} as JSMethod)`;
+		if (!this.library && fn.name && refersTo(fn.body, this.checker.getSymbolAtLocation(fn.name), this.checker)) {
+			const selfRef = ident(fn.name.text);
+			return `{ () -> JSFunctionObject in var ${selfRef}: JSFunctionObject! = nil; ${selfRef} = ${made}; return ${selfRef} }()`;
+		}
+		return made;
 	},
 };

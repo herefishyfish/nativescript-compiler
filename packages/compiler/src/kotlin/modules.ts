@@ -92,7 +92,8 @@ export const modulesMethods = {
 				}
 				if (ts.isFunctionDeclaration(st) && st.name && this.library?.counterpart(sf.fileName, st.name.text)) continue;
 				if (ts.isFunctionDeclaration(st)) {
-					if (st.name && st.body && !isMemoizeDecoratorFn(st)) members.push(this.func(st, ident(this.topName(st, st.name.text))));
+					const fnName = st.name?.text ?? this.topNames().get(st);
+					if (fnName && st.body && !isMemoizeDecoratorFn(st)) members.push(this.func(st, ident(this.topName(st, fnName))));
 					continue;
 				}
 				if (ts.isClassDeclaration(st)) {
@@ -133,7 +134,7 @@ export const modulesMethods = {
 								} else members.push(moduleProperty(this.deferredDeclaration(ident(this.topName(n.parent, n.text)), this.typeOf(n))));
 							}
 							const tmp = this.fresh('__d');
-							later(() => this.staticBindings(d, 'assign') ?? `    val ${tmp}${this.destructured(d.name, d.initializer!)}\n${this.bindTo(d.name, tmp, this.untypedPattern(d.name, d.initializer!) ? 'Any?' : '', 'assign')}`);
+							later(() => this.staticBindings(d, 'assign') ?? `    val ${tmp}${this.destructured(d.name, d.initializer!)}\n${this.bindTo(d.name, tmp, this.destructuredType(d.name, d.initializer!), 'assign')}`);
 							continue;
 						}
 						const extension = this.native?.extensionClass(d);
@@ -478,7 +479,7 @@ export const modulesMethods = {
 
 	/** A reference to a namespace's member (`N.member`) or, in library mode, a module's function or variable (`<module object>.name`); null for the rest. */
 	qualifiedDecl(this: Translator, decl: ts.Declaration, name: string): string | null {
-		if (decl.getSourceFile().isDeclarationFile) return null;
+		if (ts.isSourceFile(decl) || decl.getSourceFile().isDeclarationFile) return null;
 		const statement = ts.isVariableDeclaration(decl) ? decl.parent.parent : decl;
 		const owner = ts.isSourceFile(statement.parent) && (ts.isFunctionDeclaration(statement) || ts.isVariableStatement(statement)) ? this.library?.moduleName?.(decl.getSourceFile().fileName) : null;
 		// `export default function lazy`: the function's own name.
@@ -558,6 +559,8 @@ export const modulesMethods = {
 			if (local && local !== decl && top && !ts.isSourceFile(top.parent) && !local.getSourceFile().isDeclarationFile) return `${this.appModule}.${name}`;
 		}
 		for (let n: ts.Node | undefined = at.parent; n; n = n.parent) {
+			if (ts.isFunctionLike(n) && n.parameters.some((p) => ts.isIdentifier(p.name) && ident(p.name.text) === name && p !== decl)) return `${this.appModule}.${name}`;
+			if (ts.isBlock(n) && n.statements.some((st) => ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && ident(d.name.text) === name && d !== decl))) return `${this.appModule}.${name}`;
 			// A class's member of the name (`Status = Status`): inside the class, Kotlin reads the bare name as the member.
 			// Not a function: a callable reference takes no package (`::initials` already names the top-level function).
 			if (!ts.isFunctionDeclaration(decl) && ts.isClassLike(n) && n.members.some((m) => m.name && ts.isIdentifier(m.name) && ident(m.name.text) === name)) return `${this.appModule}.${name}`;
@@ -578,7 +581,7 @@ export const modulesMethods = {
 		const decl = target?.valueDeclaration;
 		// A class's static member or an enum's member, where a namespace merges into the class or enum; a property script
 		// assigns a function (`fn.tag = …`), which is the function value's.
-		if (!decl || ts.isClassElement(decl) || ts.isEnumMember(decl) || ts.isPropertyAccessExpression(decl) || ts.isBinaryExpression(decl)) return null;
+		if (!decl || ts.isSourceFile(decl) || ts.isClassElement(decl) || ts.isEnumMember(decl) || ts.isPropertyAccessExpression(decl) || ts.isBinaryExpression(decl)) return null;
 		if (ts.isModuleDeclaration(decl)) return this.namespacePath(decl);
 		// A stand-in's class (a shim's, through a namespace import) is the kit's of its name.
 		if (ts.isClassDeclaration(decl)) return decl.getSourceFile().isDeclarationFile ? ident(target!.name) : this.className(decl);

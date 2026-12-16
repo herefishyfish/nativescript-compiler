@@ -382,10 +382,13 @@ export function reachability(program: ts.Program, resolved: (containing: string,
 		if (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) return;
 		if (ts.isHeritageClause(n) && n.token === ts.SyntaxKind.ImplementsKeyword) return;
 		if (ts.isImportDeclaration(n)) return;
-		// A member of a module imported whole (`permissions.request(…)`): what the module exports under that name.
-		if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && (resolveSym(n.expression)?.flags ?? 0) & ts.SymbolFlags.ValueModule) {
-			const member = resolveSym(n.name);
-			if (member && isValue(member)) reachDecl(member, n.name);
+		// A member of a module imported whole (`permissions.request(…)` or chained `core.util.constantCatch`): what the module exports under that name.
+		if (ts.isPropertyAccessExpression(n)) {
+			const recvExpr = ts.isIdentifier(n.expression) ? n.expression : ts.isPropertyAccessExpression(n.expression) ? n.expression.name : null;
+			if (recvExpr && (resolveSym(recvExpr)?.flags ?? 0) & ts.SymbolFlags.ValueModule) {
+				const member = resolveSym(n.name);
+				if (member && isValue(member)) reachDecl(member, n.name);
+			}
 		}
 		// Shorthand object properties (`{ doNothing, insertFirst }`): getSymbolAtLocation returns the property symbol, not the referenced value.
 		if (ts.isShorthandPropertyAssignment(n)) {

@@ -661,14 +661,15 @@ export const placementMethods = {
 			if (ts.isConditionalExpression(bare) && [bare.whenTrue, bare.whenFalse].some((x) => ts.isFunctionExpression(x) || ts.isArrowFunction(x) || (ts.isPropertyAccessExpression(x) && x.expression.kind === ts.SyntaxKind.SuperKeyword))) {
 				return `(${this.cond(bare.condition)} ? ${this.coerce(bare.whenTrue, 'Any?')} : ${this.coerce(bare.whenFalse, 'Any?')})`;
 			}
-			if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) {
-				const rest = e.parameters.findIndex((p) => p.dotDotDotToken);
-				return rest < 0 ? this.convert(this.expr(e), this.closureType(e), 'Any?') : this.boxFunction(this.expr(e), this.closureType(e), rest);
+			if (ts.isArrowFunction(bare) || ts.isFunctionExpression(bare)) {
+				const rest = bare.parameters.findIndex((p) => p.dotDotDotToken);
+				return rest < 0 ? this.convert(this.expr(bare), this.closureType(bare), 'Any?') : this.boxFunction(this.expr(bare), this.closureType(bare), rest);
 			}
 			if (box.composite === 'function' && functionParts(unwrapFunction(source, false))) {
 				const sym = ts.isIdentifier(bare) ? this.resolve(bare) : undefined;
 				// An overloaded function is its implementation.
 				const d = sym?.valueDeclaration && ts.isFunctionDeclaration(sym.valueDeclaration) && !sym.valueDeclaration.body ? (sym.declarations?.find((x) => ts.isFunctionDeclaration(x) && !!x.body) ?? sym.valueDeclaration) : sym?.valueDeclaration;
+				if (!this.library && d && ts.isFunctionExpression(d) && d.name && d.name.text === (bare as ts.Identifier).text && takesReceiver(d)) return ident(d.name.text);
 				if (d && ts.isFunctionDeclaration(d) && d.body && !d.getSourceFile().isDeclarationFile && !this.takesThis(d)) return this.boxDeclared(this.expr(e), d);
 				const propDecl = ts.isPropertyAccessExpression(bare) ? this.checker.getSymbolAtLocation(bare.name)?.valueDeclaration : undefined;
 				const lenientOptFn = !this.library && isFunctionType(source) && (this.declaredTypeOf(bare) === optionalType(source) || (this.lenient && ((!!propDecl && (ts.isPropertyDeclaration(propDecl) || ts.isParameter(propDecl))) || (!!d && ts.isParameter(d)))));

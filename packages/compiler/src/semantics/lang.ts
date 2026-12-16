@@ -296,6 +296,81 @@ export function droppedProtocolMemberNames(
 	return out;
 }
 
+function paramOfNode(n: ts.Node, checker: ts.TypeChecker): ts.ParameterDeclaration | undefined {
+	const p = ts.isParameter(n) ? n : ts.isIdentifier(n) ? (ts.isParameter(n.parent) && n.parent.name === n ? n.parent : checker.getSymbolAtLocation(n)?.valueDeclaration) : undefined;
+	return p && ts.isParameter(p) && ts.isIdentifier(p.name) && !p.getSourceFile().isDeclarationFile ? p : undefined;
+}
+
+/** Whether a parameter `p` (or reference to it) is given a receiver via `.bind(thisArg)` in its function body, so it must stay an untyped JS function/method rather than a receiverless closure. */
+export function bindsReceiverParam(n: ts.Node, checker: ts.TypeChecker): boolean {
+	const p = paramOfNode(n, checker);
+	if (!p) return false;
+	const fn = p.parent;
+	if (!ts.isFunctionLike(fn) || !('body' in fn) || !fn.body) return false;
+	const sym = checker.getSymbolAtLocation(p.name);
+	if (!sym) return false;
+	let found = false;
+	const visit = (x: ts.Node) => {
+		if (found) return;
+		if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && x.expression.name.text === 'bind' && ts.isIdentifier(x.expression.expression) && x.arguments.length >= 1 && x.arguments[0].kind !== ts.SyntaxKind.NullKeyword && !(ts.isIdentifier(x.arguments[0]) && x.arguments[0].text === 'undefined') && checker.getSymbolAtLocation(x.expression.expression) === sym) {
+			found = true;
+			return;
+		}
+		ts.forEachChild(x, visit);
+	};
+	visit(fn.body);
+	return found;
+}
+
+/**
+ * Whether an unannotated parameter is contextually typed by an overloaded function/method signature whose overloads
+ * disagree on that parameter's type (e.g. `default(v: T)` + `default(v: () => T)`). TypeScript's contextual parameter
+ * type picks only the last overload, so narrowing to it rejects valid calls to the earlier overloads at runtime.
+ */
+export function overloadedContextualParam(n: ts.Node, checker: ts.TypeChecker): boolean {
+	const p = paramOfNode(n, checker);
+	if (!p || p.type || p.dotDotDotToken) return false;
+	const fn = p.parent;
+	const idx = fn.parameters.filter((q) => !(ts.isIdentifier(q.name) && q.name.text === 'this')).indexOf(p);
+	if (idx < 0) return false;
+	let fnType: ts.Type | undefined;
+	let decls: readonly ts.Declaration[] | undefined;
+	if (ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) {
+		fnType = checker.getContextualType(fn);
+	} else if (ts.isMethodDeclaration(fn) && ts.isObjectLiteralExpression(fn.parent) && (ts.isIdentifier(fn.name) || ts.isStringLiteral(fn.name))) {
+		const objType = checker.getContextualType(fn.parent);
+		const prop = objType ? checker.getNonNullableType(objType).getProperty(fn.name.text) : undefined;
+		decls = prop?.declarations;
+		if (prop) fnType = checker.getTypeOfSymbolAtLocation(prop, fn);
+	}
+	const sigDecls = (decls ?? []).filter(ts.isFunctionLike);
+	if (sigDecls.length > 1) {
+		const kinds = new Set(
+			sigDecls.map((d) => {
+				const own = d.parameters.filter((q) => !(ts.isIdentifier(q.name) && q.name.text === 'this'));
+				const sp = own[idx];
+				return sp?.type ? sp.type.getText() : sp ? checker.typeToString(checker.getTypeAtLocation(sp)) : 'undefined';
+			}),
+		);
+		if (kinds.size > 1) return true;
+	}
+	if (!fnType) return false;
+	const sigs = checker.getNonNullableType(fnType).getCallSignatures();
+	if (sigs.length <= 1) return false;
+	const kinds = new Set(
+		sigs.map((s) => {
+			const sp = s.parameters[idx];
+			return sp ? checker.typeToString(checker.getTypeOfSymbolAtLocation(sp, p)) : 'undefined';
+		}),
+	);
+	return kinds.size > 1;
+}
+
+/** Whether a parameter (or reference to it) must stay untyped (`Any?`) to preserve runtime receiver binding or overloaded call signatures. */
+export function untypedRuntimeParam(n: ts.Node, checker: ts.TypeChecker): boolean {
+	return bindsReceiverParam(n, checker) || overloadedContextualParam(n, checker);
+}
+
 /**
  * Member names the program reads through an interface a class implements without a native conformance to it (`native`
  * false): a value typed as that interface is held untyped, so script reads these on the class's objects by name, as

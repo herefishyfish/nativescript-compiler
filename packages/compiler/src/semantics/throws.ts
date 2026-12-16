@@ -26,10 +26,18 @@ const THROWING_BUILTINS = new Set([
 	'String.replaceAll',
 	'Date.toISOString',
 	'Object.assign',
+	'Object.create',
+	'Object.getOwnPropertyDescriptors',
 	'Object.setPrototypeOf',
 	'Object.fromEntries',
 	'Object.defineProperty',
 	'Object.defineProperties',
+	'Reflect.ownKeys',
+	'Reflect.get',
+	'Reflect.has',
+	'Reflect.deleteProperty',
+	'Reflect.getOwnPropertyDescriptor',
+	'Reflect.getPrototypeOf',
 	'WeakMap.set',
 	'WeakSet.add',
 	'Iterator.next',
@@ -767,8 +775,9 @@ const TIMERS = new Set(['setTimeout', 'setInterval', 'queueMicrotask', 'requestA
 
 const isLibFile = (f: ts.SourceFile) => /[\\/]lib\.[\w.]*\.d\.ts$/.test(f.fileName);
 
-/** An Objective-C framework's declarations (`objc!UIKit.d.ts`). */
-export const isNativeDeclaration = (f: ts.SourceFile) => /[\\/]objc![^\\/]*\.d\.ts$/.test(f.fileName);
+/** An Objective-C / Apple framework's declarations (`objc!UIKit.d.ts`, or `@nativescript/types-ios` 9.2+ `ns-native/ns!UIKit.d.ts` and `ns-native/global!UIKit.d.ts`). */
+export const IOS_NATIVE_DECL_RE = /[\\/](?:objc!|ns-native[\\/](?:ns|global)!)([^\\/]+)\.d\.ts$/;
+export const isNativeDeclaration = (f: ts.SourceFile) => IOS_NATIVE_DECL_RE.test(f.fileName);
 
 /** Whether a parameter's declared type can be a function the library calls. */
 function takesFunction(t: ts.TypeNode, c: ts.TypeChecker): boolean {
@@ -792,6 +801,7 @@ function builtinName(decl: ts.Declaration): string | null {
 	const name = (decl as ts.NamedDeclaration).name?.getText();
 	if (!name) return null;
 	if (ts.isInterfaceDeclaration(owner)) return `${owner.name.text.replace(/^ReadonlyArray$/, 'Array').replace(/Constructor$/, '')}.${name}`;
+	if (ts.isModuleBlock(owner) && ts.isModuleDeclaration(owner.parent)) return `${owner.parent.name.text}.${name}`;
 	return name;
 }
 

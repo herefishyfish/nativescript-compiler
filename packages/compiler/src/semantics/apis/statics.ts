@@ -9,14 +9,14 @@ import { JSON_STATICS, type JsonStatic } from './json.ts';
 import { MAP_STATICS, type MapStatic } from './mapset.ts';
 import { MATH, type MathOp } from './math.ts';
 import { BIGINT_STATICS, NUMBER_STATICS, type BigIntStatic, type NumberStatic } from './number.ts';
-import { OBJECT_STATICS, type ObjectStatic } from './object.ts';
+import { OBJECT_STATICS, REFLECT_STATICS, type ObjectStatic, type ReflectStatic } from './object.ts';
 import { PROMISE_STATICS, type PromiseStatic } from './promise.ts';
 import { STRING_STATICS, type StringStatic } from './string.ts';
 import { TYPED_ARRAYS, isLibGlobal } from '../globals.ts';
 import type { StateBackend } from '../states/value-states.ts';
 
 /** A static function's name, of any owner: a backend compares a member's name only with one of these. */
-export type StaticName = ArrayStatic | BufferStatic | TypedArrayStatic | DateStatic | SymbolStatic | JsonStatic | MapStatic | MathOp | BigIntStatic | NumberStatic | ObjectStatic | PromiseStatic | StringStatic | ConsoleMethod;
+export type StaticName = ArrayStatic | BufferStatic | TypedArrayStatic | DateStatic | SymbolStatic | JsonStatic | MapStatic | MathOp | BigIntStatic | NumberStatic | ObjectStatic | ReflectStatic | PromiseStatic | StringStatic | ConsoleMethod;
 
 /** console's methods by name (`log`, `groupCollapsed`). */
 type ConsoleMethod = 'log' | 'info' | 'debug' | 'dirxml' | 'error' | 'warn' | 'assert' | 'count' | 'countReset' | 'dir' | 'group' | 'groupCollapsed' | 'groupEnd' | 'table' | 'time' | 'timeEnd' | 'timeLog' | 'trace';
@@ -33,6 +33,7 @@ export const STATICS: Readonly<Record<string, ApiTable<string>>> = Object.freeze
 	Number: NUMBER_STATICS,
 	Object: OBJECT_STATICS,
 	Promise: PROMISE_STATICS,
+	Reflect: REFLECT_STATICS,
 	String: STRING_STATICS,
 	Symbol: SYMBOL_STATICS,
 	console: CONSOLE,

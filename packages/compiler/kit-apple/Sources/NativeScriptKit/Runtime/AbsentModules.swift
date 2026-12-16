@@ -62,6 +62,30 @@ public func jsConstruct(_ f: Any?, spread arguments: [Any?]) throws -> Any? {
     throw JSException(JSTypeError("\(jsInspect(f)) is not a constructor"))
 }
 
+/// `class Name extends Parent {}` inside a function where `Parent` is a runtime value.
+public func jsSubclass(_ parent: Any?, _ name: String) -> JSFunctionObject {
+    let fn = JSFunctionObject(name, 0, constructible: true) { _, args in
+        let flat = jsFlat(parent)
+        if flat is JSError.Type {
+            let msg = args.first.flatMap { jsFlat($0) }.map { jsToString($0) } ?? ""
+            if flat is JSTypeError.Type { return JSTypeError(msg) }
+            if flat is JSRangeError.Type { return JSRangeError(msg) }
+            if flat is JSSyntaxError.Type { return JSSyntaxError(msg) }
+            if flat is JSReferenceError.Type { return JSReferenceError(msg) }
+            if flat is JSEvalError.Type { return JSEvalError(msg) }
+            return JSError(msg)
+        }
+        if flat as AnyObject === jsObjectBuiltin { return nil }
+        return try jsConstruct(parent, spread: args)
+    }
+    let subProto = JSObject()
+    if let parentProto = try? jsGet(parent, "prototype"), !(parentProto is JSNull), jsIsObject(parentProto) || jsIsFunction(parentProto) {
+        _ = try? jsSetPrototypeOf(subProto, parentProto)
+    }
+    fn[jsKey: "prototype"] = subProto
+    return fn
+}
+
 /// An object script constructs with `new` as a binding's engine object answers it (`new X()`).
 public protocol JSConstructible: AnyObject {
     func jsConstruct(_ arguments: [Any?]) throws -> Any?

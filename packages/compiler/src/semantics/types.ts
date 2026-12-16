@@ -513,7 +513,7 @@ export function libraryType(name: string, sym: ts.Symbol | undefined, ledger: Le
 	const entry = LIBRARY_TYPES[name];
 	const decls = sym?.declarations ?? [];
 	const guard = entry.guard;
-	const found = guard === 'any' || (guard === 'lib' ? isLibDeclaration(decls[0]) : guard === 'someDeclared' ? decls.some((d) => d.getSourceFile().isDeclarationFile) : !!decls[0] && /[\\/]interop\.d\.ts$/.test(decls[0].getSourceFile().fileName));
+	const found = guard === 'any' || (guard === 'lib' ? isLibDeclaration(decls[0]) : guard === 'someDeclared' ? decls.some((d) => d.getSourceFile().isDeclarationFile) : !!decls[0] && /[\\/](?:interop\.d\.ts|@nativescript[\\/]runtime-types[\\/].*\.d\.ts)$/.test(decls[0].getSourceFile().fileName));
 	if (!found) return null;
 	if (customCollectionCallbackParam(name, where, checker)) return { held: UNTYPED, guard: entry.guard };
 	if (ERROR_CONSTRUCTORS.has(name) && ledger.errorClassObjects) return { held: kit(ERROR_CLASS, 'object'), guard: entry.guard };
@@ -569,6 +569,7 @@ export function isIndexableTypeParameter(e: ts.Expression, checker: ts.TypeCheck
 
 /** A container's element of type `t`: a function element is held untyped where the ledger says so. */
 export function heldElement(t: NativeType, s: Spelling, ledger: Ledger): NativeType {
+	if (t.kind === 'void') return untyped(s);
 	return ledger.functionElementsUntyped && t.kind === 'function' && t.head === undefined && !t.implicit ? untyped(s) : t;
 }
 

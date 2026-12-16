@@ -269,7 +269,25 @@ private fun jsCannotAssign(value: Any?, name: String, type: String) = JSExceptio
 fun jsPropertyKey(value: Any?): String = if (value is JSSymbol) value.key else jsToString(value)
 
 /** `value instanceof type` of a class held in a value (a Java class an alias names, a class passed in). */
-fun jsInstanceOf(value: Any?, type: Any?): Boolean = type is Class<*> && value != null && value !== JSNull && type.isInstance(jsIdentity(jsBox(value)))
+fun jsInstanceOf(value: Any?, type: Any?): Boolean {
+    if (type == null || type === JSNull) return false
+    val hi = try { jsGet(type, JSSymbol.hasInstance.key) } catch (_: Throwable) { null }
+    if (hi != null && jsIsFunction(hi)) return jsTruthy(jsCallValue(hi, type, false, value))
+    val v = jsIdentity(jsBox(value))
+    if (v == null || v === JSNull) return false
+    if (type is Class<*>) return type.isInstance(v)
+    val proto = try { jsGet(type, "prototype") } catch (_: Throwable) { null }
+    if (proto != null && proto !== JSNull && (jsTypeof(proto) == "object" || jsIsFunction(proto))) {
+        var cur = try { jsGetPrototypeOf(v) } catch (_: Throwable) { null }
+        var hops = 0
+        while (cur != null && cur !== JSNull && hops < 64) {
+            if (jsStrictEquals(cur, proto)) return true
+            cur = try { jsGetPrototypeOf(cur) } catch (_: Throwable) { null }
+            hops++
+        }
+    }
+    return false
+}
 
 /** `value instanceof Object`: an object or function whose prototype chain reaches Object.prototype (`Object.create(null)`'s does not). */
 fun jsInstanceOfObject(value: Any?): Boolean {
@@ -885,6 +903,23 @@ fun jsNew(cls: Any?, vararg args: Any?): Any? {
     } catch (e: java.lang.reflect.InvocationTargetException) {
         throw e.targetException
     }
+}
+
+/** `class Name extends Parent {}` inside a function where `Parent` is a runtime value. */
+fun jsSubclass(parent: Any?, name: String): JSMethod {
+    val fn = JSMethod(name, 0) { _, args ->
+        when {
+            parent === jsObjectBuiltin -> null
+            else -> jsNew(parent, *args)
+        }
+    }
+    val subProto = JSObject()
+    val parentProto = try { jsGet(parent, "prototype") } catch (_: Throwable) { null }
+    if (parentProto != null && parentProto !== JSNull && (jsTypeof(parentProto) == "object" || jsIsFunction(parentProto))) {
+        jsSetPrototypeOf(subProto, parentProto)
+    }
+    jsSet(fn, "prototype", subProto)
+    return fn
 }
 
 /** How well a script value fits a Java parameter type: lower is closer, null is not at all. */

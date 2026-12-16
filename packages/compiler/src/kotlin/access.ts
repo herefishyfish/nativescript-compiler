@@ -100,6 +100,11 @@ export const accessMethods = {
 		if (name === 'prototype') this.refuseClassPrototype(e);
 		// `Function.prototype`: a function doing nothing.
 		if (name === 'prototype' && ts.isIdentifier(target) && target.text === 'Function' && this.resolve(target)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile)) return 'JSFunction { null }';
+		if (name === 'prototype' && ts.isIdentifier(target) && ERRORS[target.text] && isLibDeclaration(this.resolve(target)?.declarations?.[0])) return `JSPrototypes.of(${ERRORS[target.text]}::class.java)`;
+		if (name === 'prototype' && ts.isIdentifier(target) && !isWriteTarget(e)) {
+			const fnDecl = this.resolve(target)?.valueDeclaration;
+			if (fnDecl && ts.isFunctionDeclaration(fnDecl) && !fnDecl.getSourceFile().isDeclarationFile) return `${RT.jsGet}(${this.functionValue(target)}, "prototype")`;
+		}
 		// A class's prototype, the registry's object for it.
 		const protoSym = prototypeClassSymbol(target, name, this);
 		if (protoSym) {
@@ -157,9 +162,16 @@ export const accessMethods = {
 		}
 		// `object.constructor`, the class of the instance.
 		if (name === 'constructor' && !this.isAny(target) && this.checker.getSymbolAtLocation(e.name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile)) {
-			const primCtor = ({ String: 'jsStringConstructor', Double: 'jsNumberConstructor', Boolean: 'jsBooleanConstructor' } as Record<string, string>)[this.typeOf(target).replace(/\?$/, '')];
+			const baseT = this.typeOf(target).replace(/\?$/, '');
+			const primCtor = ({ String: 'jsStringConstructor', Double: 'jsNumberConstructor', Boolean: 'jsBooleanConstructor' } as Record<string, string>)[baseT];
 			if (primCtor) return e.questionDotToken ? `(${this.expr(target)})?.let { ${primCtor} }` : primCtor;
 			const code = this.expr(target);
+			if (baseT.startsWith('JSRecord<') || baseT === 'JSObject' || !!this.shapes.named(baseT)) {
+				const rawTarget = ts.skipOuterExpressions(target, ts.OuterExpressionKinds.Parentheses);
+				const unwrapped = ts.isAsExpression(rawTarget) || ts.isTypeAssertionExpression(rawTarget) ? rawTarget.expression : target;
+				const rawCode = this.expr(unwrapped);
+				return e.questionDotToken ? `(${rawCode})?.let { ${RT.jsConstructorOf}(it) }` : `${RT.jsConstructorOf}(${rawCode})`;
+			}
 			if (e.questionDotToken) return `${code}?.javaClass`;
 			return `${this.typeOf(target).endsWith('?') || this.isAsserted(code) ? this.present(code, name, target) : code}.javaClass`;
 		}
@@ -281,10 +293,10 @@ export const accessMethods = {
 			const t = this.typeOf(e);
 			const code = `${e.questionDotToken || inChain ? RT.jsGetIfPresent : RT.jsGet}(${this.expr(target)}, ${kotlinString(name)})`;
 			// Library mode: a member an untyped object may lack, as script reads it (its type's undefined).
-			return isUntyped(spelledType(t)) || isWriteTarget(e) ? code : this.nullOk.has(e) || isCompared(e) || (!this.library && (e.questionDotToken || inChain) && testsMissing(e)) || (this.library && (e.questionDotToken || inChain) && this.isObjectType(t) && !((ts.isPropertyAccessExpression(e.parent) || ts.isElementAccessExpression(e.parent)) && e.parent.expression === e && !e.parent.questionDotToken)) ? this.fromAny(code, optionalType(t)) : this.library || t === 'Double' ? this.fromAnyCode(code, t, true) : this.fromAny(code, t);
+			return isUntyped(spelledType(t)) || isWriteTarget(e) ? code : this.nullOk.has(e) || isCompared(e) || (!this.library && this.nullTolerant(e) && /^JSRecord</.test(t)) || (!this.library && (e.questionDotToken || inChain) && testsMissing(e)) || (this.library && (e.questionDotToken || inChain) && this.isObjectType(t) && !((ts.isPropertyAccessExpression(e.parent) || ts.isElementAccessExpression(e.parent)) && e.parent.expression === e && !e.parent.questionDotToken)) ? this.fromAny(code, optionalType(t)) : this.library || t === 'Double' ? this.fromAnyCode(code, t, true) : this.fromAny(code, t);
 		}
 		if (byKey(this, e)) {
-			const read = base.endsWith('?') ? `${this.expr(target)}?.get(${kotlinString(name)})` : `${this.expr(target)}[${kotlinString(name)}]`;
+			const read = e.questionDotToken || inChain || base.endsWith('?') ? `${this.expr(target)}?.get(${kotlinString(name)})` : `${recv()}[${kotlinString(name)}]`;
 			const t = this.typeOf(e);
 			if (!this.library && !isWriteTarget(e) && /^JSRecord<Any\?>\??$/.test(base) && !isUntyped(spelledType(t)) && t !== 'Unit') return this.fromAny(read, t);
 			if (isWriteTarget(e) || t.endsWith('?')) return read;

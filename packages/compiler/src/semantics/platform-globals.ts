@@ -4,5 +4,5 @@ import type { Ledger } from './ledger.ts';
 export function otherPlatformTypings(ledger: Pick<Ledger, 'nativeSdk'>): RegExp {
 	return ledger.nativeSdk === 'apple'
 		? /(?:[\\/]@nativescript[\\/]types-android[\\/]|[\\/]typings[\\/]android\.d\.ts$|[\\/](?:windows|linux)\.d\.ts$)/
-		: /(?:[\\/]@nativescript[\\/]types-ios[\\/]|[\\/]objc![^/\\]+\.d\.ts$|[\\/]typings[\\/]ios\.d\.ts$|[\\/](?:windows|linux)\.d\.ts$)/;
+		: /(?:[\\/]@nativescript[\\/]types-ios[\\/]|[\\/](?:objc!|ns-native[\\/](?:ns|global)!)[^/\\]+\.d\.ts$|[\\/]typings[\\/]ios\.d\.ts$|[\\/](?:windows|linux)\.d\.ts$)/;
 }

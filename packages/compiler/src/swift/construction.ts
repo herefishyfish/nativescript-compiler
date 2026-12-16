@@ -97,12 +97,14 @@ export const constructionMethods = {
 			// `new (Cls as any)(…)`: the class itself constructed; a cast left in would be parenthesized again.
 			let inner: ts.Expression = e.expression;
 			while (ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isTypeAssertionExpression(inner) || ts.isNonNullExpression(inner)) inner = inner.expression;
-			// A call (`new (NSObject.extend({…}))()`) stays parenthesized: `new` would take the call's callee for its own.
+			// A call (`new (NSObject.extend({…}))()`), binary, or conditional stays parenthesized: `updateNewExpression` re-wraps non-LHS expressions.
 			if (!ts.isParenthesizedExpression(inner) && !ts.isCallExpression(inner)) {
 				const cls = this.resolve(inner);
 				const made = ts.factory.updateNewExpression(e, inner as ts.LeftHandSideExpression, e.typeArguments, e.arguments);
-				if (cls && cls.flags & ts.SymbolFlags.Class) this.constructedTypes.set(made, this.type(this.checker.getDeclaredTypeOfSymbol(cls), e));
-				return this.newExpr(made);
+				if (!ts.isParenthesizedExpression(made.expression)) {
+					if (cls && cls.flags & ts.SymbolFlags.Class) this.constructedTypes.set(made, this.type(this.checker.getDeclaredTypeOfSymbol(cls), e));
+					return this.newExpr(made);
+				}
 			}
 		}
 		const t = this.constructedTypes.get(e) ?? this.typeOf(e);
@@ -225,11 +227,12 @@ export const constructionMethods = {
 		if ((name === 'WeakMap' || name === 'WeakSet') && isGlobalBuiltin) return args.length ? `${t}(${this.iterable(args[0])})` : `${t}()`;
 		// `new interop.Reference(type, value)`: the type is only the runtime's; a sole argument of `interop.types` is a type too.
 		// `new interop.Pointer()`: the null pointer; one at an address is a value no compiled code has.
-		if (t === 'InteropPointer') {
+		const interopMember = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === 'interop' ? callee.name.text : null;
+		if (t === 'InteropPointer' || interopMember === 'Pointer') {
 			if (args.length) throw this.error(e, 'interop.Pointer at an address');
 			return 'InteropPointer()';
 		}
-		if (t === 'InteropReference') {
+		if (t === 'InteropReference' || interopMember === 'Reference') {
 			const isType = (x: ts.Expression) => ts.isPropertyAccessExpression(x) && x.expression.getText() === 'interop.types';
 			const value = args.length > 1 ? args[1] : args[0] && !isType(args[0]) ? args[0] : undefined;
 			return `InteropReference(${value ? this.coerce(value, 'Any?') : ''})`;
