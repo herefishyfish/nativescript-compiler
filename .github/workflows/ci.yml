@@ -67,7 +67,8 @@ jobs:
             packages/compiler/tests/issues-58-65.test.ts \
             packages/compiler/tests/issues-76-83.test.ts \
             packages/compiler/tests/issues-92-102.test.ts \
-            packages/compiler/tests/issue-103-destructuring-parity.test.ts
+            packages/compiler/tests/issue-103-destructuring-parity.test.ts \
+            packages/compiler/tests/preflight-eval-guard.test.ts
           node --test packages/effect-ui/tests/*.test.ts \
             packages/vue/tests/vue.test.ts \
             packages/octane/tests/octane.test.ts \
@@ -350,7 +351,8 @@ jobs:
             packages/compiler/tests/issues-58-65.test.ts \
             packages/compiler/tests/issues-76-83.test.ts \
             packages/compiler/tests/issues-92-102.test.ts \
-            packages/compiler/tests/issue-103-destructuring-parity.test.ts
+            packages/compiler/tests/issue-103-destructuring-parity.test.ts \
+            packages/compiler/tests/preflight-eval-guard.test.ts
 
   windows-smoke:
     name: Windows typecheck, CLI extension & path/Gradle smoke (Windows)
