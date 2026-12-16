@@ -501,6 +501,30 @@ export const nativeCallsMethods = {
 		}
 	},
 
+	/** Whether a named property inside `new NativeClass({ key: value })` targets an optional Swift parameter. */
+	constructorArgOptional(this: NativeAPI, e: ts.NewExpression, key: string): boolean | undefined {
+		try {
+			const r = this.receiver(e.expression);
+			if (!r || !r.isStatic) return undefined;
+			const o = e.arguments?.length === 1 && ts.isObjectLiteralExpression(e.arguments[0]) ? e.arguments[0] : null;
+			if (!o) return undefined;
+			const keys = o.properties.map((p) => p.name?.getText()).filter((k): k is string => !!k);
+			const init = this.found(lookupConstructor(r.module, r.name, keys));
+			if (!init) return undefined;
+			const matchedLabels = new Set(init.labels.filter((l): l is string => !!l && keys.includes(l)));
+			const remaining = keys.filter((k) => !matchedLabels.has(k));
+			let remIdx = 0;
+			for (let i = 0; i < init.labels.length; i++) {
+				const k = init.labels[i] && keys.includes(init.labels[i]!) ? init.labels[i]! : remaining[remIdx++];
+				if (k === key) return init.params[i] !== undefined ? optional(init.params[i]) : undefined;
+			}
+			return undefined;
+		} catch (e) {
+			rethrowUnlessRefused(e);
+			return undefined;
+		}
+	},
+
 	/**
 	 * Whether a typings declaration's Swift binding holds nil (an optional): a property's value, a method's result, a
 	 * parameter's argument, or a parameter of a block the method takes. False where the tables have no such member.

@@ -366,9 +366,25 @@ export function overloadedContextualParam(n: ts.Node, checker: ts.TypeChecker): 
 	return kinds.size > 1;
 }
 
+/**
+ * An unannotated setter parameter (`set y(val)`) whose paired getter always throws (`get y() { throw ... }`) inherits
+ * `never`/`void` from TypeScript even though runtime callers pass real values. Keep it untyped (`Any?`).
+ */
+function unannotatedNeverSetterParam(n: ts.Node, checker: ts.TypeChecker): boolean {
+	let p: ts.ParameterDeclaration | undefined;
+	if (ts.isParameter(n)) p = n;
+	else if (ts.isIdentifier(n)) {
+		const decl = ts.isParameter(n.parent) && n.parent.name === n ? n.parent : checker.getSymbolAtLocation(n)?.valueDeclaration;
+		if (decl && ts.isParameter(decl)) p = decl;
+	}
+	if (!p || p.type || !ts.isSetAccessorDeclaration(p.parent)) return false;
+	const t = checker.getTypeAtLocation(p);
+	return !!(t.flags & (ts.TypeFlags.Never | ts.TypeFlags.Void));
+}
+
 /** Whether a parameter (or reference to it) must stay untyped (`Any?`) to preserve runtime receiver binding or overloaded call signatures. */
 export function untypedRuntimeParam(n: ts.Node, checker: ts.TypeChecker): boolean {
-	return bindsReceiverParam(n, checker) || overloadedContextualParam(n, checker);
+	return bindsReceiverParam(n, checker) || overloadedContextualParam(n, checker) || unannotatedNeverSetterParam(n, checker);
 }
 
 /**

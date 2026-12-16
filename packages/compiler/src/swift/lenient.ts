@@ -155,7 +155,13 @@ export const lenientMethods = {
 		if (ts.isConditionalExpression(p)) return p.condition === x || this.looseTolerated(p);
 		if (ts.isTemplateSpan(p)) return true;
 		if (ts.isVariableDeclaration(p)) return p.initializer === x && ts.isIdentifier(p.name);
-		if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) return this.dynamicLiterals.has(p.parent) || this.shapeFieldTakesUndefined(p);
+		if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) {
+			if (ts.isObjectLiteralExpression(p.parent) && ts.isNewExpression(p.parent.parent) && p.parent.parent.arguments?.[0] === p.parent) {
+				const native = this.native.constructorArgOptional(p.parent.parent, p.name.getText());
+				if (native !== undefined) return native;
+			}
+			return this.dynamicLiterals.has(p.parent) || this.shapeFieldTakesUndefined(p);
+		}
 		if (ts.isSpreadAssignment(p) || (ts.isPropertyDeclaration(p) && p.initializer === x)) return true;
 		if (ts.isReturnStatement(p)) {
 			const fn = ts.findAncestor(p, ts.isFunctionLike);

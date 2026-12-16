@@ -249,3 +249,68 @@ export class Holder {
 	assert.ok(!code.includes('self.current = v!'), `must not force-unwrap optional written to IUO field:\n${code}`);
 	assert.ok(code.includes('self.current = v'), `expected plain assignment to IUO field:\n${code}`);
 });
+
+test('if #available with multiple throwing && conditions hoists try outside &&', () => {
+	if (process.platform !== 'darwin') return;
+	const { code } = translateSwift(
+		{
+			'objc!UIKit.d.ts': `
+declare class UITab {}
+`,
+			'entry.ts': `
+export interface Box { items: number[]; flag: boolean; }
+export function check(box: Box, value: number): boolean {
+  if (typeof UITab !== 'undefined' && !box.flag && box.items && value < box.items.length) {
+    return true;
+  }
+  return false;
+}
+`,
+		},
+		{ lenient: true },
+	);
+	assert.ok(code.includes('if #available(iOS 18, *), try ('), `expected hoisted try outside && after #available:\n${code}`);
+	assert.ok(!code.includes(') && (try '), `must not emit throwing && with inner (try ...):\n${code}`);
+});
+
+test('lenient native object-literal constructor unwraps non-optional parameter with jsObjectRequired', () => {
+	if (process.platform !== 'darwin') return;
+	const { code } = translateSwift(
+		{
+			'objc!WebKit.d.ts': `
+declare class WKWebViewConfiguration { static new(): WKWebViewConfiguration; }
+declare class WKWebView { constructor(params: { frame: any; configuration: WKWebViewConfiguration }); }
+`,
+			'objc!CoreGraphics.d.ts': `
+declare const CGRectZero: any;
+`,
+			'entry.ts': `
+export function makeView(configuration: WKWebViewConfiguration): WKWebView {
+  return new WKWebView({ frame: CGRectZero, configuration: configuration });
+}
+`,
+		},
+		{ lenient: true },
+	);
+	assert.ok(code.includes('configuration: jsObjectRequired(configuration)'), `expected jsObjectRequired(configuration) in WKWebView init:\n${code}`);
+	assert.ok(code.includes('return try WKWebView('), `expected try on WKWebView init with jsObjectRequired:\n${code}`);
+});
+
+test('unannotated setter paired with throwing getter keeps parameter untyped (not Void)', () => {
+	const { code } = translateSwift(
+		{
+			'entry.ts': `
+export let captured: any;
+export function make(): any {
+  return {
+    get y() { throw new Error('no get'); },
+    set y(val) { captured = val; },
+  };
+}
+`,
+		},
+		{ lenient: true },
+	);
+	assert.ok(!code.includes('let val: Void'), `setter parameter must not be typed Void:\n${code}`);
+	assert.ok(code.includes('val: Any?'), `expected untyped setter parameter:\n${code}`);
+});

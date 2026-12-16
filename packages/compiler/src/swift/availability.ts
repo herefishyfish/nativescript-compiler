@@ -60,7 +60,12 @@ export const availabilityMethods = {
 			while (ts.isParenthesizedExpression(e)) e = e.expression;
 			return ts.isBinaryExpression(e) && e.operatorToken.kind === op ? [...terms(e.left, op), ...terms(e.right, op)] : [e];
 		};
-		const join = (xs: ts.Expression[], op: string) => xs.map((x) => `(${this.tryPrefix(x)}${this.cond(x)})`).join(` ${op} `);
+		const join = (xs: ts.Expression[], op: string) => {
+			const parts = xs.map((x) => ({ pre: this.tryPrefix(x), code: this.cond(x) }));
+			if (parts.length === 1) return `(${parts[0].pre}${parts[0].code})`;
+			const throwing = parts.some((p) => p.pre || /\btry\s/.test(p.code));
+			return throwing ? `try (${parts.map((p) => `(${p.code})`).join(` ${op} `)})` : parts.map((p) => `(${p.code})`).join(` ${op} `);
+		};
 		const all = terms(s.expression, ts.SyntaxKind.AmpersandAmpersandToken);
 		const present = all.map((x) => this.availabilityTest(x)).find((t) => t?.present);
 		if (present) {
