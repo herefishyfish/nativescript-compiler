@@ -376,10 +376,17 @@ export const callsMethods = {
 						const paramCount = Math.max(2, callback.parameters.length);
 						const declParams = slotTypes.slice(0, paramCount).map((st, idx) => `${argNames[idx]}: ${st}`).join(', ');
 						const callArgs = callback.parameters.map((p, idx) => this.convert(argNames[idx], slotTypes[idx], this.paramType(p).replace(/!$/, ''))).join(', ');
-						const call = this.marks.tryIf(throwing, `(${this.closure(callback)})(${callArgs})`);
-						const retType = this.returnTypeOf(callback);
+						const closureCode = this.closure(callback);
+						const call = this.marks.tryIf(throwing, `(${closureCode})(${callArgs})`);
+						const retType = /\)\s*(?:throws\s*)?->\s*([^\s{]+)\s+in\b/.exec(closureCode)?.[1] ?? this.returnTypeOf(callback);
 						const voidRet = isOptional(acc) ? 'return nil' : acc === 'Double' ? 'return Double.nan' : acc === 'String' ? 'return "undefined"' : acc === 'Bool' ? 'return false' : `throw JSException(JSTypeError("Cannot convert undefined to ${acc}"))`;
-						const body = voidLiteral ? `${call}; ${voidRet}` : `return ${this.convert(call, retType, acc)}`;
+						const body = voidLiteral
+							? `${call}; ${voidRet}`
+							: retType === acc
+								? `return ${call}`
+								: retType === optionalType(acc)
+									? `return ${this.undefinedAs(call, acc)}`
+									: `return ${this.convert(call, retType, acc)}`;
 						const bodyThrows = throwing || /\b(try|throw)\b/.test(body);
 						const fnCode = `{ (${declParams}) ${bodyThrows ? 'throws ' : ''}-> ${acc} in ${body} }`;
 						return init ? `${this.expr(target)}${q}.${method}(${fnCode}, ${this.coerce(init, acc)})` : `${this.expr(target)}${q}.${method}(${fnCode})`;
@@ -474,8 +481,9 @@ export const callsMethods = {
 				const rt = this.typeOf(e);
 				return rt.endsWith('?') || isUntyped(spelledType(rt)) || rt === 'Void' || ts.isExpressionStatement(e.parent) || comparedToNullish(e) || this.rawOptional.has(e) ? code : this.undefinedAs(this.marks.parens(code), rt);
 			}
-			if (t === 'JSDate' && DATE_SETTER_KINDS[method] && e.arguments.some((a) => this.typeOf(a) !== 'Double')) {
-				const [utc, kind] = DATE_SETTER_KINDS[method];
+			const dateSetter = t === 'JSDate' ? DATE_SETTER_KINDS.get(method) : undefined;
+			if (dateSetter && e.arguments.some((a) => this.typeOf(a) !== 'Double')) {
+				const [utc, kind] = dateSetter;
 				return `${this.expr(target)}${q}.setFieldsAny(utc: ${utc}, kind: ${kind}, [${e.arguments.map((a) => this.coerce(a, 'Any?')).join(', ')}])`;
 			}
 			if (t === 'JSObject') {

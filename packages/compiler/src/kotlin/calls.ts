@@ -404,7 +404,7 @@ export const callsMethods = {
 			}
 			if (t === 'JSDate' && method === 'toISOString') return `${this.expr(target)}${q}.toISOString()`;
 			if (t === 'JSDate' && /^set(?:UTC)?(?:Time|Milliseconds|Seconds|Minutes|Hours|Date|Month|FullYear)$/.test(method)) {
-				const spec = DATE_SETTER_KINDS[method];
+				const spec = DATE_SETTER_KINDS.get(method);
 				if (spec && e.arguments.some((a) => this.typeOf(a) !== 'Double')) {
 					return `${this.expr(target)}${q}.setFieldsAny(${spec[0]}, ${spec[1]}, listOf(${e.arguments.map((a) => this.coerce(a, 'Any?')).join(', ')}))`;
 				}
