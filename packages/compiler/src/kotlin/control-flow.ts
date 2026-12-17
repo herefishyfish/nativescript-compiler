@@ -159,12 +159,12 @@ export const controlFlowMethods = {
 			const body = this.block(s.catchClause.block);
 			const block = s.catchClause.block;
 			const names = binding ? boundNames(binding.name) : [];
-			const bind = names.some((n) => mentions(body, ident(n.text)))
+			const bind = binding && (!ts.isIdentifier(binding.name) || names.some((n) => mentions(body, ident(n.text))))
 				? this.nested(() =>
 						this.bindTo(
-							binding!.name,
+							binding.name,
 							`${RT.jsCaught}(${caught})`,
-							'',
+							ts.isIdentifier(binding.name) ? '' : 'Any?',
 							names.some((n) => assignsTo(block, this.checker.getSymbolAtLocation(n), this.checker)),
 						),
 					) + '\n'

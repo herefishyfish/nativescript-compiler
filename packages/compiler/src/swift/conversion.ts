@@ -488,7 +488,8 @@ export const conversionMethods = {
 			this.underTry = true;
 			let body: string;
 			try {
-				body = g.result === 'Void' ? `_ = ${call}` : f.result === 'Void' && isOptional(g.result) ? `${call}; return nil` : `return ${this.convert(called, f.result, g.result)}`;
+				const voidRet = isOptional(g.result) ? 'return nil' : g.result === 'Double' ? 'return Double.nan' : g.result === 'String' ? 'return "undefined"' : g.result === 'Bool' ? 'return false' : `throw JSException(JSTypeError("Cannot convert undefined to ${g.result}"))`;
+				body = g.result === 'Void' ? `_ = ${call}` : f.result === 'Void' ? `${call}; ${voidRet}` : `return ${this.convert(called, f.result, g.result)}`;
 			} finally {
 				[this.optionalSlot, this.underTry] = outer;
 			}

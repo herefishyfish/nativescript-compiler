@@ -217,6 +217,25 @@ export const overridesMethods = {
 		const numeric = /^(Int|Long|Float|Short|Byte)\??$/.exec(from);
 		if (numeric && to.startsWith('Double')) return from.endsWith('?') ? `${code}?.toDouble()` : `${code}.toDouble()`;
 		if (!this.library && from.replace(/\?$/, '') === 'String' && to.replace(/\?$/, '') === 'Double') return this.fromAny(code, to);
+		if (!this.library && (from === 'Boolean' || from === 'Boolean?') && (to === 'Double' || to === 'Double?')) {
+			if (from === 'Boolean?' && to === 'Double?') return `(${code})?.let { if (it) 1.0 else 0.0 }`;
+			if (from === 'Boolean?') return `(if ((${code}) == true) 1.0 else 0.0)`;
+			return `(if (${code}) 1.0 else 0.0)`;
+		}
+		if (!this.library && (from === 'JSSymbol' || from === 'JSSymbol?') && (to === 'Double' || to === 'Double?')) {
+			return from === 'JSSymbol?' && to === 'Double?' ? `(${code})?.let { ${RT.jsToNumber}(it) }` : `${RT.jsToNumber}(${code})`;
+		}
+		if (!this.library && (from === 'JSSymbol' || from === 'JSSymbol?') && (to === 'String' || to === 'String?')) {
+			return from === 'JSSymbol?' && to === 'String?' ? `(${code})?.let { ${RT.jsToStringThrowing}(it) }` : `${RT.jsToStringThrowing}(${code})`;
+		}
+		if (!this.library && (from === 'Double' || from === 'Double?') && (to === 'String' || to === 'String?')) {
+			if (from === 'Double?' && to === 'String?') return `(${code})?.let { ${RT.jsToString}(it) }`;
+			if (from === 'Double?') return `((${code})?.let { ${RT.jsToString}(it) } ?: "")`;
+			return `${RT.jsToString}(${code})`;
+		}
+		if (!this.library && (to === 'Double' || to === 'Double?') && (from.replace(/\?$/, '') === 'JSObject' || this.isShapeType(from.replace(/\?$/, '')))) {
+			return from.endsWith('?') && to === 'Double?' ? `(${code})?.let { ${RT.jsToNumber}(it) }` : `${RT.jsToNumber}(${code})`;
+		}
 		// An object of a known shape where a dictionary is wanted: a dictionary of its entries.
 		const record = /^JSRecord<(.+)>$/.exec(to.replace(/\?$/, ''));
 		const fromShape = from.replace(/\?$/, '');

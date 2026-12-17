@@ -15,8 +15,8 @@ public func jsArg(_ arguments: [Any?], _ index: Int) -> Any? {
 public func jsDelete(_ object: Any?, _ key: String) throws -> Bool {
     switch jsIdentity(jsFlat(object)) {
     case let cls as AnyClass:
-        if key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(cls) != nil {
-            throw JSException(JSTypeError("Cannot delete property 'BYTES_PER_ELEMENT'"))
+        if (key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(cls) != nil {
+            throw JSException(JSTypeError("Cannot delete property '\(key)'"))
         }
         return true
     case let error as JSError:
@@ -336,6 +336,9 @@ public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
     case let cls as AnyClass:
         if key == "BYTES_PER_ELEMENT", let bpe = jsTypedArrayClassBytesPerElement(cls) {
             return JSObject([("value", bpe), ("writable", false), ("enumerable", false), ("configurable", false)])
+        }
+        if key == "prototype", let proto = jsTypedArrayClassPrototype(cls) {
+            return JSObject([("value", proto), ("writable", false), ("enumerable", false), ("configurable", false)])
         }
         return nil
     case let o as JSObject: return o.descriptor(key)

@@ -713,6 +713,9 @@ export const placementMethods = {
 		if (!this.library && this.isShapeType(sb) && /^JSRecord<.+>$/.test(tb)) {
 			return this.convert(this.expr(e), source, target);
 		}
+		if (!this.library && (tb === 'Double' || tb === 'String') && sb !== tb && (['Boolean', 'JSSymbol', 'String', 'Double', 'JSObject'].includes(sb) || this.isShapeType(sb))) {
+			return this.convert(this.expr(e), source, target);
+		}
 		if ((this.lenient || this.lenientApp || this.inPluginFile(e)) && sb !== tb && this.sourceClassNames().has(sb) && this.sourceClassNames().has(tb)) return this.classCast(this.functionValue(e), source, target);
 		if (sb !== tb && this.sourceClassNames().has(tb) && ['Double', 'String', 'Boolean'].includes(sb)) return isNullable(target) ? `((${this.functionValue(e)} as Any?) as? ${tb})` : this.fromAny(this.functionValue(e), target);
 		// Library/plugin/app mode: one Java class where script declares another (`getActivity()`'s FragmentActivity for an AppCompatActivity, `Throwable` for `Exception`, `Exception` for `FacebookException`): cast, as script trusts it.

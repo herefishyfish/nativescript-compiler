@@ -1276,7 +1276,7 @@ public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
         }
     }
     // A class itself (`cls.prototype`), before any cast a class object could wrongly pass as an instance.
-    if shape == nil, let cls = object as? AnyClass { return key == "prototype" ? JSPrototypes.of(cls) : JSPrototypes.staticMember(cls, key) ?? (key == "name" ? jsClassValueName(cls) : nil) }
+    if shape == nil, let cls = object as? AnyClass { return key == "prototype" ? (jsTypedArrayClassPrototype(cls) ?? JSPrototypes.of(cls)) : JSPrototypes.staticMember(cls, key) ?? (key == "name" ? jsClassValueName(cls) : nil) }
     switch object {
     case nil:
         throw JSException(JSTypeError("Cannot read properties of undefined (reading '\(key)')"))
@@ -1384,6 +1384,16 @@ func jsStructMember(_ value: Any?, _ key: String) -> Any? {
 public func jsRequired<T>(_ value: T?, _ name: String) throws -> T {
     guard let value else { throw jsUndefinedValue(name) }
     return value
+}
+
+/// `RequireObjectCoercible(value)`: throws TypeError on `null` or `undefined` (e.g. empty `{}` destructuring).
+@inline(__always)
+public func jsRequireObjectCoercible(_ value: Any?) throws {
+    let flat = jsFlat(value)
+    if flat == nil || flat is JSNull {
+        let what = flat == nil ? "undefined" : "null"
+        throw JSException(JSTypeError("Cannot destructure '\(what)' as it is \(what)."))
+    }
 }
 
 @inline(never)
@@ -1506,8 +1516,8 @@ public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
     case is JSNull:
         throw JSException(JSTypeError("Cannot set properties of null (setting '\(key)')"))
     case let cls as AnyClass:
-        if key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(cls) != nil {
-            throw JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'"))
+        if (key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(cls) != nil {
+            throw JSException(JSTypeError("Cannot assign to read only property '\(key)'"))
         }
         JSPrototypes.declareStatics(cls, [(key, { value })])
     case let function? where (key == "name" || key == "length") && jsIsFunction(function):

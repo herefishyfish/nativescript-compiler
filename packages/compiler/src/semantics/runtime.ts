@@ -223,6 +223,7 @@ const SHARED = [
 	'jsReplaceAll',
 	'jsReport',
 	'jsReportUncaught',
+	'jsRequireObjectCoercible',
 	'jsRequired',
 	'jsRestrict',
 	'jsRound',

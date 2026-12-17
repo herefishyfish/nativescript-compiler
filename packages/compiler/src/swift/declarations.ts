@@ -317,6 +317,7 @@ export const declarationsMethods = {
 				arrayValue = true;
 			}
 		}
+		if (ts.isObjectBindingPattern(name) && !name.elements.length) return `${i}try ${RT.jsRequireObjectCoercible}(${value})`;
 		name.elements.forEach((el, k) => {
 			if (ts.isOmittedExpression(el)) return;
 			if (el.dotDotDotToken) {

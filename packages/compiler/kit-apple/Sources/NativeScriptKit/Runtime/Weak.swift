@@ -39,9 +39,11 @@ private struct JSWeakEntry<Value> {
     var value: Value
 }
 
-/// The identity of a weak collection's key; nil for a primitive, which cannot be one.
+/// The identity of a weak collection's key; nil for a primitive (other than a non-registered Symbol), which cannot be one.
 private func jsWeakKey(_ key: Any?) -> AnyObject? {
-    guard let v = jsIdentity(jsFlat(key)), jsIsObject(v), !(v is JSNull), !(v is JSSymbol) else { return nil }
+    guard let flat = jsFlat(key) else { return nil }
+    if let sym = flat as? JSSymbol { return JSSymbol.keyFor(sym) == nil ? sym : nil }
+    guard let v = jsIdentity(flat), jsIsObject(v), !(v is JSNull) else { return nil }
     return v as AnyObject
 }
 

@@ -16,9 +16,11 @@ open class JSError(message: String = "", cause: Any? = null) : JSDynamic {
         private set
     var ownsCause: Boolean = cause != null
         private set
-    open var message: String = message
+    private var storedMessage: String = message
+    open var message: String
+        get() = if (ownsMessage) storedMessage else JSPrototypes.holder(this.javaClass, "message")?.get("message", this)?.let { jsToString(it) } ?: storedMessage
         set(value) {
-            field = value
+            storedMessage = value
             ownsMessage = true
         }
     open var cause: Any? = cause
@@ -45,6 +47,9 @@ open class JSError(message: String = "", cause: Any? = null) : JSDynamic {
 
     internal fun defineOwn(key: String, d: JSPropertyDescriptor) {
         val props = properties ?: JSObject().also { properties = it }
+        if (!props.has(key) && jsErrorOwns(this, key)) {
+            props.defineProperty(key, JSPropertyDescriptor(value = jsGet(key), hasValue = true, writable = true, enumerable = false, configurable = true))
+        }
         props.defineProperty(key, d)
         if (d.hasValue) when (key) {
             "name" -> name = jsToString(d.value)
@@ -64,8 +69,8 @@ open class JSError(message: String = "", cause: Any? = null) : JSDynamic {
     internal fun deleteOwn(key: String): Boolean {
         properties?.let { if (it.has(key) && !it.delete(key)) return false }
         when (key) {
-            "message" -> { ownsMessage = false; message = "" }
-            "cause" -> { ownsCause = false; cause = null }
+            "message" -> { storedMessage = ""; ownsMessage = false }
+            "cause" -> { cause = null; ownsCause = false }
         }
         return true
     }
@@ -293,6 +298,13 @@ fun jsObjectRequired(): Nothing = throw JSException(JSTypeError("Cannot convert 
 
 /** Undefined given to a field Kotlin holds present (`name`): a TypeError naming it, never a value made up for it. */
 fun <T : Any> jsRequired(value: T?, name: String): T = value ?: throw JSException(JSTypeError("$name is undefined"))
+
+/** `RequireObjectCoercible(value)`: throws TypeError on `null` or `undefined` (e.g. empty `{}` destructuring). */
+fun jsRequireObjectCoercible(value: Any?) {
+    if (value == null || value === JSNull) {
+        throw JSException(JSTypeError("Cannot destructure '${if (value == null) "undefined" else "null"}' as it is ${if (value == null) "undefined" else "null"}."))
+    }
+}
 
 /**
  * A destructured parameter's value, `key` its pattern's first property or null for an array pattern: undefined or

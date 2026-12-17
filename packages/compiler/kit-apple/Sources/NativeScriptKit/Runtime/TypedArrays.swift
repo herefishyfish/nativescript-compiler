@@ -901,6 +901,39 @@ func jsTypedArrayConstructor(_ kind: JSTypedArrayKind) -> AnyClass {
     }
 }
 
+func jsTypedArrayPrototype(_ kind: JSTypedArrayKind) -> AnyObject {
+    switch kind {
+    case .int8: return JSInt8Array.jsPrototype
+    case .uint8: return JSUint8Array.jsPrototype
+    case .uint8Clamped: return JSUint8ClampedArray.jsPrototype
+    case .int16: return JSInt16Array.jsPrototype
+    case .uint16: return JSUint16Array.jsPrototype
+    case .int32: return JSInt32Array.jsPrototype
+    case .uint32: return JSUint32Array.jsPrototype
+    case .float32: return JSFloat32Array.jsPrototype
+    case .float64: return JSFloat64Array.jsPrototype
+    case .bigInt64: return JSBigInt64Array.jsPrototype
+    case .bigUint64: return JSBigUint64Array.jsPrototype
+    }
+}
+
+func jsTypedArrayClassPrototype(_ cls: AnyClass) -> AnyObject? {
+    switch cls {
+    case is JSInt8Array.Type: return JSInt8Array.jsPrototype
+    case is JSUint8Array.Type: return JSUint8Array.jsPrototype
+    case is JSUint8ClampedArray.Type: return JSUint8ClampedArray.jsPrototype
+    case is JSInt16Array.Type: return JSInt16Array.jsPrototype
+    case is JSUint16Array.Type: return JSUint16Array.jsPrototype
+    case is JSInt32Array.Type: return JSInt32Array.jsPrototype
+    case is JSUint32Array.Type: return JSUint32Array.jsPrototype
+    case is JSFloat32Array.Type: return JSFloat32Array.jsPrototype
+    case is JSFloat64Array.Type: return JSFloat64Array.jsPrototype
+    case is JSBigInt64Array.Type: return JSBigInt64Array.jsPrototype
+    case is JSBigUint64Array.Type: return JSBigUint64Array.jsPrototype
+    default: return nil
+    }
+}
+
 private var jsTypedArrayPrototypes: [ObjectIdentifier: AnyObject] = [:]
 
 @inline(__always)

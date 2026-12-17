@@ -609,7 +609,7 @@ fun jsSet(target: Any?, key: String, value: Any?) {
         is Function<*>, is JSFunction -> if ((key == "length" || key == "name") && jsFunctionProperties(target, false)?.has(key) != true)
             throw JSException(JSTypeError("Cannot assign to read only property '$key' of function '${jsToString(target)}'"))
         else jsFunctionProperties(target, true)!!.put(key, value)
-        is Class<*> -> if (key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(target) != null) throw JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'")) else JSPrototypes.declareStatics(target, listOf(key to { value }))
+        is Class<*> -> if ((key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(target) != null) throw JSException(JSTypeError("Cannot assign to read only property '$key'")) else JSPrototypes.declareStatics(target, listOf(key to { value }))
         is String, is Double, is Boolean, is JSSymbol, is JSBigInt, Unit -> {}
         else -> jsJavaSet(target, key, value)
     }

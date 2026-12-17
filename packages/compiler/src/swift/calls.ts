@@ -13,6 +13,7 @@ import { baseMethod } from '../semantics/classes.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
 import { isKitInstanceMethod } from '../program/core-facts.ts';
 import { appModuleRegistrations, dynamicImportModule } from '../program/module-order.ts';
+import { DATE_SETTER_KINDS } from '../semantics/apis/date.ts';
 
 export const callsMethods = {
 	/** How many parameters the called function declares (JavaScript ignores extra arguments). */
@@ -355,6 +356,36 @@ export const callsMethods = {
 			if (method === 'join' && isTypedArrayType(t) && !q && e.arguments.length === 1 && !ts.isSpreadElement(e.arguments[0])) return `${this.expr(target)}.join(${this.joinSeparator(e.arguments[0])})`;
 			const typedThisArg = isTypedArrayType(t) ? this.typedArrayThisArgCall(e) : null;
 			if (typedThisArg) return this.ignoringThisArg(e, target, () => this.call(typedThisArg));
+			if (isTypedArrayType(t) && (method === 'reduce' || method === 'reduceRight') && e.arguments.length >= 1) {
+				const callback = e.arguments[0];
+				const init = e.arguments[1];
+				if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) {
+					const el = t.startsWith('JSBig') ? 'JSBigInt' : 'Double';
+					const acc = init ? this.typeOf(e) : el;
+					const hasReturnExpr = (node: ts.Node): boolean => {
+						if (ts.isReturnStatement(node)) return !!node.expression;
+						if (ts.isFunctionLike(node) && node !== callback) return false;
+						return !!ts.forEachChild(node, hasReturnExpr);
+					};
+					const voidLiteral = !isUntyped(spelledType(acc)) && (this.returnTypeOf(callback) === 'Void' || (ts.isBlock(callback.body) && !hasReturnExpr(callback.body)));
+					const shortLiteral = callback.parameters.length < 2;
+					if (voidLiteral || shortLiteral) {
+						const throwing = this.throwsInfo.fn(callback);
+						const slotTypes = [acc, el, 'Double', t];
+						const argNames = ['__a', '__e', '__i', '__r'];
+						const paramCount = Math.max(2, callback.parameters.length);
+						const declParams = slotTypes.slice(0, paramCount).map((st, idx) => `${argNames[idx]}: ${st}`).join(', ');
+						const callArgs = callback.parameters.map((p, idx) => this.convert(argNames[idx], slotTypes[idx], this.paramType(p).replace(/!$/, ''))).join(', ');
+						const call = this.marks.tryIf(throwing, `(${this.closure(callback)})(${callArgs})`);
+						const retType = this.returnTypeOf(callback);
+						const voidRet = isOptional(acc) ? 'return nil' : acc === 'Double' ? 'return Double.nan' : acc === 'String' ? 'return "undefined"' : acc === 'Bool' ? 'return false' : `throw JSException(JSTypeError("Cannot convert undefined to ${acc}"))`;
+						const body = voidLiteral ? `${call}; ${voidRet}` : `return ${this.convert(call, retType, acc)}`;
+						const bodyThrows = throwing || /\b(try|throw)\b/.test(body);
+						const fnCode = `{ (${declParams}) ${bodyThrows ? 'throws ' : ''}-> ${acc} in ${body} }`;
+						return init ? `${this.expr(target)}${q}.${method}(${fnCode}, ${this.coerce(init, acc)})` : `${this.expr(target)}${q}.${method}(${fnCode})`;
+					}
+				}
+			}
 			if (isKit(spelledType(t), 'JSArray')) {
 				// `observers?.find(…)` on an array TypeScript types as present, which lenient code may hold as undefined: cast to optional, valid either way.
 				const checked = !callee.questionDotToken && !ts.isOptionalChain(callee) ? this.receiver(target, method) : null;
@@ -442,6 +473,10 @@ export const callsMethods = {
 				const code = this.collectionMethod(method, target, e, '', `(${this.expr(target)} as ${optionalType(receiverType)})?`);
 				const rt = this.typeOf(e);
 				return rt.endsWith('?') || isUntyped(spelledType(rt)) || rt === 'Void' || ts.isExpressionStatement(e.parent) || comparedToNullish(e) || this.rawOptional.has(e) ? code : this.undefinedAs(this.marks.parens(code), rt);
+			}
+			if (t === 'JSDate' && DATE_SETTER_KINDS[method] && e.arguments.some((a) => this.typeOf(a) !== 'Double')) {
+				const [utc, kind] = DATE_SETTER_KINDS[method];
+				return `${this.expr(target)}${q}.setFieldsAny(utc: ${utc}, kind: ${kind}, [${e.arguments.map((a) => this.coerce(a, 'Any?')).join(', ')}])`;
 			}
 			if (t === 'JSObject') {
 				const code = `${RT.jsCallMethod}(${this.expr(target)}, ${swiftString(method)}${this.untypedArgs(e)})`;

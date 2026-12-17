@@ -894,7 +894,7 @@ export const accessMethods = {
 				return { read: `Double(${plan.length})`, directField: false };
 			case 'arrayIndex': {
 				const swElem = this.marks.elementOf(recv, plan.index);
-				const swWant = el.initializer && this.states.bindingDefault(el) !== 'never' && !isOptional(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+				const swWant = ((el.initializer && this.states.bindingDefault(el) !== 'never') || this.states.optionalObjectPiece(el)) && !isOptional(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
 				if (isUntyped(spelledType(plan.elemType)) && !isUntyped(spelledType(swWant))) return { read: this.fromAny(this.marks.orNil(swElem), swWant), directField: false };
 				if (!isOptional(swWant) && !isUntyped(spelledType(swWant))) return { read: this.undefinedAs(swElem, swWant), directField: false };
 				return { read: isUntyped(spelledType(plan.elemType)) ? this.marks.orNil(swElem) : swElem, directField: false };

@@ -812,6 +812,10 @@ open class JSSet<Element>: Sequence, JSSetProtocol, JSReactiveConvertible, Custo
         try forEach { value in try body(value, value) }
     }
 
+    public final func forEach(_ body: (Element, Element, JSSet<Element>) throws -> Void) rethrows {
+        try forEach { value in try body(value, value, self) }
+    }
+
     open func values() -> JSIterator<Element> {
         jsTracker?.track()
         let cursor = table.makeCursor()

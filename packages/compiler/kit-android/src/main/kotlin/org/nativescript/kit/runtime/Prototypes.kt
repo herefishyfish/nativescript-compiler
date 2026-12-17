@@ -209,7 +209,7 @@ object JSPrototypes {
 
 /** `Cls.prototype` and `Cls.member` of a class held as a value; else the Java class's own statics. */
 internal fun jsClassGet(cls: Class<*>, key: String): Any? {
-    if (key == "prototype") return JSPrototypes.of(cls)
+    if (key == "prototype") return jsTypedArrayClassPrototype(cls) ?: JSPrototypes.of(cls)
     JSPrototypes.staticMember(cls, key)?.let { return it.value }
     // A class's `name` is its own, as script declared it, before any static Java member.
     if (key == "name") return cls.simpleName
@@ -245,6 +245,7 @@ fun jsGetPrototypeOf(value: Any?): Any? = when (val v = jsBox(value)) {
     is JSObject -> JSPrototypes.prototypeOf(v)
     is JSRecord<*> -> JSPrototypes.prototypeOf(v.obj)
     is Class<*> -> JSPrototypes.prototypeOfClass(v)
+    is JSTypedArray<*, *> -> JSPrototypes.customPrototypeOf(v) ?: if (v.isPrototype) JSPrototypes.builtin("TypedArray") else jsTypedArrayPrototype(v.kind)
     is JSArray<*>, is Pair<*, *>, is Triple<*, *, *> -> JSPrototypes.builtin("Array")
     is String -> JSPrototypes.builtin("String")
     is Boolean -> JSPrototypes.builtin("Boolean")
@@ -264,7 +265,7 @@ fun jsGetPrototypeOf(value: Any?): Any? = when (val v = jsBox(value)) {
 
 /** `Object.prototype.hasOwnProperty.call(object, key)`. */
 fun jsHasOwn(target: Any?, key: String): Boolean = when (val v = jsBox(target)) {
-    is Class<*> -> key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(v) != null
+    is Class<*> -> (key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(v) != null
     is JSError -> jsErrorOwns(v, key) || v.hasOwnProp(key) || (v as? JSExpando)?.jsExpando?.has(key) == true || key in v.jsKeys
     is JSTypedArray<*, *> -> (v.isPrototype && (v.protoProps?.has(key) == true || key == "BYTES_PER_ELEMENT" || (key == "constructor" && !v.deletedConstructor))) || key in v.jsKeys
     is JSObject -> v.has(key)

@@ -759,7 +759,7 @@ export const accessMethods = {
 				return { read: `${plan.length}.0`, directField: false };
 			case 'arrayIndex': {
 				const ktElem = `${value}.element(${plan.index}.0)`;
-				const ktWant = el.initializer && this.states.bindingDefault(el) !== 'never' && !isNullable(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
+				const ktWant = ((el.initializer && this.states.bindingDefault(el) !== 'never') || this.states.optionalObjectPiece(el)) && !isNullable(target) && !isUntyped(spelledType(target)) ? optionalType(target) : target;
 				if (isUntyped(spelledType(plan.elemType)) && !isUntyped(spelledType(ktWant))) return { read: this.fromAny(ktElem, ktWant), directField: false };
 				return { read: !isNullable(ktWant) && !isUntyped(spelledType(ktWant)) ? this.undefinedAs(ktElem, ktWant) : ktElem, directField: false };
 			}

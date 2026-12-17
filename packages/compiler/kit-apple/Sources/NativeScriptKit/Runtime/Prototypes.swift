@@ -347,6 +347,9 @@ public func jsGetPrototypeOf(_ value: Any?) throws -> Any? {
     switch v {
     case let o as JSObject: return JSPrototypes.prototypeOf(object: o)
     case let cls as AnyClass: return JSPrototypes.prototypeOf(class: cls)
+    case let view as JSArrayBufferView where view.jsElementKind != nil:
+        if let custom = JSPrototypes.customPrototype(of: view as AnyObject) { return custom }
+        return jsIsTypedArrayPrototype(view as AnyObject) ? JSPrototypes.builtin("TypedArray") : jsTypedArrayPrototype(view.jsElementKind!)
     case is JSArrayProtocol: return JSPrototypes.builtin("Array")
     case is String: return JSPrototypes.builtin("String")
     case is Double: return JSPrototypes.builtin("Number")
@@ -368,7 +371,7 @@ public func jsGetPrototypeOf(_ value: Any?) throws -> Any? {
 /// `Object.prototype.hasOwnProperty.call(object, key)`.
 public func jsHasOwn(_ object: Any?, _ key: String) -> Bool {
     let flat = jsFlat(object)
-    if let cls = flat as? AnyClass { return key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(cls) != nil }
+    if let cls = flat as? AnyClass { return (key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(cls) != nil }
     if let view = flat as? JSArrayBufferView, view.jsElementKind != nil, jsIsTypedArrayPrototype(view as AnyObject) {
         if let side = jsSideProperties(view as AnyObject, create: false), side.has(key) { return true }
         if key == "BYTES_PER_ELEMENT" { return true }

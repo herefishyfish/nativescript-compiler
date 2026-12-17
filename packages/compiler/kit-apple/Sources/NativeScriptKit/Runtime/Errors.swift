@@ -18,7 +18,15 @@ public struct JSException: Error, @unchecked Sendable, CustomStringConvertible {
 open class JSError: JSDynamic, CustomStringConvertible {
     nonisolated deinit {}
     open var name: String = "Error"
-    open var message: String { didSet { ownsMessage = true } }
+    private var storedMessage: String
+    open var message: String {
+        get {
+            if ownsMessage { return storedMessage }
+            if let holder = JSPrototypes.holder(type(of: self), "message"), let v = try? holder.get("message", receiver: self) { return jsToString(v) }
+            return storedMessage
+        }
+        set { storedMessage = newValue; ownsMessage = true }
+    }
     open var cause: Any? { didSet { ownsCause = true } }
     /// `message` and `cause` are own properties when the constructor is given them (a message other than "", any cause) or once set.
     public private(set) var ownsMessage: Bool
@@ -31,7 +39,7 @@ open class JSError: JSDynamic, CustomStringConvertible {
     private let origin: [UInt] = NativeStack.enabled ? [] : NativeStack.returnAddresses()
 
     public init(_ message: String = "", cause: Any? = nil) {
-        self.message = message
+        storedMessage = message
         self.cause = cause
         ownsMessage = !message.isEmpty
         ownsCause = cause != nil
@@ -58,6 +66,9 @@ open class JSError: JSDynamic, CustomStringConvertible {
 
     func defineOwn(_ key: String, _ d: JSPropertyDescriptor) throws {
         if properties == nil { properties = JSObject() }
+        if !properties!.has(key), jsErrorOwns(self, key) {
+            try properties!.defineProperty(key, JSPropertyDescriptor(value: .some(self[jsKey: key]), enumerable: false, writable: true, configurable: true))
+        }
         try properties!.defineProperty(key, d)
         if key == "name", case .some(let v) = d.value { name = jsToString(v) }
         else if key == "message", case .some(let v) = d.value { message = jsToString(v) }
@@ -76,8 +87,8 @@ open class JSError: JSDynamic, CustomStringConvertible {
         if let properties, properties.has(key) {
             if !properties.delete(key) { return false }
         }
-        if key == "message" { ownsMessage = false; message = "" }
-        else if key == "cause" { ownsCause = false; cause = nil }
+        if key == "message" { storedMessage = ""; ownsMessage = false }
+        else if key == "cause" { cause = nil; ownsCause = false }
         return true
     }
     func hasOwnProp(_ key: String) -> Bool { properties?.has(key) == true }

@@ -898,6 +898,35 @@ internal fun jsTypedArrayClassBytesPerElement(c: Class<*>): Double? = when (c) {
     else -> null
 }
 
+internal fun jsTypedArrayPrototype(kind: JSTypedArrayKind): Any = when (kind) {
+    JSTypedArrayKind.INT8 -> JSInt8Array.jsPrototype
+    JSTypedArrayKind.UINT8 -> JSUint8Array.jsPrototype
+    JSTypedArrayKind.UINT8_CLAMPED -> JSUint8ClampedArray.jsPrototype
+    JSTypedArrayKind.INT16 -> JSInt16Array.jsPrototype
+    JSTypedArrayKind.UINT16 -> JSUint16Array.jsPrototype
+    JSTypedArrayKind.INT32 -> JSInt32Array.jsPrototype
+    JSTypedArrayKind.UINT32 -> JSUint32Array.jsPrototype
+    JSTypedArrayKind.FLOAT32 -> JSFloat32Array.jsPrototype
+    JSTypedArrayKind.FLOAT64 -> JSFloat64Array.jsPrototype
+    JSTypedArrayKind.BIG_INT64 -> JSBigInt64Array.jsPrototype
+    JSTypedArrayKind.BIG_UINT64 -> JSBigUint64Array.jsPrototype
+}
+
+internal fun jsTypedArrayClassPrototype(c: Class<*>): Any? = when (c) {
+    JSInt8Array::class.java -> JSInt8Array.jsPrototype
+    JSUint8Array::class.java -> JSUint8Array.jsPrototype
+    JSUint8ClampedArray::class.java -> JSUint8ClampedArray.jsPrototype
+    JSInt16Array::class.java -> JSInt16Array.jsPrototype
+    JSUint16Array::class.java -> JSUint16Array.jsPrototype
+    JSInt32Array::class.java -> JSInt32Array.jsPrototype
+    JSUint32Array::class.java -> JSUint32Array.jsPrototype
+    JSFloat32Array::class.java -> JSFloat32Array.jsPrototype
+    JSFloat64Array::class.java -> JSFloat64Array.jsPrototype
+    JSBigInt64Array::class.java -> JSBigInt64Array.jsPrototype
+    JSBigUint64Array::class.java -> JSBigUint64Array.jsPrototype
+    else -> null
+}
+
 /** Numbers and BigInts never convert into each other's typed arrays. */
 private fun jsCheckContentType(source: JSTypedArrayKind, target: JSTypedArrayKind) {
     if (source.isBigInt != target.isBigInt) throw JSException(JSTypeError("Cannot mix BigInt and other types, use explicit conversions"))

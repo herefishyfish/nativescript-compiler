@@ -143,6 +143,43 @@ public final class JSDate: JSDynamic, JSStringConvertible {
     @discardableResult public func setUTCSeconds(_ s: Double, _ ms: Double? = nil) -> Double { setFields(utc: true, seconds: s, ms: ms) }
     @discardableResult public func setUTCMilliseconds(_ ms: Double) -> Double { setFields(utc: true, ms: ms) }
 
+    /// Setter variant taking untyped arguments so `[[DateValue]]` is read before `ToNumber` runs on each argument.
+    /// `kind`: 0=FullYear, 1=Month, 2=Date, 3=Hours, 4=Minutes, 5=Seconds, 6=Milliseconds.
+    @discardableResult
+    public func setFieldsAny(utc: Bool, kind: Int, _ args: [Any?]) throws -> Double {
+        let raw = time
+        let maxArgs: Int
+        switch kind {
+        case 0, 4: maxArgs = 3
+        case 1, 5: maxArgs = 2
+        case 3: maxArgs = 4
+        default: maxArgs = 1
+        }
+        let n = min(args.count, maxArgs)
+        var nums: [Double] = []
+        nums.reserveCapacity(n)
+        for i in 0..<n { nums.append(try jsToNumberThrowing(args[i])) }
+        let t: Double
+        if raw.isFinite {
+            t = utc ? raw : JSDate.local(raw)
+        } else if kind == 0 {
+            t = 0
+        } else {
+            return .nan
+        }
+        guard !nums.isEmpty else { time = .nan; return .nan }
+        let y = kind == 0 ? nums[0] : JSDate.yearFromTime(t)
+        let mo = kind == 0 ? (nums.count > 1 ? nums[1] : JSDate.monthFromTime(t)) : kind == 1 ? nums[0] : JSDate.monthFromTime(t)
+        let da = kind == 0 ? (nums.count > 2 ? nums[2] : JSDate.dateFromTime(t)) : kind == 1 ? (nums.count > 1 ? nums[1] : JSDate.dateFromTime(t)) : kind == 2 ? nums[0] : JSDate.dateFromTime(t)
+        let h = kind == 3 ? nums[0] : (JSDate.timeWithinDay(t) / 3_600_000).rounded(.down)
+        let mi = kind == 3 ? (nums.count > 1 ? nums[1] : jsModPositive((t / 60_000).rounded(.down), 60)) : kind == 4 ? nums[0] : jsModPositive((t / 60_000).rounded(.down), 60)
+        let s = kind == 3 ? (nums.count > 2 ? nums[2] : jsModPositive((t / 1000).rounded(.down), 60)) : kind == 4 ? (nums.count > 1 ? nums[1] : jsModPositive((t / 1000).rounded(.down), 60)) : kind == 5 ? nums[0] : jsModPositive((t / 1000).rounded(.down), 60)
+        let ms = kind == 3 ? (nums.count > 3 ? nums[3] : jsModPositive(t, 1000)) : kind == 4 ? (nums.count > 2 ? nums[2] : jsModPositive(t, 1000)) : kind == 5 ? (nums.count > 1 ? nums[1] : jsModPositive(t, 1000)) : kind == 6 ? nums[0] : jsModPositive(t, 1000)
+        let d = JSDate.makeDate(y, mo, da, h, mi, s, ms)
+        time = JSDate.timeClip(utc ? d : JSDate.utc(fromLocal: d))
+        return time
+    }
+
     // MARK: Strings
 
     private static let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]

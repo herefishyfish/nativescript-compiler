@@ -373,7 +373,8 @@ export class Throws {
 		const visit = (n: ts.Node) => {
 			if (found || (n !== fn && (ts.isFunctionLike(n) || ts.isClassLike(n))) || this.quiet(n)) return;
 			if (ts.isTryStatement(n) && n.catchClause) {
-				// What the try block throws is caught; the catch and finally blocks can still throw.
+				// What the try block throws is caught; the catch binding, catch body, and finally blocks can still throw.
+				if (n.catchClause.variableDeclaration) visit(n.catchClause.variableDeclaration);
 				visit(n.catchClause.block);
 				if (n.finallyBlock) visit(n.finallyBlock);
 				return;
@@ -441,6 +442,8 @@ export class Throws {
 				if (item && iterationThrows(item, c)) return true;
 			}
 		}
+		// An empty object destructuring `{}` requires its source to be object-coercible (`jsRequireObjectCoercible`).
+		if (ts.isObjectBindingPattern(n) && n.elements.length === 0) return true;
 		if (ts.isVariableDeclaration(n) && ts.isArrayBindingPattern(n.name) && n.initializer && iterationThrows(c.getTypeAtLocation(n.initializer), c)) return true;
 		if (ts.isBindingElement(n) && ts.isArrayBindingPattern(n.name) && (this.untyped(n.name) || iterationThrows(c.getTypeAtLocation(n.name), c) || (!!n.initializer && (this.untyped(n.initializer) || iterationThrows(c.getTypeAtLocation(n.initializer), c))))) return true;
 		if (ts.isBindingElement(n) && (ts.isObjectBindingPattern(n.name) || ts.isArrayBindingPattern(n.name)) && ts.isObjectBindingPattern(n.parent)) {
@@ -618,6 +621,7 @@ export class Throws {
 			if (owner === 'Number.toFixed') return !!args[0] && digitsLiteral(args[0], 0, 100, 0) === null;
 			if (owner === 'Number.toPrecision') return !!args[0] && digitsLiteral(args[0], 1, 100, null) === null;
 			if (owner === 'Number.toString') return !!args[0] && digitsLiteral(args[0], 2, 36, null) === null;
+			if (owner && /^Date\.set(?:UTC)?(?:Milliseconds|Seconds|Minutes|Hours|Date|Month|FullYear)$/.test(owner) && args.some((a) => !numberLike(c.getTypeAtLocation(a)))) return true;
 			if (owner && THROWING_BUILTINS.has(owner)) return /\.reduce(Right)?$/.test(owner) ? args.length < 2 || callbackThrows() : true;
 			// A timer runs its callback later, reporting what it throws.
 			if (owner && TIMERS.has(owner)) return false;

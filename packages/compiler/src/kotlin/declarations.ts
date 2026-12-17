@@ -380,6 +380,7 @@ export const declarationsMethods = {
 			held = 'JSArray<Any?>';
 			iteratedAny = true;
 		}
+		if (ts.isObjectBindingPattern(name) && !name.elements.length) return `${i}${RT.jsRequireObjectCoercible}(${value})`;
 		// A tuple of more than three elements is an untyped array: each element read as the pattern types it.
 		const elementType = (k: number) => this.typeOf((name.elements[k] as ts.BindingElement).name);
 		const tupleField = (k: number) => (isUntyped(spelledType(type)) ? this.fromAnyCode(`${RT.jsField}(${value}, "${k}")`, elementType(k), true) : tuple === 2 || tuple === 3 ? `${value}.${['first', 'second', 'third'][k]}` : isUntyped(spelledType(elementType(k))) ? `${value}[${k}]` : this.fromAnyCode(`${value}[${k}]`, elementType(k), true));

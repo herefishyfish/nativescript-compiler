@@ -80,6 +80,59 @@ class JSDate(ms: Double) : JSDynamic, JSStringConvertible {
     fun setUTCSeconds(seconds: Double, ms: Double? = null): Double = set(true, seconds = seconds, ms = ms)
     fun setUTCMilliseconds(ms: Double): Double = set(true, ms = ms)
 
+    /** Setter variant taking untyped arguments so `[[DateValue]]` is read before `ToNumber` runs on each argument. */
+    fun setFieldsAny(utc: Boolean, kind: Int, args: List<Any?>): Double {
+        val raw = time
+        val maxArgs = when (kind) {
+            0, 4 -> 3
+            1, 5 -> 2
+            3 -> 4
+            else -> 1
+        }
+        val n = minOf(args.size, maxArgs)
+        val nums = DoubleArray(n) { jsToNumber(args[it]) }
+        val t = when {
+            !raw.isNaN() -> if (utc) raw else local(raw)
+            kind == 0 -> 0.0
+            else -> return Double.NaN
+        }
+        if (nums.isEmpty()) { time = Double.NaN; return Double.NaN }
+        val y = if (kind == 0) nums[0] else yearFromTime(t)
+        val mo = when (kind) {
+            0 -> if (nums.size > 1) nums[1] else monthFromTime(t)
+            1 -> nums[0]
+            else -> monthFromTime(t)
+        }
+        val da = when (kind) {
+            0 -> if (nums.size > 2) nums[2] else dateFromTime(t)
+            1 -> if (nums.size > 1) nums[1] else dateFromTime(t)
+            2 -> nums[0]
+            else -> dateFromTime(t)
+        }
+        val h = if (kind == 3) nums[0] else hourFromTime(t)
+        val mi = when (kind) {
+            3 -> if (nums.size > 1) nums[1] else minFromTime(t)
+            4 -> nums[0]
+            else -> minFromTime(t)
+        }
+        val s = when (kind) {
+            3 -> if (nums.size > 2) nums[2] else secFromTime(t)
+            4 -> if (nums.size > 1) nums[1] else secFromTime(t)
+            5 -> nums[0]
+            else -> secFromTime(t)
+        }
+        val ms = when (kind) {
+            3 -> if (nums.size > 3) nums[3] else msFromTime(t)
+            4 -> if (nums.size > 2) nums[2] else msFromTime(t)
+            5 -> if (nums.size > 1) nums[1] else msFromTime(t)
+            6 -> nums[0]
+            else -> msFromTime(t)
+        }
+        val d = makeDate(y, mo, da, h, mi, s, ms)
+        time = timeClip(if (utc) d else utcFromLocal(d))
+        return time
+    }
+
     // Strings
 
     /** `toISOString()`: throws a RangeError for an invalid date. */

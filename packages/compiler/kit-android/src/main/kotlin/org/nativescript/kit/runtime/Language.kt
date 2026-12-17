@@ -186,10 +186,11 @@ class JSWeakRef<T : Any>(target: T?) : JSDynamic {
 /** A `WeakMap` or `WeakSet`, whose contents cannot be listed. */
 interface JSWeakCollection : JSDynamic
 
-/** The object a weak collection's key must be; null for a primitive. */
+/** The object (or non-registered Symbol) a weak collection's key must be; null for a primitive or registered Symbol. */
 private fun weakKey(key: Any?): Any? {
     val v = jsIdentity(jsBox(key)) ?: return null
-    return if (v === JSNull || v is String || v is Boolean || v is JSSymbol || jsNumeric(v) != null) null else v
+    if (v is JSSymbol) return if (JSSymbol.keyFor(v) == null) v else null
+    return if (v === JSNull || v is String || v is Boolean || jsNumeric(v) != null) null else v
 }
 
 /** The slots of a key that carries its weak collections' values itself; null for one that cannot. */
@@ -273,7 +274,7 @@ class JSWeakSet<T>() : JSWeakCollection {
 
 /** `delete object[key]`. */
 fun jsDelete(target: Any?, key: String): Boolean = when (val v = jsIdentity(jsBox(target))) {
-    is Class<*> -> if (key == "BYTES_PER_ELEMENT" && jsTypedArrayClassBytesPerElement(v) != null) throw JSException(JSTypeError("Cannot delete property 'BYTES_PER_ELEMENT'")) else true
+    is Class<*> -> if ((key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(v) != null) throw JSException(JSTypeError("Cannot delete property '$key'")) else true
     is JSObject -> if (v.delete(key)) true else throw JSException(JSTypeError("Cannot delete property '$key' of #<Object>"))
     is JSRecord<*> -> jsDelete(v.obj, key)
     is JSError -> if (v.deleteOwn(key)) true else throw JSException(JSTypeError("Cannot delete property '$key' of #<Error>"))
@@ -548,7 +549,11 @@ fun jsDefineProperties(target: Any?, descriptors: Any?): Any? {
 
 /** `Object.getOwnPropertyDescriptor(object, key)`. */
 fun jsOwnPropertyDescriptor(target: Any?, key: String): Any? = when (val v = jsBox(target)) {
-    is Class<*> -> if (key == "BYTES_PER_ELEMENT") jsTypedArrayClassBytesPerElement(v)?.let { JSObject(listOf(Pair("value", it), Pair("writable", false), Pair("enumerable", false), Pair("configurable", false))) } else null
+    is Class<*> -> when (key) {
+        "BYTES_PER_ELEMENT" -> jsTypedArrayClassBytesPerElement(v)?.let { JSObject(listOf(Pair("value", it), Pair("writable", false), Pair("enumerable", false), Pair("configurable", false))) }
+        "prototype" -> jsTypedArrayClassPrototype(v)?.let { JSObject(listOf(Pair("value", it), Pair("writable", false), Pair("enumerable", false), Pair("configurable", false))) }
+        else -> null
+    }
     is JSObject -> v.descriptor(key)
     is JSRecord<*> -> v.obj.descriptor(key)
     is JSError -> v.ownDescriptor(key) ?: (v as? JSExpando)?.jsExpando?.descriptor(key) ?: jsDeclaredDescriptor(v, key)

@@ -14,6 +14,7 @@ import { isKit, isNamed, isUntyped, spelledType } from '../semantics/types.ts';
 import { isCoreDeclaration, isKitInstanceMethod } from '../program/core-facts.ts';
 import { appModuleRegistrations, dynamicImportModule } from '../program/module-order.ts';
 import { globalOp, type NamedGlobal } from '../semantics/apis/globals.ts';
+import { DATE_SETTER_KINDS } from '../semantics/apis/date.ts';
 
 /** `e` with `callee` as its callee, placed where `e` is: what reads its file or context reads `e`'s. */
 const recalled = (e: ts.CallExpression, callee: ts.Expression, typeArguments = e.typeArguments): ts.CallExpression => Object.assign(ts.factory.updateCallExpression(e, callee, typeArguments, e.arguments), { parent: e.parent });
@@ -379,8 +380,9 @@ export const callsMethods = {
 			if (t === 'JSBigInt' && method === 'toLocaleString') return `${RT.jsBigIntToLocaleString}(${[this.expr(target), ...e.arguments.map((x) => this.restArgument(e, x, 'Any?'))].join(', ')})`;
 			// A typed array's predicate, which the library types `unknown`: a Boolean, as the kit's overloads take it.
 			const predicate = e.arguments[0];
-			if (/^JS(Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uint32|Float32|Float64)Array$/.test(t) && ['some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'filter'].includes(method) && e.arguments.length === 1 && predicate && (ts.isArrowFunction(predicate) || ts.isFunctionExpression(predicate))) {
-				return `${this.expr(target)}${q}.${method}(${this.closure(predicate, `(Double, Double, ${t}) -> Boolean`)})`;
+			if (/^JS(Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uint32|Float32|Float64|BigInt64|BigUint64)Array$/.test(t) && ['some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'filter'].includes(method) && e.arguments.length === 1 && predicate && (ts.isArrowFunction(predicate) || ts.isFunctionExpression(predicate))) {
+				const taElem = t.startsWith('JSBig') ? 'JSBigInt' : 'Double';
+				return `${this.expr(target)}${q}.${method}(${this.closure(predicate, `(${taElem}, Double, ${t}) -> Boolean`)})`;
 			}
 			if (this.structuralTypeParam(target)) {
 				const code = `${callee.questionDotToken ? RT.jsCallMethodIfPresent : RT.jsCallMethod}(${this.expr(target)}, ${kotlinString(method)}${this.untypedArgs(e)})`;
@@ -402,6 +404,10 @@ export const callsMethods = {
 			}
 			if (t === 'JSDate' && method === 'toISOString') return `${this.expr(target)}${q}.toISOString()`;
 			if (t === 'JSDate' && /^set(?:UTC)?(?:Time|Milliseconds|Seconds|Minutes|Hours|Date|Month|FullYear)$/.test(method)) {
+				const spec = DATE_SETTER_KINDS[method];
+				if (spec && e.arguments.some((a) => this.typeOf(a) !== 'Double')) {
+					return `${this.expr(target)}${q}.setFieldsAny(${spec[0]}, ${spec[1]}, listOf(${e.arguments.map((a) => this.coerce(a, 'Any?')).join(', ')}))`;
+				}
 				const maxArgs = ({ setTime: 1, setMilliseconds: 1, setUTCMilliseconds: 1, setDate: 1, setUTCDate: 1, setSeconds: 2, setUTCSeconds: 2, setMonth: 2, setUTCMonth: 2, setMinutes: 3, setUTCMinutes: 3, setFullYear: 3, setUTCFullYear: 3, setHours: 4, setUTCHours: 4 } as Record<string, number>)[method] ?? e.arguments.length;
 				const dateArgs = e.arguments.slice(0, maxArgs).map((a) => this.toNumber(a));
 				return `${this.expr(target)}${q}.${method}(${dateArgs.length ? dateArgs.join(', ') : 'Double.NaN'})`;
