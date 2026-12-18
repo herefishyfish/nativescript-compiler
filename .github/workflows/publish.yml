@@ -66,17 +66,12 @@ permissions:
 jobs:
   build-kits:
     name: Build core, generate Swift & Kotlin kits, verify
-    runs-on: xcode-27
+    runs-on: offstage-macos
     outputs:
       core_version: ${{ steps.core_meta.outputs.version }}
     steps:
-      - name: Select latest Xcode (iOS 27 SDK required for kit generation)
+      - name: Verify Xcode toolchain (iOS 27 SDK required for kit generation)
         run: |
-          ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
-          if [[ -n "$XCODE_APP" ]]; then
-            sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
-          fi
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
@@ -124,6 +119,12 @@ jobs:
       - name: Sync versions across compiler & adapters
         run: node scripts/set-version.mjs "${{ inputs.version }}" --core-version "${{ steps.core_meta.outputs.version }}"
 
+      - name: Cache Android SDK 36
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Android/sdk
+          key: android-sdk-36-${{ runner.os }}
+
       - name: Warm Gradle cache & Android SDK 36 (for Kotlin kit generation)
         shell: bash
         run: |
@@ -134,10 +135,18 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           if [[ ! -f "$SDK_ROOT/platforms/android-36/android.jar" ]]; then
-            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
+            if ! command -v sdkmanager >/dev/null 2>&1 && [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-mac-11076708_latest.zip" \
+                -o "$RUNNER_TEMP/android-cmdline-tools.zip"
+              unzip -q "$RUNNER_TEMP/android-cmdline-tools.zip" -d "$RUNNER_TEMP/android-cmdline-tools"
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv "$RUNNER_TEMP/android-cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            fi
+            SDKMANAGER=$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
             if [[ -n "$SDKMANAGER" ]]; then
-              yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-              "$SDKMANAGER" "platforms;android-36"
+              { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+              { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
             fi
           fi
           TMP_PROJ=$(mktemp -d)
@@ -290,7 +299,7 @@ jobs:
   publish:
     name: ${{ inputs.dry_run && 'Pack (dry run)' || 'Publish to npm (OIDC) & Release' }}
     needs: [build-kits]
-    runs-on: ubuntu-latest
+    runs-on: offstage-macos
     environment:
       name: ${{ inputs.dry_run && 'npm-publish-dry-run' || 'npm-publish' }}
     permissions:
@@ -309,7 +318,9 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Update npm (required for OIDC trusted publishing & dist-tag)
-        run: npm install -g npm@^11.21.0
+        run: |
+          npm install -g --prefix "$RUNNER_TEMP/npm-global" npm@^11.21.0
+          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
 
       - name: Download generated kits & Angular kit-index fragment
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -451,6 +462,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if ! command -v gh >/dev/null 2>&1; then
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o "$RUNNER_TEMP/gh.zip"
+            unzip -q -o "$RUNNER_TEMP/gh.zip" -d "$RUNNER_TEMP/gh"
+            export PATH="$RUNNER_TEMP/gh/gh_2.108.0_macOS_arm64/bin:$PATH"
+          fi
           VERSION="${{ inputs.version }}"
           TAG_NAME="v${VERSION}"
 

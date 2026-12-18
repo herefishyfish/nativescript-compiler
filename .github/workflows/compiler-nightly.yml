@@ -31,13 +31,13 @@ concurrency:
 
 jobs:
   kotlin-conformance:
-    name: Kotlin conformance shard ${{ matrix.shard }}/4 (Linux)
+    name: Kotlin conformance shard ${{ matrix.shard }}/4
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'nightly') ||
       contains(github.event.pull_request.labels.*.name, 'test262') ||
       contains(github.event.pull_request.labels.*.name, 'decision-parity')
-    runs-on: ubuntu-latest
+    runs-on: offstage-macos
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -77,10 +77,10 @@ jobs:
       - name: Restore Kotlin differential cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ns-diff-cache
-          key: ns-diff-kotlin-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}
+          path: ~/Library/Caches/ns-diff-cache
+          key: ns-diff-kotlin-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}
           restore-keys: |
-            ns-diff-kotlin-s${{ matrix.shard }}-
+            ns-diff-kotlin-${{ runner.os }}-s${{ matrix.shard }}-
 
       - name: Install workspace dependencies
         run: |
@@ -134,20 +134,16 @@ jobs:
           if-no-files-found: ignore
 
   swift-conformance:
-    name: Swift conformance shard ${{ matrix.shard }}/2 (macOS)
-    needs: [release-checks]
+    name: Swift conformance shard ${{ matrix.shard }}/2
     if: >-
-      always() && (
-        github.event_name != 'pull_request' ||
-        contains(github.event.pull_request.labels.*.name, 'nightly') ||
-        contains(github.event.pull_request.labels.*.name, 'test262') ||
-        contains(github.event.pull_request.labels.*.name, 'decision-parity')
-      )
-    runs-on: macos-latest
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'nightly') ||
+      contains(github.event.pull_request.labels.*.name, 'test262') ||
+      contains(github.event.pull_request.labels.*.name, 'decision-parity')
+    runs-on: offstage-macos
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         shard: [1, 2]
     steps:
@@ -159,17 +155,28 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Select Xcode 26.4 toolchain (if present)
+      - name: Verify Xcode & Swift toolchain
         run: |
-          if [ -d /Applications/Xcode_26.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_26.4.app
-          fi
+          xcodebuild -version
           xcrun swiftc --version
 
-      - name: Install xcodegen
+      - name: Cache xcodegen 2.49.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/xcodegen-2.49.1
+          key: xcodegen-2.49.1-${{ runner.os }}
+
+      - name: Install xcodegen 2.49.1
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            if [ ! -x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen" ]; then
+              mkdir -p "$HOME/.cache/xcodegen-2.49.1"
+              curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+              unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen-2.49.1"
+              chmod +x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen"
+            fi
+            echo "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cache/xcodegen-2.49.1/xcodegen/bin:$PATH"
           fi
           xcodegen --version
 
@@ -233,12 +240,12 @@ jobs:
           if-no-files-found: ignore
 
   decision-parity-nightly:
-    name: Decision parity check — full nightly set (Linux)
+    name: Decision parity check — full nightly set
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'nightly') ||
       contains(github.event.pull_request.labels.*.name, 'decision-parity')
-    runs-on: ubuntu-latest
+    runs-on: offstage-macos
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -258,11 +265,11 @@ jobs:
         run: node packages/compiler/tests/checks/decision-parity.ts --set nightly
 
   release-checks:
-    name: Compiler release checks, platform files & Swift -Osize smoke (macOS)
+    name: Compiler release checks, platform files & Swift -Osize smoke
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'nightly')
-    runs-on: macos-latest
+    runs-on: offstage-macos
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -279,17 +286,28 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Select Xcode 26.4 toolchain (if present)
+      - name: Verify Xcode & Swift toolchain
         run: |
-          if [ -d /Applications/Xcode_26.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_26.4.app
-          fi
+          xcodebuild -version
           xcrun swiftc --version
 
-      - name: Install xcodegen
+      - name: Cache xcodegen 2.49.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/xcodegen-2.49.1
+          key: xcodegen-2.49.1-${{ runner.os }}
+
+      - name: Install xcodegen 2.49.1
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            if [ ! -x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen" ]; then
+              mkdir -p "$HOME/.cache/xcodegen-2.49.1"
+              curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+              unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen-2.49.1"
+              chmod +x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen"
+            fi
+            echo "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cache/xcodegen-2.49.1/xcodegen/bin:$PATH"
           fi
           xcodegen --version
 
@@ -326,12 +344,12 @@ jobs:
         run: node packages/compiler/tests/diff/run.ts --swift --osize --set smoke
 
   test262-kotlin:
-    name: Test262 Kotlin shard ${{ matrix.shard }}/4 (Linux)
+    name: Test262 Kotlin shard ${{ matrix.shard }}/4
     if: >-
       github.event_name == 'schedule' ||
       inputs.run_test262 == true ||
       contains(github.event.pull_request.labels.*.name, 'test262')
-    runs-on: ubuntu-latest
+    runs-on: offstage-macos
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -399,19 +417,15 @@ jobs:
           if-no-files-found: ignore
 
   test262-swift:
-    name: Test262 Swift shard ${{ matrix.shard }}/4 (macOS)
-    needs: [swift-conformance]
+    name: Test262 Swift shard ${{ matrix.shard }}/4
     if: >-
-      always() && (
-        github.event_name == 'schedule' ||
-        inputs.run_test262 == true ||
-        contains(github.event.pull_request.labels.*.name, 'test262')
-      )
-    runs-on: macos-latest
+      github.event_name == 'schedule' ||
+      inputs.run_test262 == true ||
+      contains(github.event.pull_request.labels.*.name, 'test262')
+    runs-on: offstage-macos
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         shard: [1, 2, 3, 4]
     steps:
@@ -423,17 +437,28 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Select Xcode 26.4 toolchain (if present)
+      - name: Verify Xcode & Swift toolchain
         run: |
-          if [ -d /Applications/Xcode_26.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_26.4.app
-          fi
+          xcodebuild -version
           xcrun swiftc --version
 
-      - name: Install xcodegen
+      - name: Cache xcodegen 2.49.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/xcodegen-2.49.1
+          key: xcodegen-2.49.1-${{ runner.os }}
+
+      - name: Install xcodegen 2.49.1
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            if [ ! -x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen" ]; then
+              mkdir -p "$HOME/.cache/xcodegen-2.49.1"
+              curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+              unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen-2.49.1"
+              chmod +x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen"
+            fi
+            echo "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cache/xcodegen-2.49.1/xcodegen/bin:$PATH"
           fi
           xcodegen --version
 
@@ -476,7 +501,7 @@ jobs:
         inputs.run_test262 == true ||
         contains(github.event.pull_request.labels.*.name, 'test262')
       )
-    runs-on: ubuntu-latest
+    runs-on: offstage-macos
     timeout-minutes: 15
     permissions:
       contents: write
@@ -563,6 +588,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ! command -v gh >/dev/null 2>&1; then
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o "$RUNNER_TEMP/gh.zip"
+            unzip -q -o "$RUNNER_TEMP/gh.zip" -d "$RUNNER_TEMP/gh"
+            export PATH="$RUNNER_TEMP/gh/gh_2.108.0_macOS_arm64/bin:$PATH"
+          fi
           BRANCH="chore/test262-baseline-ratchet"
           IMPROVED=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const r = JSON.parse(readFileSync("test262-merged/ratchet-summary.json", "utf8")); console.log(r.totalImproved);')
           DETAILS=$(node --input-type=module -e '

@@ -16,8 +16,9 @@ concurrency:
 
 jobs:
   checks:
-    name: Typecheck, layers, CLI extension & canvas checks (Linux)
-    runs-on: ubuntu-latest
+    name: Typecheck, layers, CLI extension & canvas checks
+    if: github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: offstage-macos
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,8 +93,9 @@ jobs:
         run: SUITE=nativescript-canvas npm run test:release-checks
 
   decision-parity:
-    name: Decision parity check — merge set (Linux)
-    runs-on: ubuntu-latest
+    name: Decision parity check — merge set
+    if: github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: offstage-macos
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -113,8 +115,9 @@ jobs:
         run: node packages/compiler/tests/checks/decision-parity.ts --set merge
 
   diff-smoke-kotlin:
-    name: Differential smoke — Kotlin (Linux)
-    runs-on: ubuntu-latest
+    name: Differential smoke — Kotlin
+    if: github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: offstage-macos
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -151,10 +154,10 @@ jobs:
       - name: Restore Kotlin differential cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ns-diff-cache
-          key: ns-diff-smoke-kotlin-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**', 'packages/compiler/tests/diff/smoke-cases.json') }}
+          path: ~/Library/Caches/ns-diff-cache
+          key: ns-diff-smoke-kotlin-${{ runner.os }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**', 'packages/compiler/tests/diff/smoke-cases.json') }}
           restore-keys: |
-            ns-diff-smoke-kotlin-
+            ns-diff-smoke-kotlin-${{ runner.os }}-
 
       - name: Install workspace dependencies
         run: |
@@ -180,8 +183,9 @@ jobs:
         run: node packages/compiler/tests/test262/run.ts --kotlin --canary
 
   diff-smoke-swift:
-    name: Differential smoke — Swift (macOS)
-    runs-on: macos-latest
+    name: Differential smoke — Swift
+    if: github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: offstage-macos
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -192,11 +196,9 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Select Xcode 26.4 toolchain (if present)
+      - name: Verify Xcode & Swift toolchain
         run: |
-          if [ -d /Applications/Xcode_26.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_26.4.app
-          fi
+          xcodebuild -version
           xcrun swiftc --version
 
       - name: Restore Swift differential cache
@@ -234,8 +236,9 @@ jobs:
         run: node packages/compiler/tests/test262/run.ts --swift --canary
 
   kit-android:
-    name: Kotlin kit generation & Gradle compile smoke (Linux)
-    runs-on: ubuntu-latest
+    name: Kotlin kit generation & Gradle compile smoke
+    if: github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: offstage-macos
     timeout-minutes: 20
     steps:
       - name: Checkout nativescript-compiler
@@ -287,20 +290,34 @@ jobs:
           npm install --no-audit --no-fund
           npm ci --prefix packages/compiler/tests --no-audit --no-fund
 
+      - name: Cache Android SDK 36
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Android/sdk
+          key: android-sdk-36-${{ runner.os }}
+
       - name: Ensure Android SDK 36 & warm kit-android Gradle classpath
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
           export ANDROID_HOME="$SDK_ROOT"
           export ANDROID_SDK_ROOT="$SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           if [[ ! -f "$SDK_ROOT/platforms/android-36/android.jar" ]]; then
-            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
+            if ! command -v sdkmanager >/dev/null 2>&1 && [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-mac-11076708_latest.zip" \
+                -o "$RUNNER_TEMP/android-cmdline-tools.zip"
+              unzip -q "$RUNNER_TEMP/android-cmdline-tools.zip" -d "$RUNNER_TEMP/android-cmdline-tools"
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv "$RUNNER_TEMP/android-cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            fi
+            SDKMANAGER=$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
             if [[ -n "$SDKMANAGER" ]]; then
-              yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-              "$SDKMANAGER" "platforms;android-36"
+              { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+              { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36"
             fi
           fi
           TMP_PROJ=$(mktemp -d)
@@ -356,6 +373,7 @@ jobs:
 
   windows-smoke:
     name: Windows typecheck, CLI extension & path/Gradle smoke (Windows)
+    if: github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: windows-latest
     steps:
       - name: Checkout

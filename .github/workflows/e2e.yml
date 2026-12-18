@@ -53,7 +53,7 @@ env:
 jobs:
   plan:
     name: Resolve template matrix
-    runs-on: ubuntu-latest
+    runs-on: offstage-macos
     outputs:
       templates: ${{ steps.resolve.outputs.templates }}
     steps:
@@ -85,20 +85,17 @@ jobs:
     name: iOS · ${{ matrix.template }} template
     needs: plan
     if: inputs.platforms != 'android'
-    runs-on: xcode-27
+    runs-on: offstage-macos
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         template: ${{ fromJSON(needs.plan.outputs.templates) }}
     steps:
-      - name: Select latest Xcode
+      - name: Verify Xcode toolchain
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
-          if [[ -n "$XCODE_APP" ]]; then
-            sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
-          fi
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Checkout nativescript-compiler
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           runtime=$(xcrun simctl list runtimes ios -j | node -e "const r=JSON.parse(require('fs').readFileSync(0,'utf8')).runtimes.filter(x=>x.isAvailable&&x.platform==='iOS');if(!r.length)process.exit(1);console.log(r[r.length-1].identifier)")
-          devtype=$(xcrun simctl list devicetypes -j | node -e "const t=JSON.parse(require('fs').readFileSync(0,'utf8')).devicetypes.filter(x=>/^iPhone \d+ Pro$/.test(x.name));if(!t.length)process.exit(1);console.log(t[t.length-1].identifier)")
+          devtype=$(xcrun simctl list devicetypes -j | node -e "const all=JSON.parse(require('fs').readFileSync(0,'utf8')).devicetypes;const t=all.filter(x=>/^iPhone \d+ Pro$/.test(x.name));const pick=t.length?t:all.filter(x=>/^iPhone \d+/.test(x.name));if(!pick.length)process.exit(1);console.log(pick[pick.length-1].identifier)")
           udid=$(xcrun simctl create e2e "$devtype" "$runtime")
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
