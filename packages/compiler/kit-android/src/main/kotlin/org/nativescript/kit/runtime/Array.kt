@@ -475,86 +475,102 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     // loop: a wrapper around a shorter callback would box every index.
 
     fun find(f: (T) -> Boolean): T? {
+        jsCheckCallable(f)
         for (i in 0 until size) { val v = read(i); if (f(v)) return v }
         return null
     }
 
     fun find(f: (T, Double) -> Boolean): T? {
+        jsCheckCallable(f)
         for (i in 0 until size) { val v = read(i); if (f(v, i.toDouble())) return v }
         return null
     }
 
     fun find(f: (T, Double, JSArray<T>) -> Boolean): T? {
+        jsCheckCallable(f)
         for (i in 0 until size) { val v = read(i); if (f(v, i.toDouble(), this)) return v }
         return null
     }
 
     fun findIndex(f: (T) -> Boolean): Double {
+        jsCheckCallable(f)
         for (i in 0 until size) if (f(read(i))) return i.toDouble()
         return -1.0
     }
 
     fun findIndex(f: (T, Double) -> Boolean): Double {
+        jsCheckCallable(f)
         for (i in 0 until size) if (f(read(i), i.toDouble())) return i.toDouble()
         return -1.0
     }
 
     fun findIndex(f: (T, Double, JSArray<T>) -> Boolean): Double {
+        jsCheckCallable(f)
         for (i in 0 until size) if (f(read(i), i.toDouble(), this)) return i.toDouble()
         return -1.0
     }
 
     fun findLast(f: (T) -> Boolean): T? {
+        jsCheckCallable(f)
         for (i in size - 1 downTo 0) { val v = read(i); if (f(v)) return v }
         return null
     }
 
     fun findLast(f: (T, Double) -> Boolean): T? {
+        jsCheckCallable(f)
         for (i in size - 1 downTo 0) { val v = read(i); if (f(v, i.toDouble())) return v }
         return null
     }
 
     fun findLastIndex(f: (T) -> Boolean): Double {
+        jsCheckCallable(f)
         for (i in size - 1 downTo 0) if (f(read(i))) return i.toDouble()
         return -1.0
     }
 
     fun findLastIndex(f: (T, Double) -> Boolean): Double {
+        jsCheckCallable(f)
         for (i in size - 1 downTo 0) if (f(read(i), i.toDouble())) return i.toDouble()
         return -1.0
     }
 
     fun some(f: (T) -> Boolean): Boolean {
+        jsCheckCallable(f)
         val n = size
         for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (f(read(i))) return true }
         return false
     }
 
     fun some(f: (T, Double) -> Boolean): Boolean {
+        jsCheckCallable(f)
         val n = size
         for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (f(read(i), i.toDouble())) return true }
         return false
     }
 
     fun some(f: (T, Double, JSArray<T>) -> Boolean): Boolean {
+        jsCheckCallable(f)
         val n = size
         for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (f(read(i), i.toDouble(), this)) return true }
         return false
     }
 
     fun every(f: (T) -> Boolean): Boolean {
+        jsCheckCallable(f)
         val n = size
         for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (!f(read(i))) return false }
         return true
     }
 
     fun every(f: (T, Double) -> Boolean): Boolean {
+        jsCheckCallable(f)
         val n = size
         for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (!f(read(i), i.toDouble())) return false }
         return true
     }
 
     fun every(f: (T, Double, JSArray<T>) -> Boolean): Boolean {
+        jsCheckCallable(f)
         val n = size
         for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (!f(read(i), i.toDouble(), this)) return false }
         return true
@@ -589,6 +605,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun forEach(f: (T, Double, JSArray<T>) -> Unit) {
+        jsCheckCallable(f)
         val list = storage
         val n = size
         var i = 0
@@ -644,6 +661,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun <U> map(f: (T, Double, JSArray<T>) -> U): JSArray<U> {
+        jsCheckCallable(f)
         val list = storage
         val n = size
         val out = ArrayList<U>(n)
@@ -687,6 +705,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun filter(f: (T, Double, JSArray<T>) -> Boolean): JSArray<T> {
+        jsCheckCallable(f)
         val n = size
         val out = ArrayList<T>()
         var i = 0
@@ -695,6 +714,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun <U> flatMap(f: (T) -> JSArray<U>?): JSArray<U> {
+        jsCheckCallable(f)
         val out = ArrayList<U>()
         val n = size
         var i = 0
@@ -703,6 +723,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun <U> flatMap(f: (T, Double) -> JSArray<U>?): JSArray<U> {
+        jsCheckCallable(f)
         val out = ArrayList<U>()
         val n = size
         var i = 0
@@ -726,6 +747,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun <U> reduce(f: (U, T, Double) -> U, initial: U): U {
+        jsCheckCallable(f)
         var acc = initial
         val n = size
         var i = 0
@@ -734,6 +756,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun <U> reduce(f: (U, T, Double, JSArray<T>) -> U, initial: U): U {
+        jsCheckCallable(f)
         var acc = initial
         val n = size
         var i = 0
@@ -744,6 +767,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     private fun emptyReduce(): Nothing = throw JSException(JSTypeError("Reduce of empty array with no initial value"))
 
     fun reduce(f: (T, T) -> T): T {
+        jsCheckCallable(f)
         val n = size
         var k = 0
         while (k < n && jsHoles?.get(k) == true) k++
@@ -754,6 +778,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun reduce(f: (T, T, Double, JSArray<T>) -> T): T {
+        jsCheckCallable(f)
         val n = size
         var k = 0
         while (k < n && jsHoles?.get(k) == true) k++
@@ -764,6 +789,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun reduce(f: (T, T, Double) -> T): T {
+        jsCheckCallable(f)
         val n = size
         var k = 0
         while (k < n && jsHoles?.get(k) == true) k++
@@ -774,24 +800,28 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun <U> reduceRight(f: (U, T) -> U, initial: U): U {
+        jsCheckCallable(f)
         var acc = initial
         for (i in size - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i))
         return acc
     }
 
     fun <U> reduceRight(f: (U, T, Double) -> U, initial: U): U {
+        jsCheckCallable(f)
         var acc = initial
         for (i in size - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble())
         return acc
     }
 
     fun <U> reduceRight(f: (U, T, Double, JSArray<T>) -> U, initial: U): U {
+        jsCheckCallable(f)
         var acc = initial
         for (i in size - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble(), this)
         return acc
     }
 
     fun reduceRight(f: (T, T) -> T): T {
+        jsCheckCallable(f)
         var k = size - 1
         while (k >= 0 && jsHoles?.get(k) == true) k--
         if (k < 0) emptyReduce()
@@ -801,6 +831,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun reduceRight(f: (T, T, Double, JSArray<T>) -> T): T {
+        jsCheckCallable(f)
         var k = size - 1
         while (k >= 0 && jsHoles?.get(k) == true) k--
         if (k < 0) emptyReduce()
@@ -810,6 +841,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     fun reduceRight(f: (T, T, Double) -> T): T {
+        jsCheckCallable(f)
         var k = size - 1
         while (k >= 0 && jsHoles?.get(k) == true) k--
         if (k < 0) emptyReduce()

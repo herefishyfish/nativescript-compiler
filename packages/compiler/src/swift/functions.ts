@@ -407,7 +407,11 @@ export const functionsMethods = {
 				: [];
 			const fnType = `(${pTypes.join(', ')}) ${throws}-> ${ret}`;
 			const body = this.functionBody(fn, ret, this.indent + '    ');
-			return `{ () -> ${fnType} in\n${this.indent}    func ${fnName}(${fnParams}) ${throws}-> ${ret} ${body}\n${this.indent}    return ${fnName}\n${this.indent}}()`;
+			const fwdParams = pTypes.map((t, k) => `__p${k}: ${t}`).join(', ');
+			const fwdArgs = pTypes.map((_, k) => `__p${k}`).join(', ');
+			const fwdCall = `${throws ? 'try ' : ''}${fnName}(${fwdArgs})`;
+			const fwd = `{ (${fwdParams}) ${throws}-> ${ret} in ${ret === 'Void' ? fwdCall : `return ${fwdCall}`} }`;
+			return `{ () -> ${fnType} in\n${this.indent}    @MainActor func ${fnName}(${fnParams}) ${throws}-> ${ret} ${body}\n${this.indent}    return ${fwd}\n${this.indent}}()`;
 		}
 		if (this.takesRestArray(fn) && !pad.length) {
 			const inner = this.indent + '    ';

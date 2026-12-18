@@ -181,8 +181,11 @@ export const builtinMethods = {
 				const literal = ts.isArrowFunction(f) || ts.isFunctionExpression(f);
 				const isLibBool = ts.isIdentifier(f) && f.text === 'Boolean' && isLibGlobal(this, f);
 				const cbShape = arrayCallbackShape(f, name, this.checker, this.isAny(f), (d) => this.readsArguments(d), isLibBool);
-				if (cbShape.kind === 'nonCallable') {
-					return this.ignoringThisArg(e, target, () => `${RT.jsCallMethod}(${t}, ${kotlinString(name)}, ${this.coerce(f, 'Any?')})`);
+				if (cbShape.kind === 'nonCallable' || (!literal && this.isAny(f))) {
+					const callArgs = e.arguments.map((x) => this.coerce(x, 'Any?')).join(', ');
+					const call = `${RT.jsCallMethod}(${t}, ${kotlinString(name)}${callArgs ? `, ${callArgs}` : ''})`;
+					const retT = this.typeOf(e);
+					return retT === 'Unit' ? `kotlin.run { ${call}; Unit }` : isUntyped(spelledType(retT)) ? call : this.fromAny(call, retT);
 				}
 				const arity = literal ? Math.max(1, f.parameters.filter((q) => !isThisParameter(q)).length) : this.functionArity(f);
 				// Library mode: map's result is the element type the call gives, so a function value can be adapted to it.

@@ -310,17 +310,18 @@ fun jsIsFinite(x: Double): Boolean = !x.isNaN() && !x.isInfinite()
 /** An array's methods read by name from untyped code (`value.map(fn)` where `value` is `any`): the common read-only ones; results are untyped arrays. */
 internal fun jsArrayMethod(array: JSArray<*>, key: String): JSMethod? {
     val elements = { array.storage.toList() }
-    fun each(callback: Any?, body: (Any?, Any?) -> Boolean) {
-        for ((i, element) in elements().withIndex()) if (!body(element, jsCall(callback, element, i.toDouble(), array))) return
+    fun each(callback: Any?, thisArg: Any? = null, body: (Any?, Any?) -> Boolean) {
+        if (!jsIsFunction(callback)) throw JSException(JSTypeError("${jsInspect(callback)} is not a function"))
+        for ((i, element) in elements().withIndex()) if (array.jsHoles?.get(i) != true && !body(element, jsCallValue(callback, thisArg, false, element, i.toDouble(), array))) return
     }
     fun arg(args: Array<out Any?>, i: Int) = if (i < args.size) args[i] else null
     return when (key) {
-        "map" -> JSMethod { _, args -> val out = ArrayList<Any?>(); each(arg(args, 0)) { _, r -> out.add(r); true }; JSArray(out) }
-        "filter" -> JSMethod { _, args -> val out = ArrayList<Any?>(); each(arg(args, 0)) { e, r -> if (jsTruthy(r)) out.add(e); true }; JSArray(out) }
-        "forEach" -> JSMethod { _, args -> each(arg(args, 0)) { _, _ -> true }; null }
-        "find" -> JSMethod { _, args -> var found: Any? = null; each(arg(args, 0)) { e, r -> if (jsTruthy(r)) { found = e; false } else true }; found }
-        "some" -> JSMethod { _, args -> var result = false; each(arg(args, 0)) { _, r -> if (jsTruthy(r)) { result = true; false } else true }; result }
-        "every" -> JSMethod { _, args -> var result = true; each(arg(args, 0)) { _, r -> if (!jsTruthy(r)) { result = false; false } else true }; result }
+        "map" -> JSMethod { _, args -> val out = ArrayList<Any?>(); each(arg(args, 0), arg(args, 1)) { _, r -> out.add(r); true }; JSArray(out) }
+        "filter" -> JSMethod { _, args -> val out = ArrayList<Any?>(); each(arg(args, 0), arg(args, 1)) { e, r -> if (jsTruthy(r)) out.add(e); true }; JSArray(out) }
+        "forEach" -> JSMethod { _, args -> each(arg(args, 0), arg(args, 1)) { _, _ -> true }; null }
+        "find" -> JSMethod { _, args -> var found: Any? = null; each(arg(args, 0), arg(args, 1)) { e, r -> if (jsTruthy(r)) { found = e; false } else true }; found }
+        "some" -> JSMethod { _, args -> var result = false; each(arg(args, 0), arg(args, 1)) { _, r -> if (jsTruthy(r)) { result = true; false } else true }; result }
+        "every" -> JSMethod { _, args -> var result = true; each(arg(args, 0), arg(args, 1)) { _, r -> if (!jsTruthy(r)) { result = false; false } else true }; result }
         "includes" -> JSMethod { _, args -> elements().any { jsSameValueZero(it, arg(args, 0)) } }
         "indexOf" -> JSMethod { _, args -> elements().indexOfFirst { jsStrictEquals(it, arg(args, 0)) }.toDouble() }
         "lastIndexOf" -> JSMethod { _, args -> elements().indexOfLast { jsStrictEquals(it, arg(args, 0)) }.toDouble() }

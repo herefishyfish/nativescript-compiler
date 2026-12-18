@@ -333,7 +333,10 @@ fun <A, B, C, D, R> jsAdapt4(original: Any, body: (A, B, C, D) -> R): (A, B, C, 
 private fun jsWrapped(f: Any?): Any? = (f as? JSFunction)?.takeUnless { it.packs }?.original ?: f
 
 /** A non-function value wrapped in a typed Kotlin function slot (e.g. `false` from `cond && fn`), keeping its JS truthiness. */
-internal interface JSNonCallable { val original: Any? }
+@PublishedApi internal interface JSNonCallable { val original: Any? }
+@PublishedApi internal fun jsCheckCallable(f: Any?) {
+    if (f is JSNonCallable) throw JSException(JSTypeError("${jsInspect(f.original)} is not a function"))
+}
 private class JSNonCallable0(override val original: Any?) : Function0<Any?>, JSNonCallable { override fun invoke(): Any? = jsCall(original) }
 private class JSNonCallable1(override val original: Any?) : Function1<Any?, Any?>, JSNonCallable { override fun invoke(a: Any?): Any? = jsCall(original, a) }
 private class JSNonCallable2(override val original: Any?) : Function2<Any?, Any?, Any?>, JSNonCallable { override fun invoke(a: Any?, b: Any?): Any? = jsCall(original, a, b) }
