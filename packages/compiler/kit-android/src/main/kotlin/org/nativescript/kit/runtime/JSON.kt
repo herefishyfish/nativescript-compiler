@@ -25,7 +25,15 @@ private fun jsJSONInternalize(holder: Any, key: String, reviver: Any?): Any? {
     when (value) {
         is JSArray<*> -> {
             @Suppress("UNCHECKED_CAST") val array = value as JSArray<Any?>
-            for (i in 0 until array.size) if (i < array.size) array.setAt(i, jsJSONInternalize(array, i.toString(), reviver))
+            for (i in 0 until array.size) if (i < array.size) {
+                val k = i.toString()
+                val revived = jsJSONInternalize(array, k, reviver)
+                if (revived == null) {
+                    try { jsDelete(array, k) } catch (_: JSException) {}
+                } else {
+                    try { jsSet(array, k, revived) } catch (_: JSException) {}
+                }
+            }
         }
         is JSObject -> for (k in value.keys.toList()) {
             val revived = jsJSONInternalize(value, k, reviver)
@@ -416,12 +424,12 @@ private class JSONWriter(val gap: String?) : JSJSONFastWriter {
         }
         if (v is JSObject) {
             val toJSON = if (v.isPlainFast) v.storage["toJSON"] else v.jsGet("toJSON")
-            if (toJSON is Function<*>) v = jsBox(jsCall(toJSON, key ?: index.toString()))
+            if (jsIsFunction(toJSON)) v = jsBox(jsCallValue(toJSON, v, false, key ?: index.toString()))
         } else if (v is JSToJSON) {
             v = jsBox(v.jsToJSON(key ?: index.toString()))
         } else if (v is JSDynamic && v !is JSError) {
             val toJSON = v.jsGet("toJSON")
-            if (toJSON is Function<*>) v = jsBox(jsCall(toJSON, key ?: index.toString()))
+            if (jsIsFunction(toJSON)) v = jsBox(jsCallValue(toJSON, v, false, key ?: index.toString()))
         }
         val r = replacer
         if (r != null) {
@@ -439,7 +447,7 @@ private class JSONWriter(val gap: String?) : JSJSONFastWriter {
                 val iso = v.toJSON()
                 if (iso == null) out.append("null") else appendJSONQuoted(out, iso)
             }
-            is Function<*> -> return false
+            is Function<*>, is JSFunction -> return false
             is JSBigInt -> throw JSException(JSTypeError("Do not know how to serialize a BigInt"))
             else -> {
                 val n = jsNumeric(v)

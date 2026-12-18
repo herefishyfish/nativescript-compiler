@@ -934,6 +934,61 @@ func jsTypedArrayClassPrototype(_ cls: AnyClass) -> AnyObject? {
     }
 }
 
+private func jsTypedArrayFromValues(_ cls: AnyClass, _ values: [Any?]) throws -> AnyObject? {
+    switch cls {
+    case is JSInt8Array.Type: return try JSInt8Array(values)
+    case is JSUint8Array.Type: return try JSUint8Array(values)
+    case is JSUint8ClampedArray.Type: return try JSUint8ClampedArray(values)
+    case is JSInt16Array.Type: return try JSInt16Array(values)
+    case is JSUint16Array.Type: return try JSUint16Array(values)
+    case is JSInt32Array.Type: return try JSInt32Array(values)
+    case is JSUint32Array.Type: return try JSUint32Array(values)
+    case is JSFloat32Array.Type: return try JSFloat32Array(values)
+    case is JSFloat64Array.Type: return try JSFloat64Array(values)
+    case is JSBigInt64Array.Type: return try JSBigInt64Array(values)
+    case is JSBigUint64Array.Type: return try JSBigUint64Array(values)
+    default: return nil
+    }
+}
+
+func jsTypedArrayStaticMember(_ cls: AnyClass, _ key: String) -> Any? {
+    guard let bpe = jsTypedArrayClassBytesPerElement(cls) else { return nil }
+    switch key {
+    case "BYTES_PER_ELEMENT": return bpe
+    case "of":
+        let m: JSMethod = { _, args in try jsTypedArrayFromValues(cls, args) }
+        return m
+    case "from":
+        let m: JSMethod = { _, args in
+            let source = args.first ?? nil
+            let mapfn = args.count > 1 ? jsFlat(args[1]) : nil
+            let thisArg = args.count > 2 ? args[2] : nil
+            if let mapfn, !jsIsFunction(mapfn) { throw JSException(JSTypeError("\(jsInspect(mapfn)) is not a function")) }
+            guard let src = jsFlat(source), !(src is JSNull) else { throw JSException(JSTypeError("Cannot convert undefined or null to object")) }
+            let raw: [Any?]
+            if let iterated = try jsIteratedValues(src) {
+                raw = iterated
+            } else {
+                let reader = try jsArrayLikeReader(src)
+                let len = Int(reader.length)
+                var items: [Any?] = []
+                items.reserveCapacity(len)
+                for k in 0..<len { items.append(try reader.get(k)) }
+                raw = items
+            }
+            if let mapfn {
+                var mapped: [Any?] = []
+                mapped.reserveCapacity(raw.count)
+                for (k, v) in raw.enumerated() { mapped.append(try jsInvoke(mapfn, thisArg, [v, Double(k)])) }
+                return try jsTypedArrayFromValues(cls, mapped)
+            }
+            return try jsTypedArrayFromValues(cls, raw)
+        }
+        return m
+    default: return nil
+    }
+}
+
 private var jsTypedArrayPrototypes: [ObjectIdentifier: AnyObject] = [:]
 
 @inline(__always)

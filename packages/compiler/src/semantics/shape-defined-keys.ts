@@ -186,3 +186,72 @@ export function assignsArrayIntoObject(e: ts.CallExpression, checker: ts.TypeChe
 export function literalOverArray(t: ts.Type, checker: ts.TypeChecker): boolean {
 	return t.isIntersection() && t.types.some((u) => !!u.getSymbol()?.declarations?.some(ts.isObjectLiteralExpression)) && t.types.some((u) => checker.isArrayType(u) || checker.isTupleType(u));
 }
+
+const definedLiteralsByFile = new WeakMap<ts.SourceFile, Set<ts.ObjectLiteralExpression>>();
+
+/**
+ * Whether an object literal is targeted by `Object.defineProperty`/`Object.defineProperties` with a restricting
+ * descriptor (accessor, non-writable, non-enumerable, non-configurable) or an undeclared key: kept as a dynamic
+ * `JSObject` rather than a rigid shape class so descriptors and accessors work as in JavaScript.
+ */
+export function isDefinedObjectLiteral(lit: ts.ObjectLiteralExpression, checker: ts.TypeChecker): boolean {
+	const sf = lit.getSourceFile();
+	let set = definedLiteralsByFile.get(sf);
+	if (!set) {
+		set = new Set();
+		const assignedLiterals = new Map<ts.Symbol, ts.ObjectLiteralExpression[]>();
+		const collectAssigns = (n: ts.Node) => {
+			if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) {
+				const rhs = ts.skipOuterExpressions(n.right, ts.OuterExpressionKinds.Parentheses);
+				if (ts.isObjectLiteralExpression(rhs)) {
+					const sym = checker.getSymbolAtLocation(n.left);
+					if (sym) {
+						let list = assignedLiterals.get(sym);
+						if (!list) assignedLiterals.set(sym, (list = []));
+						list.push(rhs);
+					}
+				}
+			}
+			ts.forEachChild(n, collectAssigns);
+		};
+		collectAssigns(sf);
+		const litHasKey = (l: ts.ObjectLiteralExpression, key: string) =>
+			l.properties.some((p) => p.name && literalKey(p.name, checker) === key);
+		const mark = (l: ts.ObjectLiteralExpression, key: string | null, descriptor: ts.Node | undefined, isMultiple: boolean) => {
+			if (isMultiple || !descriptor || restrictsField(descriptor) || key === null || !litHasKey(l, key)) set!.add(l);
+		};
+		const visit = (n: ts.Node) => {
+			if (
+				ts.isCallExpression(n) &&
+				ts.isPropertyAccessExpression(n.expression) &&
+				ts.isIdentifier(n.expression.expression) &&
+				n.expression.expression.text === 'Object' &&
+				(n.expression.name.text === 'defineProperty' || n.expression.name.text === 'defineProperties') &&
+				n.arguments.length >= 2
+			) {
+				const isMultiple = n.expression.name.text === 'defineProperties';
+				const rawTarget = ts.skipOuterExpressions(n.arguments[0], ts.OuterExpressionKinds.Parentheses);
+				const keyNode = !isMultiple ? n.arguments[1] : undefined;
+				const key = keyNode ? (ts.isStringLiteralLike(keyNode) || ts.isNumericLiteral(keyNode) ? keyNode.text : null) : null;
+				const desc = !isMultiple ? n.arguments[2] : undefined;
+				if (ts.isObjectLiteralExpression(rawTarget)) {
+					mark(rawTarget, key, desc, isMultiple);
+				} else if (ts.isIdentifier(rawTarget)) {
+					const sym = checker.getSymbolAtLocation(rawTarget);
+					const vd = sym?.valueDeclaration;
+					if (vd && ts.isVariableDeclaration(vd) && !vd.type) {
+						if (vd.initializer) {
+							const init = ts.skipOuterExpressions(vd.initializer, ts.OuterExpressionKinds.Parentheses);
+							if (ts.isObjectLiteralExpression(init)) mark(init, key, desc, isMultiple);
+						}
+						for (const assigned of assignedLiterals.get(sym) ?? []) mark(assigned, key, desc, isMultiple);
+					}
+				}
+			}
+			ts.forEachChild(n, visit);
+		};
+		visit(sf);
+		definedLiteralsByFile.set(sf, set);
+	}
+	return set.has(lit);
+}

@@ -19,6 +19,9 @@ import java.lang.reflect.Modifier
 class JSFunction(val body: (List<Any?>) -> Any?) {
     /** `fn.length`: the parameters before the first optional one, as script declares them. */
     var length = 0
+    /** `fn.name`: the script-visible name of this function, when explicitly assigned. */
+    var name: String? = null
+        internal set
     var original: Any? = null
         internal set
     /** `original` takes its arguments packed (a rest parameter's function, or one reading `arguments`): it is this function's typed form only where a rest goes. */
@@ -30,6 +33,8 @@ class JSFunction(val body: (List<Any?>) -> Any?) {
 fun jsFunction(body: (List<Any?>) -> Any?): JSFunction = JSFunction(body)
 
 fun jsFunction(length: Int, body: (List<Any?>) -> Any?): JSFunction = JSFunction(body).also { it.length = length }
+
+fun jsFunction(name: String, length: Int, body: (List<Any?>) -> Any?): JSFunction = JSFunction(body).also { it.name = name; it.length = length }
 
 fun jsFunction(length: Int, original: Any, body: (List<Any?>) -> Any?): JSFunction = JSFunction(body).also { it.length = length; it.original = original }
 

@@ -120,3 +120,18 @@ export function arrayCallbackShape(
 	}
 	return { kind: 'normal' };
 }
+
+/** Whether a built-in callback argument is absent, statically non-callable, or (when `includeAny`) dynamically typed. */
+export function isDynamicCallback(
+	callback: ts.Expression | undefined,
+	method: string,
+	checker: ts.TypeChecker,
+	isAny: boolean,
+	readsArguments: (fn: ts.FunctionLikeDeclaration) => boolean,
+	includeAny = false,
+): boolean {
+	if (!callback) return true;
+	const isLiteral = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
+	if (includeAny && !isLiteral && isAny) return true;
+	return arrayCallbackShape(callback, method, checker, isAny, readsArguments, false).kind === 'nonCallable';
+}

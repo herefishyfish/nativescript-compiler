@@ -551,14 +551,13 @@ fun jsGet(target: Any?, key: String): Any? = if (key == "constructor" && target 
     is JSDynamic -> target.jsGet(key) ?: if (key == "toString" && target is JSStringConvertible) JSMethod { r, _ -> (r as? JSStringConvertible)?.toString() ?: jsToString(r) } else if (target !is JSExpando && !target.jsHasMember(key) && key !in target.jsKeys) JSPrototypes.value(target.javaClass, key, target) else null
     is JSArray<*> -> when {
         key == "length" -> target.size.toDouble()
-        // A named property set on the array (`arr.label = …`, Object.defineProperty) before the method of that name.
+        key == "raw" -> jsTemplateRawIfPresent(target) ?: target.jsProperties?.takeIf { it.has(key) }?.get(key, target)
+        // A named or descriptor-backed property set on the array (`arr.label = …`, Object.defineProperty) before index/methods.
+        target.jsProperties?.has(key) == true -> target.jsProperties?.get(key, target)
         else -> {
             val idx = jsArrayIndex(key)
             if (idx != null) { if (idx < target.size) target.storage[idx.toInt()] else null }
-            else {
-                val props = target.jsProperties
-                if (props != null && props.has(key)) props.get(key, target) else jsArrayMethod(target, key) ?: jsArrayGenericMethod(key)
-            }
+            else jsArrayMethod(target, key) ?: jsArrayGenericMethod(key)
         }
     }
     is String -> when {
@@ -602,6 +601,10 @@ fun jsSet(target: Any?, key: String, value: Any?) {
                 val length = jsToNumber(value)
                 if (length < 0 || length > 4_294_967_295.0 || length != Math.floor(length)) throw JSException(JSRangeError("Invalid array length"))
                 array.setLength(length.toInt())
+            } else if (array.jsProperties?.has(key) == true) {
+                val props = array.jsProperties
+                props?.put(key, value)
+                jsArrayIndex(key)?.let { array.setAt(it.toInt(), value) }
             } else jsArrayIndex(key)?.let { array.setAt(it.toInt(), value) }
                 ?: run { (array.jsProperties ?: JSObject().also { array.jsProperties = it }).put(key, value) }
         }
@@ -961,7 +964,7 @@ fun jsToNumber(value: Any?): Double = when (val v = jsBox(value)) {
     JSNull -> 0.0
     is JSDate -> v.valueOf()
     is JSBigInt -> v.toDouble()
-    is Function<*> -> Double.NaN
+    is Function<*>, is JSFunction -> Double.NaN
     is JSSymbol -> throw JSException(JSTypeError("Cannot convert a Symbol value to a number"))
     is JSToPrimitive -> jsToNumber(jsUserPrimitive(v, "number"))
     is JSValueOf, is JSObject -> jsToNumber(jsToPrimitive(v, "number"))
@@ -1093,7 +1096,7 @@ fun jsToString(value: Any?): String = when (val v = jsBox(value)) {
     is JSMap<*, *> -> "[object Map]"
     is JSSet<*> -> "[object Set]"
     is JSThenable -> "[object Promise]"
-    is Function<*> -> "function () { [native code] }"
+    is Function<*>, is JSFunction -> "function () { [native code] }"
     is JSObject -> jsToString(jsToPrimitive(v, "string"))
     else -> jsNumeric(v)?.let { jsNumberToString(it) } ?: if (v is JSDynamic) jsObjectToString(v) else v.toString()
 }
@@ -1303,12 +1306,12 @@ fun jsConstructorOf(target: Any?): Any? = when (target) {
     JSNull -> throw JSException(JSTypeError("Cannot read properties of null (reading 'constructor')"))
     is JSRecord<*> -> jsConstructorOf(target.backing ?: target.obj)
     is JSObject -> target.jsGet("constructor") ?: if (target.jsNullPrototype) null else jsObjectBuiltin
+    is JSArray<*> -> jsArrayBuiltin
     is JSDynamic -> target.jsGet("constructor") ?: if (target.jsClassName == null) jsObjectBuiltin else target.javaClass
     is String -> jsStringConstructor
     is Double -> jsNumberConstructor
     is Boolean -> jsBooleanConstructor
-    is JSArray<*> -> jsArrayBuiltin
-    is Function<*> -> null
+    is Function<*>, is JSFunction -> null
     else -> target.javaClass
 }
 
@@ -1325,7 +1328,7 @@ private fun jsMapMethod(target: JSMap<*, *>, key: String): Any? {
         "keys" -> JSMethod { _, _ -> map.keys() }
         "values" -> JSMethod { _, _ -> map.values() }
         "entries" -> JSMethod { _, _ -> map.entries() }
-        "forEach" -> JSMethod { _, a -> val f = a.getOrNull(0); map.forEach { v: Any?, k: Any? -> jsCall(f, v, k, map) }; null }
+        "forEach" -> JSMethod { _, a -> val f = a.getOrNull(0); if (!jsIsFunction(f)) throw JSException(JSTypeError("${jsInspect(f)} is not a function")); map.forEach { v: Any?, k: Any? -> jsCall(f, v, k, map) }; null }
         else -> null
     }
 }
@@ -1341,7 +1344,7 @@ private fun jsSetMethod(target: JSSet<*>, key: String): Any? {
         "clear" -> JSMethod { _, _ -> set.clear(); null }
         "keys", "values" -> JSMethod { _, _ -> set.values() }
         "entries" -> JSMethod { _, _ -> set.entries() }
-        "forEach" -> JSMethod { _, a -> val f = a.getOrNull(0); set.forEach { v: Any?, k: Any? -> jsCall(f, v, k, set) }; null }
+        "forEach" -> JSMethod { _, a -> val f = a.getOrNull(0); if (!jsIsFunction(f)) throw JSException(JSTypeError("${jsInspect(f)} is not a function")); set.forEach { v: Any?, k: Any? -> jsCall(f, v, k, set) }; null }
         else -> null
     }
 }
@@ -1447,7 +1450,7 @@ internal fun jsFunctionGet(f: Any, key: String): Any? {
     jsFunctionProperties(f, false)?.let { if (it.has(key)) return it.get(key, f) }
     if (jsFunctionIsDeleted(f, key)) return null
     // A declared function's reference (`::f`) carries its name; a lambda carries empty string.
-    if (key == "name") return ((f as? JSFunction)?.original ?: f).let { (it as? JSMethod)?.name ?: (it as? kotlin.reflect.KCallable<*>)?.name ?: "" }
+    if (key == "name") return (f as? JSFunction)?.name ?: ((f as? JSFunction)?.original ?: f).let { (it as? JSMethod)?.name ?: (it as? kotlin.reflect.KCallable<*>)?.name ?: "" }
     if (key == "prototype" && f is JSMethod && f.constructible) {
         val proto = JSObject()
         proto.defineProperty("constructor", JSPropertyDescriptor(value = f, hasValue = true, enumerable = false, writable = true, configurable = true))

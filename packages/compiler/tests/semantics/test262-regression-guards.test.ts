@@ -157,6 +157,6 @@ test('Kotlin typedFunctionValue wraps Pair/Triple array-binding params but prese
 	const kt = `${mod.code}\n${mod.init.join('\n')}`;
 	const tripleInit = kt.slice(kt.indexOf('tripleFn ='), kt.indexOf('nestedFn ='));
 	const nestedInit = kt.slice(kt.indexOf('nestedFn ='));
-	assert.match(tripleInit, /jsAdapt1/, `Pair/Triple array-binding param should adapt JSArray to Triple:\n${tripleInit}`);
+	assert.match(tripleInit, /(?:jsAdapt1|jsFunction\("tripleFn", 1\))[\s\S]*Triple\(/, `Pair/Triple array-binding param should adapt JSArray to Triple:\n${tripleInit}`);
 	assert.doesNotMatch(nestedInit, /jsArrayFrom\(__u0\)/, `nested array-binding param must not coerce null elements via jsArrayFrom:\n${nestedInit}`);
 });

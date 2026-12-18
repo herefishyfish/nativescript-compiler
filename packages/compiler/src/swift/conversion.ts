@@ -393,6 +393,9 @@ export const conversionMethods = {
 		}
 		// An object of a known shape where a dictionary is wanted: a dictionary of its entries.
 		if (this.isObjectShape(fromShape) && /^JSRecord<.+>$/.test(toShape)) return this.fromAny(code, to);
+		if (fromShape === 'JSObject' && /^JSRecord<.+>$/.test(toShape)) {
+			return isOptional(from) || from.endsWith('!') ? this.marks.unwrappedIf(`(${code}).map { ${toShape}(object: $0) }`, !(isOptional(to) || to.endsWith('!'))) : `${toShape}(object: ${code})`;
+		}
 		const fromClass = fromShape !== toShape && this.isObjectShape(toShape) ? this.classNamed(fromShape) : undefined;
 		if (fromShape !== toShape && this.isObjectShape(toShape) && (this.isObjectShape(fromShape) || this.protocols.has(fromShape) || (!!fromClass && this.states.viewedClass(fromClass)))) {
 			return isOptional(from) || from.endsWith('!') ? this.marks.unwrappedIf(`(${code}).map { ${this.viewOf(toShape, '$0')} }`, !(isOptional(to) || to.endsWith('!'))) : this.viewOf(toShape, code);

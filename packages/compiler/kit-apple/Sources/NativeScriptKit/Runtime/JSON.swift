@@ -28,7 +28,9 @@ private func jsJSONInternalize(_ holder: Any, _ key: String, _ reviver: Any?) th
     switch jsFlat(value) {
     case let array as JSArray<Any?>:
         for i in 0..<array.storage.count where i < array.storage.count {
-            array.storage[i] = try jsJSONInternalize(array, String(i), reviver)
+            let k = String(i)
+            let revived = try jsJSONInternalize(array, k, reviver)
+            if jsFlat(revived) == nil { _ = try? jsDelete(array, k) } else { try? jsSet(array, k, revived) }
         }
     case let object as JSObject:
         for k in object.keys {

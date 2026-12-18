@@ -901,6 +901,48 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
         return false
     }
 
+    /// `array.indexOf(value, fromIndex)` with an untyped/differently-typed search value (`["true"].indexOf(true)`).
+    public final func indexOf(any value: Any?, _ fromIndex: Double? = nil) -> Double {
+        let fromIndex = fromIndex ?? 0
+        track()
+        let elements = storage
+        var k = jsRelativeIndex(fromIndex, elements.count)
+        while k < elements.count {
+            if !JSArray.isHole(elements[k]) && jsHoles?.contains(k) != true && jsStrictEquals(elements[k], value) { return Double(k) }
+            k += 1
+        }
+        return -1
+    }
+
+    /// `array.lastIndexOf(value, fromIndex)` with an untyped/differently-typed search value (`["true"].lastIndexOf(true)`).
+    public final func lastIndexOf(any value: Any?, _ fromIndex: Double? = nil) -> Double {
+        track()
+        let elements = storage
+        let length = elements.count
+        guard length > 0 else { return -1 }
+        let n = fromIndex.map(jsToIntegerOrInfinity) ?? Double(length - 1)
+        if n == -.infinity { return -1 }
+        var k = n >= 0 ? Int(Swift.min(n, Double(length - 1))) : jsClampedInt(Double(length) + n)
+        while k >= 0 {
+            if !JSArray.isHole(elements[k]) && jsHoles?.contains(k) != true && jsStrictEquals(elements[k], value) { return Double(k) }
+            k -= 1
+        }
+        return -1
+    }
+
+    /// `array.includes(value, fromIndex)` with an untyped/differently-typed search value.
+    public final func includes(any value: Any?, _ fromIndex: Double? = nil) -> Bool {
+        let fromIndex = fromIndex ?? 0
+        track()
+        let elements = storage
+        var k = jsRelativeIndex(fromIndex, elements.count)
+        while k < elements.count {
+            if jsSameValueZero(elements[k], value) { return true }
+            k += 1
+        }
+        return false
+    }
+
     @inlinable public final func find(_ predicate: (Element) throws -> Bool) rethrows -> Element? {
         var found: Element?
         try each { v, _ in

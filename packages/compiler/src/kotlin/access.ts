@@ -12,7 +12,7 @@ import { ERRORS, isLibGlobal } from '../semantics/globals.ts';
 import { functionTypeParts, ident, isCompared, isFunctionType, isNullable, isThisParameter, kotlinString, numberLiteral, optionalType, testsMissing, scriptPrimitive, RT, assertedReader } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { elementReceiverCell, keyName, receiverCell, receiverSlot, isEnumObject, nullishField, type ReceiverCell } from '../semantics/placement.ts';
-import { accessedDeclaration, augmentedPropertyRead, functionProperty, wellKnownMember, isSelf, literalKey, literalMethod, uncheckedMatch } from '../semantics/lang.ts';
+import { accessedDeclaration, augmentedPropertyRead, functionProperty, signatureLength, wellKnownMember, isSelf, literalKey, literalMethod, uncheckedMatch } from '../semantics/lang.ts';
 import { convertedRead, onlyNull } from '../semantics/states/predicates.ts';
 import { isLibDeclaration, isWriteTarget, notIterable } from '../semantics/ast.ts';
 import { isStatic } from '../semantics/throws.ts';
@@ -158,7 +158,7 @@ export const accessMethods = {
 			const ft = this.typeOf(target);
 			const inner = /^\(.*\)\?$/.test(ft) && isFunctionType(ft.slice(1, -2)) ? ft.slice(1, -2) : ft;
 			const fnParts = isFunctionType(inner) ? functionTypeParts(inner) : null;
-			if (fnParts) return `${fnParts.params.length}.0`;
+			if (fnParts) return `${signatureLength(target, this.checker) ?? fnParts.params.length}.0`;
 		}
 		// `object.constructor`, the class of the instance.
 		if (name === 'constructor' && !this.isAny(target) && this.checker.getSymbolAtLocation(e.name)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile)) {
@@ -166,7 +166,7 @@ export const accessMethods = {
 			const primCtor = ({ String: 'jsStringConstructor', Double: 'jsNumberConstructor', Boolean: 'jsBooleanConstructor' } as Record<string, string>)[baseT];
 			if (primCtor) return e.questionDotToken ? `(${this.expr(target)})?.let { ${primCtor} }` : primCtor;
 			const code = this.expr(target);
-			if (baseT.startsWith('JSRecord<') || baseT === 'JSObject' || !!this.shapes.named(baseT)) {
+			if (baseT.startsWith('JSArray<') || baseT.startsWith('JSRecord<') || baseT === 'JSObject' || !!this.shapes.named(baseT)) {
 				const rawTarget = ts.skipOuterExpressions(target, ts.OuterExpressionKinds.Parentheses);
 				const unwrapped = ts.isAsExpression(rawTarget) || ts.isTypeAssertionExpression(rawTarget) ? rawTarget.expression : target;
 				const rawCode = this.expr(unwrapped);

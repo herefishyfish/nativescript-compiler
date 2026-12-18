@@ -9,7 +9,7 @@ import { errorClassName, isLibGlobal } from '../semantics/globals.ts';
 import { balanced, escapingFunction, functionParts, hasTopLevelArrow, ident, identPath, isFunctionType, isOptional, openSwiftChain, optionalType, splitTopLevel, swiftString, RT, lenientReader } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { elementReceiverCell, keyName, receiverCell, receiverSlot, isEnumObject, nullishField, type ReceiverCell } from '../semantics/placement.ts';
-import { ambientAddedMemberOf, augmentedPropertyRead, functionProperty, uncheckedMatch, wellKnownMember, isSelf } from '../semantics/lang.ts';
+import { ambientAddedMemberOf, augmentedPropertyRead, functionProperty, signatureLength, uncheckedMatch, wellKnownMember, isSelf } from '../semantics/lang.ts';
 import { convertedRead, onlyNull } from '../semantics/states/predicates.ts';
 import { isLibDeclaration, isWriteTarget, notIterable } from '../semantics/ast.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
@@ -121,7 +121,7 @@ export const accessMethods = {
 		if (callableName !== null) return swiftString(callableName);
 		if (name === 'length' && !isWriteTarget(e)) {
 			const fnType = functionParts(this.typeOf(target).replace(/^\((.*)\)[?!]$/, '$1')) ?? functionParts(this.typeOf(target));
-			if (fnType) return `Double(${fnType.params.length})`;
+			if (fnType) return `Double(${signatureLength(target, this.checker) ?? fnType.params.length})`;
 		}
 		if (name === 'name' && !isWriteTarget(e) && !e.questionDotToken) {
 			const targetT = this.typeOf(target);

@@ -14,6 +14,8 @@ fun jsTemplateObject(cooked: List<String>, raw: List<String>): JSArray<String> {
 /** `strings.raw`. */
 fun jsTemplateRaw(strings: JSArray<String>): JSArray<String> = templateRaws[strings] ?: strings
 
+internal fun jsTemplateRawIfPresent(strings: JSArray<*>): JSArray<String>? = templateRaws[strings]
+
 private val templateRaws = java.util.Collections.synchronizedMap(IdentityHashMap<JSArray<String>, JSArray<String>>())
 
 /**
@@ -148,7 +150,7 @@ fun jsObjectToString(value: Any?): String = when (val v = jsBox(value)) {
     is JSSet<*> -> "[object Set]"
     is JSThenable -> "[object Promise]"
     is JSSymbol -> "[object Symbol]"
-    is Function<*> -> "[object Function]"
+    is Function<*>, is JSFunction -> "[object Function]"
     else -> if (jsNumeric(v) != null) "[object Number]" else jsStringTag(v)?.let { "[object $it]" } ?: "[object Object]"
 }
 
@@ -346,6 +348,7 @@ class JSPropertyDescriptor(
             val getFn: ((Any?) -> Any?)? = rawG?.let { f ->
                 when (f) {
                     is JSMethod -> f.call0 ?: { self: Any? -> f.call(self, JS_EMPTY_ARGS) }
+                    is JSFunction -> { _: Any? -> f.body(emptyList()) }
                     is Function<*> -> { _: Any? -> jsCall(f) }
                     else -> throw JSException(JSTypeError("Getter must be a function: ${jsInspect(f)}"))
                 }
@@ -357,6 +360,7 @@ class JSPropertyDescriptor(
                         if (c1 != null) { self: Any?, v: Any? -> c1(self, v); Unit }
                         else { self: Any?, v: Any? -> f.call(self, arrayOf(v)); Unit }
                     }
+                    is JSFunction -> { _: Any?, v: Any? -> f.body(listOf(v)); Unit }
                     is Function<*> -> { _: Any?, v: Any? -> jsCall(f, v); Unit }
                     else -> throw JSException(JSTypeError("Setter must be a function: ${jsInspect(f)}"))
                 }
@@ -520,11 +524,29 @@ fun jsDefineProperty(target: Any?, key: String, descriptor: Any?): Any? {
         }
         is Function<*>, is JSFunction -> jsFunctionProperties(v, true)!!.defineProperty(key, d)
         is JSError -> v.defineOwn(key, d)
+        is JSArray<*> -> when {
+            key == "length" -> {
+                if (d.get != null || d.set != null) throw JSException(JSTypeError("Cannot redefine property: length"))
+                if (d.hasValue) jsSet(v, key, d.value)
+            }
+            jsArrayIndex(key) != null -> {
+                val idx = jsArrayIndex(key)?.toInt() ?: 0
+                val existingSide = v.jsProperties?.has(key) == true
+                if (existingSide || d.get != null || d.set != null || d.writable == false || d.enumerable == false || d.configurable == false) {
+                    val side = v.jsProperties ?: JSObject().also { v.jsProperties = it }
+                    if (!side.has(key) && idx < v.storage.size && v.jsHoles?.get(idx) != true) {
+                        side[key] = v.storage[idx]
+                    }
+                    side.defineProperty(key, d)
+                    if (idx >= v.storage.size) v.setLength(idx + 1)
+                    if (d.hasValue) {
+                        @Suppress("UNCHECKED_CAST") (v as JSArray<Any?>).setAt(idx, d.value)
+                    }
+                } else if (d.hasValue) jsSet(v, key, d.value)
+            }
+            else -> (v.jsProperties ?: JSObject().also { v.jsProperties = it }).defineProperty(key, d)
+        }
         is JSDynamic -> jsDefineDeclared(v, key, d)
-        is JSArray<*> -> if (key == "length" || jsArrayIndex(key) != null) {
-            if (d.get != null || d.set != null) throw JSException(JSTypeError("Cannot define an accessor on an array's index or length: $key"))
-            if (d.hasValue) jsSet(v, key, d.value)
-        } else (v.jsProperties ?: JSObject().also { v.jsProperties = it }).defineProperty(key, d)
         else -> throw JSException(JSTypeError("Object.defineProperty called on non-object"))
     }
     return target
@@ -567,13 +589,14 @@ fun jsOwnPropertyDescriptor(target: Any?, key: String): Any? = when (val v = jsB
     is JSExpando -> v.jsExpando?.descriptor(key) ?: jsDeclaredDescriptor(v, key)
     is JSArray<*> -> when {
         key == "length" -> JSObject(listOf(Pair("value", v.length), Pair("writable", jsRestriction(v) < 3), Pair("enumerable", false), Pair("configurable", false)))
+        v.jsProperties?.has(key) == true -> v.jsProperties?.descriptor(key)
         else -> {
             val idx = jsArrayIndex(key)
             if (idx != null && idx < v.storage.size && v.jsHoles?.get(idx.toInt()) != true) {
                 val level = jsRestriction(v)
                 JSObject(listOf(Pair("value", v.storage[idx.toInt()]), Pair("writable", level < 3), Pair("enumerable", true), Pair("configurable", level < 2)))
             } else {
-                v.jsProperties?.descriptor(key)
+                null
             }
         }
     }

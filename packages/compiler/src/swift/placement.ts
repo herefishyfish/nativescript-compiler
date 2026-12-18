@@ -12,7 +12,7 @@ import { heldOf, isKit, isNamed, isUntyped, iterableSlotMatch, parseNativeType, 
 import type { Value } from '../semantics/conversion.ts';
 import { hasEnclosingTypeParameter, hasModifier, implementationOf, isLibDeclaration, isWriteTarget, notIterable } from '../semantics/ast.ts';
 import { holdsNil, notedField, resultShapeNamed } from '../semantics/shapes.ts';
-import { implementedInterfaces, isUntypedFunctionCoalesce, isUntypedFunctionElementRead, literalKey, takesReceiver } from '../semantics/lang.ts';
+import { implementedInterfaces, isUntypedFunctionCoalesce, isUntypedFunctionElementRead, literalFunctionMeta, literalKey, takesReceiver } from '../semantics/lang.ts';
 import { slotOf } from '../semantics/trust.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
 import { isAsync, isStatic } from '../semantics/throws.ts';
@@ -663,7 +663,8 @@ export const placementMethods = {
 			}
 			if (ts.isArrowFunction(bare) || ts.isFunctionExpression(bare)) {
 				const rest = bare.parameters.findIndex((p) => p.dotDotDotToken);
-				return rest < 0 ? this.convert(this.expr(bare), this.closureType(bare), 'Any?') : this.boxFunction(this.expr(bare), this.closureType(bare), rest);
+				const meta = literalFunctionMeta(bare);
+				return rest < 0 && !meta ? this.convert(this.expr(bare), this.closureType(bare), 'Any?') : this.boxFunction(this.expr(bare), this.closureType(bare), rest, meta?.name ?? '', meta?.length, undefined, false);
 			}
 			if (box.composite === 'function' && functionParts(unwrapFunction(source, false))) {
 				const sym = ts.isIdentifier(bare) ? this.resolve(bare) : undefined;
@@ -832,6 +833,7 @@ export const placementMethods = {
 			}
 		}
 		if (/^JSRecord<.+>[?!]?$/.test(source) && /^JSRecord<Any\?>[?!]?$/.test(target) && !isNamed(spelledType(source), 'JSRecord<Any?>')) return this.convert(this.expr(e), source, target);
+		if (source.replace(/[?!]$/, '') === 'JSObject' && /^JSRecord<.+>[?!]?$/.test(target)) return this.convert(this.expr(e), source, target);
 		// A promise of one type where a promise of another type is wanted (`Promise<File?[]>` -> `Promise<File[]>`, `Promise<string>` -> `Promise<any>`).
 		if (/^JSPromise<.+>[?!]?$/.test(source) && /^JSPromise<.+>[?!]?$/.test(target) && source.replace(/[?!]$/, '') !== target.replace(/[?!]$/, '')) return this.convert(this.expr(e), source, target);
 		if ((/^Rx(?:Observable|Subject|BehaviorSubject|ReplaySubject)<.+>[?!]?$/.test(source) && /^RxObservable<.+>[?!]?$/.test(target)) || (/^Signal<.+>[?!]?$/.test(source) && /^Signal<.+>[?!]?$/.test(target))) return this.convert(this.expr(e), source, target);

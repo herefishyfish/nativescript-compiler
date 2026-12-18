@@ -206,11 +206,46 @@ export function canReadArguments(e: ts.Identifier, readsArguments: (fn: ts.Signa
 	return !!fn && readsArguments(fn) && (!ts.isFunctionExpression(fn) || library || !escapesArguments(e));
 }
 
-/** Script-visible name of a function expression/arrow (`fn.name`, else its variable/property binding's name, else `""`). */
+/** Script-visible name of a function expression/arrow (`fn.name`, else its variable/binding/assignment/property name, else `""`). */
 export function inferredFunctionName(fn: ts.FunctionLikeDeclaration): string {
-	if (fn.name && ts.isIdentifier(fn.name)) return fn.name.text;
-	if (ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) return fn.parent.name.text;
+	if (fn.name && (ts.isIdentifier(fn.name) || ts.isPrivateIdentifier(fn.name))) return fn.name.text;
+	let cur: ts.Node = fn;
+	while (cur.parent && ts.isParenthesizedExpression(cur.parent)) cur = cur.parent;
+	const p = cur.parent;
+	if (!p) return '';
+	if (ts.isVariableDeclaration(p) && p.initializer === cur && ts.isIdentifier(p.name)) return p.name.text;
+	if (ts.isBindingElement(p) && p.initializer === cur && ts.isIdentifier(p.name)) return p.name.text;
+	if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right === cur && ts.isIdentifier(p.left)) return p.left.text;
+	if (ts.isPropertyAssignment(p) && p.initializer === cur && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name) || ts.isNumericLiteral(p.name))) return p.name.text;
 	return '';
+}
+
+/** A function's `length` as script reads it: its parameters before the first with a default or the rest. */
+export function scriptLength(fn: ts.SignatureDeclaration): number {
+	const params = fn.parameters.filter((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this'));
+	const k = params.findIndex((p) => p.initializer || p.dotDotDotToken);
+	return k < 0 ? params.length : k;
+}
+
+/** Script-visible `{ name, length }` of a function/arrow literal when named or defaulted/rest, else `null`. */
+export function literalFunctionMeta(fn: ts.ArrowFunction | ts.FunctionExpression): { name: string; length: number } | null {
+	const name = inferredFunctionName(fn);
+	const length = scriptLength(fn);
+	return name || length !== fn.parameters.length ? { name, length } : null;
+}
+
+/** JS `Function.length` of a callable expression from its TS call signature (stops before first defaulted or rest parameter). */
+export function signatureLength(target: ts.Expression, checker: ts.TypeChecker): number | null {
+	const sig = checker.getNonNullableType(checker.getTypeAtLocation(target)).getCallSignatures()[0];
+	if (!sig) return null;
+	let count = 0;
+	for (const p of sig.getParameters()) {
+		if (p.name === 'this') continue;
+		const d = p.valueDeclaration;
+		if (d && ts.isParameter(d) && (!!d.initializer || !!d.dotDotDotToken)) break;
+		count++;
+	}
+	return count;
 }
 
 /** Static `fn.length` or `fn.name` read on a function literal, declared function, or `const` holding one. */

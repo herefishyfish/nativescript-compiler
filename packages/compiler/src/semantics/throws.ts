@@ -627,8 +627,11 @@ export class Throws {
 			if (owner && TIMERS.has(owner)) return false;
 			// `Promise.withResolvers()`'s functions are values the program holds, of Swift function types, which throw.
 			if (ts.isFunctionTypeNode(decl) && ts.isPropertySignature(decl.parent) && ts.isInterfaceDeclaration(decl.parent.parent) && decl.parent.parent.name.text === 'PromiseWithResolvers') return true;
-			// The library runs callbacks synchronously (map, forEach, sort, find): it rethrows. A promise's callbacks reject instead.
-			if (/[\\/]lib\.[\w.]*\.d\.ts$/.test(file.fileName) && !/^Promise/.test(owner ?? '')) return callbackThrows();
+			// The library runs callbacks synchronously (map, forEach, sort, find): it rethrows. Missing required callback throws TypeError.
+			if (/[\\/]lib\.[\w.]*\.d\.ts$/.test(file.fileName) && !/^Promise/.test(owner ?? '')) {
+				if (!args.length && owner && /^(?:Set|Map|Array)\.(?:forEach|map|filter|some|every|find|findIndex|findLast|findLastIndex|flatMap)$/.test(owner)) return true;
+				return callbackThrows();
+			}
 			return false;
 		}
 		// A function value (an arrow stored in a variable or an object) has a Swift function type, which throws.

@@ -720,7 +720,7 @@ export class Translator implements AsyncTranslator {
 		// A function of fewer parameters (or extra optional/defaulted parameters) than the slot passes: adapted.
 		const slotParts = slot ? functionTypeParts(slot) : null;
 		const fewer = slot && ts.isIdentifier(e) ? this.resolve(e)?.declarations?.find((d): d is ts.FunctionDeclaration => ts.isFunctionDeclaration(d) && !!d.body) : undefined;
-		if (fewer && slotParts && fewer.parameters.length < slotParts.params.length) return this.functionRefAdapter(e, slot!) ?? this.functionValue(e);
+		if (fewer && slotParts && fewer.parameters.length <= slotParts.params.length) return this.functionRefAdapter(e, slot!) ?? this.functionValue(e);
 		if (fewer && slotParts && fewer.parameters.length > slotParts.params.length && fewer.parameters.slice(slotParts.params.length).every((p) => (p.questionToken || p.initializer) && !p.dotDotDotToken)) return this.coerce(e, slot!);
 		const own = slot && !fewer ? functionTypeParts(this.shapes.question(() => this.typeOf(e)).replace(/^\((.*)\)\?$/, '$1')) : undefined;
 		if (own && slotParts && (own.params.length < slotParts.params.length || (own.params.length === slotParts.params.length && own.params.some((p, k) => p !== slotParts.params[k] && isUntyped(spelledType(slotParts.params[k])))))) return this.coerce(e, slot!);

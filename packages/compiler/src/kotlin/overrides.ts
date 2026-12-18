@@ -239,6 +239,7 @@ export const overridesMethods = {
 		// An object of a known shape where a dictionary is wanted: a dictionary of its entries.
 		const record = /^JSRecord<(.+)>$/.exec(to.replace(/\?$/, ''));
 		const fromShape = from.replace(/\?$/, '');
+		if (record && fromShape === 'JSObject') return from.endsWith('?') ? `${code}?.let { JSRecord<${record[1]}>(it) }` : `JSRecord<${record[1]}>(${code})`;
 		if (record && (this.isShapeType(fromShape) || fromShape === 'EventData')) {
 			const entries = `JSRecord<${record[1]}>(__s.jsKeys.map { __k -> Pair(__k, ${this.fromAny('__s.jsGet(__k)', record[1])}) })`;
 			return from.endsWith('?') ? `${code}?.let { __s -> ${entries} }` : `${code}.let { __s -> ${entries} }`;

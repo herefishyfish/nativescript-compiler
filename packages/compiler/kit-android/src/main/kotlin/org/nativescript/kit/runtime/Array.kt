@@ -190,11 +190,10 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     @Suppress("UNCHECKED_CAST")
     internal fun jsDeleteKey(key: String): Boolean {
         if (key == "length") throw JSException(JSTypeError("Cannot delete property 'length' of [object Array]"))
-        val index = jsArrayIndex(key)
-        if (index == null) {
-            if (jsProperties?.delete(key) == false) throw JSException(JSTypeError("Cannot delete property '$key' of [object Array]"))
-            return true
+        if (jsProperties?.has(key) == true && jsProperties?.delete(key) == false) {
+            throw JSException(JSTypeError("Cannot delete property '$key' of [object Array]"))
         }
+        val index = jsArrayIndex(key) ?: return true
         val k = index.toInt()
         if (k < storage.size) {
             storage[k] = null as T

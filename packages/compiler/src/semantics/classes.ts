@@ -512,6 +512,28 @@ export function declaredCallableName(e: ts.PropertyAccessExpression, checker: ts
 		return target.name?.text ?? '';
 	}
 	if (ts.isArrowFunction(target)) return '';
+	const memberName = (prop: ts.PropertyAccessExpression): string | null => {
+		const member = checker.getSymbolAtLocation(prop.name)?.valueDeclaration;
+		if (!member || member.getSourceFile().isDeclarationFile || !ts.isClassLike(member.parent)) return null;
+		if (ts.isMethodDeclaration(member) && (ts.isPrivateIdentifier(member.name) || ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name))) return member.name.text;
+		if (ts.isPropertyDeclaration(member) && ts.isPrivateIdentifier(member.name) && member.initializer) {
+			const init = ts.skipOuterExpressions(member.initializer);
+			if (ts.isFunctionExpression(init)) return init.name?.text || member.name.text;
+			if (ts.isArrowFunction(init)) return member.name.text;
+			if (ts.isClassExpression(init)) return staticName(init, checker) ? null : init.name?.text || member.name.text;
+		}
+		return null;
+	};
+	if (ts.isPropertyAccessExpression(target)) return ts.isPrivateIdentifier(target.name) ? memberName(target) : null;
+	if (ts.isCallExpression(target)) {
+		const decl = checker.getResolvedSignature(target)?.getDeclaration();
+		if (decl && (ts.isMethodDeclaration(decl) || ts.isFunctionDeclaration(decl) || ts.isFunctionExpression(decl) || ts.isArrowFunction(decl)) && decl.body && !decl.getSourceFile().isDeclarationFile) {
+			const retExpr = ts.isBlock(decl.body) ? (decl.body.statements.length === 1 && ts.isReturnStatement(decl.body.statements[0]) ? decl.body.statements[0].expression : undefined) : decl.body;
+			const ret = retExpr ? ts.skipOuterExpressions(retExpr) : undefined;
+			if (ret && ts.isPropertyAccessExpression(ret)) return memberName(ret);
+		}
+		return null;
+	}
 	if (!ts.isIdentifier(target)) return null;
 	let sym = checker.getSymbolAtLocation(target);
 	if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);

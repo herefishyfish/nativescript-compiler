@@ -1276,7 +1276,7 @@ public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
         }
     }
     // A class itself (`cls.prototype`), before any cast a class object could wrongly pass as an instance.
-    if shape == nil, let cls = object as? AnyClass { return key == "prototype" ? (jsTypedArrayClassPrototype(cls) ?? JSPrototypes.of(cls)) : JSPrototypes.staticMember(cls, key) ?? (key == "name" ? jsClassValueName(cls) : nil) }
+    if shape == nil, let cls = object as? AnyClass { return key == "prototype" ? (jsTypedArrayClassPrototype(cls) ?? JSPrototypes.of(cls)) : jsTypedArrayStaticMember(cls, key) ?? JSPrototypes.staticMember(cls, key) ?? (key == "name" ? jsClassValueName(cls) : nil) }
     switch object {
     case nil:
         throw JSException(JSTypeError("Cannot read properties of undefined (reading '\(key)')"))
@@ -1295,8 +1295,9 @@ public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
     case let array as JSArrayProtocol:
         if key == "length" { return Double(array.jsLength) }
         if key == "constructor" { return jsArrayBuiltin }
-        if let index = jsArrayIndex(key) { return Int(index) < array.jsLength ? array.jsElement(at: Int(index)) : nil }
+        if key == "raw", let raw = jsTemplateRawIfPresent(array) { return raw }
         if let side = jsSideProperties(array, create: false), side.has(key) { return try side.get(key, receiver: array) }
+        if let index = jsArrayIndex(key) { return Int(index) < array.jsLength ? array.jsElement(at: Int(index)) : nil }
         return jsArrayMethod(array, key) ?? jsArrayGenericMethod(key)
     case let string as String:
         if key == "length" { return Double(string.utf16.count) }
@@ -1553,6 +1554,11 @@ public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
                 throw JSException(JSRangeError("Invalid array length"))
             }
             try array.jsSetLength(Int(length))
+        } else if let side = jsSideProperties(array, create: false), side.has(key) {
+            if let setter = side.setter(key) { try setter(array, value) } else {
+                try side.put(key, value)
+                if let index = jsArrayIndex(key) { try array.jsSetElement(value, at: Int(index)) }
+            }
         } else if let index = jsArrayIndex(key) {
             try array.jsSetElement(value, at: Int(index))
         } else if let side = jsSideProperties(array, create: true) {

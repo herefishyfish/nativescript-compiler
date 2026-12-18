@@ -2,7 +2,7 @@
 import ts from 'typescript';
 import { declOf, ident, isFunctionType, isThisParameter, jsObjectCode, kotlinString, lambda, returnsNull, splitTopLevel, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
-import { inferredFunctionName, methodValues } from '../semantics/lang.ts';
+import { inferredFunctionName, methodValues, scriptLength } from '../semantics/lang.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
 import { isLibDeclaration, thisNodes, takesOwnThis } from '../semantics/ast.ts';
 import { isAsync, isStatic } from '../semantics/throws.ts';
@@ -28,7 +28,8 @@ export const untypedValuesMethods = {
 		} else binds.unshift('val __this: Any? = __self');
 		const body = this.withThis(fn, '__this', nullableThis, () => this.functionBody(fn, ret, this.indent));
 		const methodName = this.library ? '' : inferredFunctionName(fn);
-		const fastArity = !this.readsArguments(fn) && !params.some((q) => q.dotDotDotToken) && params.length <= 2;
+		const fnLen = scriptLength(fn);
+		const fastArity = !this.readsArguments(fn) && !params.some((q) => q.dotDotDotToken) && params.length <= 2 && fnLen === params.length;
 		if (fastArity) {
 			const rawArgNames = params.map((_, k) => `__a${k}`);
 			const fastBinds = params.map((q, k) => `val ${ident((q.name as ts.Identifier).text)}: ${bound(q)} = ${this.fromAnyCode(this.marks.pureCode(rawArgNames[k]), bound(q), true)}`);
@@ -40,7 +41,7 @@ export const untypedValuesMethods = {
 			const ctorCall = methodName ? `${factory}(${kotlinString(methodName)})` : factory;
 			return `${ctorCall} ${lambda(['__self', ...rawArgNames], `${fastBinds.map((b) => b + '; ').join('')}(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`)}`;
 		}
-		const ctor = methodName ? `JSMethod(${kotlinString(methodName)}, ${params.length})` : 'JSMethod';
+		const ctor = methodName || fnLen !== params.length ? `JSMethod(${kotlinString(methodName)}, ${fnLen})` : 'JSMethod';
 		return `${ctor} ${lambda(['__self', '__a'], `${binds.map((b) => b + '; ').join('')}(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`)}`;
 	},
 

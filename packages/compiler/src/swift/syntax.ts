@@ -524,12 +524,7 @@ export function isSymbolAsyncIterator(e: ts.Expression, checker: ts.TypeChecker)
 	return ts.isPropertyAccessExpression(e) && e.name.text === 'asyncIterator' && ts.isIdentifier(e.expression) && e.expression.text === 'Symbol' && !!checker.getSymbolAtLocation(e.expression)?.declarations?.every((d) => d.getSourceFile().isDeclarationFile);
 }
 
-/** A function's `length` as script reads it: its parameters before the first with a default or the rest. */
-export function scriptLength(fn: ts.SignatureDeclaration): number {
-	const params = fn.parameters.filter((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this'));
-	const k = params.findIndex((p) => p.initializer || p.dotDotDotToken);
-	return k < 0 ? params.length : k;
-}
+export { scriptLength } from '../semantics/lang.ts';
 
 export function numberLiteral(text: string): string {
 	const t = text.replace(/_/g, '');

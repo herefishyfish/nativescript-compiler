@@ -266,7 +266,7 @@ fun jsFormatLogLine(args: List<Any?>): String {
                             val n = jsNumeric(arg)
                             replacement = when {
                                 n != null -> formatNumber(n)
-                                arg == null || arg is String || arg is Boolean || arg === JSNull || arg is Function<*> -> jsToString(arg)
+                                arg == null || arg is String || arg is Boolean || arg === JSNull || arg is Function<*> || arg is JSFunction -> jsToString(arg)
                                 !hasBuiltInToString(arg) -> jsToString(arg)
                                 else -> JSInspectContext(depth = 0).formatValue(arg, 0)
                             }
@@ -409,7 +409,7 @@ private class JSInspectContext(var depth: Int = 2, val showHidden: Boolean = fal
             is String -> return formatString(v)
             is Boolean -> return if (v) "true" else "false"
             JSNull -> return "null"
-            is Function<*> -> return "[Function (anonymous)]"
+            is Function<*>, is JSFunction -> return "[Function (anonymous)]"
             is JSSymbol -> return v.toString()
             is JSBigInt -> return v.toString() + "n"
             is JSInspectAccessor -> return "[${v.kind}]"

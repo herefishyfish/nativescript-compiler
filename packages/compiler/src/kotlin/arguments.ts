@@ -1,6 +1,6 @@
 // A call's arguments as Kotlin: the slot each parameter takes, spreads, rest and packed arguments, and function values passed.
 import ts from 'typescript';
-import { branch, functionTypeParts, isCompared, isFunctionType, isNullable, isThisParameter, nullishType, optionalType, scriptPrimitive, splitTopLevel, RT, adaptOf } from './syntax.ts';
+import { branch, functionTypeParts, isCompared, isFunctionType, isNullable, isThisParameter, kotlinString, nullishType, optionalType, scriptPrimitive, splitTopLevel, RT, adaptOf } from './syntax.ts';
 import type { CallParams, Translator } from './translator.ts';
 import { argumentSlot, place, type ParamSlot, type StoreSlot } from '../semantics/placement.ts';
 import { firstOverloadedInterfaceParam, isErasedGenericInterfaceProperty, isLibDeclaration } from '../semantics/ast.ts';
@@ -9,7 +9,7 @@ import { constructorOf, hasUntypedOverrideParam, overloadInstantiatedParam, reso
 import { isStatic } from '../semantics/throws.ts';
 import { untypedGeneric } from '../semantics/spelled.ts';
 import { boundRestParameter } from '../semantics/shapes.ts';
-import { untypedRuntimeParam } from '../semantics/lang.ts';
+import { literalFunctionMeta, takesReceiver, untypedRuntimeParam } from '../semantics/lang.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
 
 export const argumentsMethods = {
@@ -304,11 +304,27 @@ export const argumentsMethods = {
 			const rest = this.restFunctionValue(bare);
 			if (rest) return rest;
 		}
+		const boxNamedLiteral = (fn: ts.ArrowFunction | ts.FunctionExpression, source: string, parts: { params: string[]; ret: string }): string | null => {
+			const meta = !packaged ? literalFunctionMeta(fn) : null;
+			if (!meta) return null;
+			const read = (t: string, x: string) => (isUntyped(spelledType(t)) ? x : !scriptPrimitive(t) ? this.fromAny(x, t) : t.endsWith('?') ? `(if (${RT.jsIsNullish}(${x})) null else ${RT.jsUnchecked}<${t}>(${x}))` : this.unchecked(t, x));
+			const call = `__f(${parts.params.map((t, k) => read(t, this.marks.pureCode(`__args.getOrNull(${k})`))).join(', ')})`;
+			return `kotlin.run<Any?> { val __f = ${this.closure(fn, source)}; ${RT.jsFunction}(${kotlinString(meta.name)}, ${meta.length}) { __args -> ${parts.ret === 'Unit' ? `${call}; null` : call} } }`;
+		};
 		const value = this.typedFunctionValue(e);
-		if (!value) return null;
+		if (!value) {
+			if (!packaged && (ts.isArrowFunction(bare) || ts.isFunctionExpression(bare)) && !this.readsArguments(bare) && !(ts.isFunctionExpression(bare) && takesReceiver(bare)) && bare.parameters.every((q) => ts.isIdentifier(q.name) && !q.dotDotDotToken && !isThisParameter(q))) {
+				const source = this.typeOf(e);
+				const parts = functionTypeParts(/^\(.*\)\?$/.test(source) ? source.slice(1, -2) : source);
+				if (parts && !parts.params.some((t) => t.includes('JSNullish<') || this.isTypeParameterName(t.replace(/\?$/, '')))) return boxNamedLiteral(bare, source, parts);
+			}
+			return null;
+		}
 		if (packaged && !value.parts.params.some((t) => isKit(spelledType(t.replace(/\?$/, '')), 'JSRecord'))) return null;
 		const { literal, source, parts } = value;
-		if (literal && !keepsIdentity('function', literal)) return `kotlin.run<Any?> { val __f = ${this.closure(literal, source)}; ${this.scriptArguments(parts.params, parts.ret)} }`;
+		if (literal && !keepsIdentity('function', literal)) {
+			return boxNamedLiteral(literal, source, parts) ?? `kotlin.run<Any?> { val __f = ${this.closure(literal, source)}; ${this.scriptArguments(parts.params, parts.ret)} }`;
+		}
 		const fn = this.expr(e);
 		const held = this.declaredTypeOf(bare);
 		return `${fn.includes('::') ? `(${fn})` : fn}${source.endsWith('?') || held?.endsWith('?') ? '?' : ''}.let { __f -> ${this.scriptArguments(parts.params, parts.ret)} }`;
@@ -337,7 +353,7 @@ export const argumentsMethods = {
 		// A built-in's method is the kit's function, whose parameters are not the ones TypeScript's library declares.
 		const named = literal ? undefined : this.resolve(ts.isPropertyAccessExpression(bare) ? bare.name : bare)?.declarations;
 		if (named?.length && named.every((d) => isLibDeclaration(d))) return null;
-		if (literal && (this.readsArguments(literal) || literal.parameters.some((q) => q.dotDotDotToken || isThisParameter(q) || (!ts.isIdentifier(q.name) && !(ts.isArrayBindingPattern(q.name) && /^(Pair|Triple)</.test(this.paramType(q))))))) return null;
+		if (literal && (this.readsArguments(literal) || (ts.isFunctionExpression(literal) && takesReceiver(literal)) || literal.parameters.some((q) => q.dotDotDotToken || isThisParameter(q) || (!ts.isIdentifier(q.name) && !(ts.isArrayBindingPattern(q.name) && /^(Pair|Triple)</.test(this.paramType(q))))))) return null;
 		const sigs = this.checker.getTypeAtLocation(e).getNonNullableType().getCallSignatures();
 		const decl = sigs.length === 1 ? sigs[0].getDeclaration() : undefined;
 		if (sigs.length !== 1 || sigs[0].typeParameters?.length || decl?.parameters.some((q) => q.dotDotDotToken || isThisParameter(q)) || (decl && ts.isFunctionDeclaration(decl) && this.implicitThis(decl))) return null;

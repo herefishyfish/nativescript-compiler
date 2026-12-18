@@ -709,6 +709,9 @@ export const placementMethods = {
 				return `kotlin.run { val ${v} = ${leftCode}; if (${cond}) ${this.convert(v, lFrom, target)} else ${this.coerce(bare.right, target)} }`;
 			}
 		}
+		if (!this.library && (sb === 'JSObject' || declT?.replace(/\?$/, '') === 'JSObject') && /^JSRecord<.+>$/.test(tb)) {
+			return isNullable(source) || isNullable(declT ?? '') ? `(${this.expr(e)})?.let { ${tb}(it) }` : `${tb}(${this.expr(e)})`;
+		}
 		// A concrete shape (`Object_todayTab`) placed into a `JSRecord<T>` slot: convert to `JSRecord`.
 		if (!this.library && this.isShapeType(sb) && /^JSRecord<.+>$/.test(tb)) {
 			return this.convert(this.expr(e), source, target);

@@ -242,7 +242,7 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
         }
         if (value is JSDynamic && value !is JSError) {
             val then = value.jsGet("then")
-            if (then is Function<*>) {
+            if (jsIsFunction(then)) {
                 Microtasks.enqueue {
                     val resolvers = JSResolvers(this)
                     val resolve: (Any?) -> Any? = { resolvers.resolve(it as T); null }

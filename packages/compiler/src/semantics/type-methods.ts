@@ -6,7 +6,7 @@ import ts from 'typescript';
 import { declaresThis, destructuringSource } from './ast.ts';
 import { intersectionAliasMembers, iteratedType } from './lang.ts';
 import { literalTypeClassOf, type LiteralClassBackend } from './classes.ts';
-import { contextualLiteralType, literalOfType } from './shapes.ts';
+import { contextualLiteralType, isDefinedObjectLiteral, literalOfType } from './shapes.ts';
 import { erasesTypeParameter } from './conversion.ts';
 import type { Ledger } from './ledger.ts';
 import { nullishField } from './placement.ts';
@@ -240,12 +240,13 @@ export const typeMethods = {
 		if (
 			lit &&
 			ts.isObjectLiteralExpression(lit) &&
-			lit.properties.some(
-				(p) =>
-					(ts.isMethodDeclaration(p) && declaresThis(p)) ||
-					(ts.isPropertyAssignment(p) && ts.isFunctionExpression(p.initializer) && declaresThis(p.initializer)) ||
-					(ts.isSpreadAssignment(p) && this.type(this.checker.getTypeAtLocation(p.expression), p.expression).replace(/[?!]$/, '') === 'JSObject'),
-			)
+			(isDefinedObjectLiteral(lit, this.checker) ||
+				lit.properties.some(
+					(p) =>
+						(ts.isMethodDeclaration(p) && declaresThis(p)) ||
+						(ts.isPropertyAssignment(p) && ts.isFunctionExpression(p.initializer) && declaresThis(p.initializer)) ||
+						(ts.isSpreadAssignment(p) && this.type(this.checker.getTypeAtLocation(p.expression), p.expression).replace(/[?!]$/, '') === 'JSObject'),
+				))
 		)
 			return 'JSObject';
 		return null;
