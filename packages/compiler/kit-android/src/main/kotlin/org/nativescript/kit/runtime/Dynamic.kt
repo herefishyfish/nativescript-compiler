@@ -337,6 +337,10 @@ private fun jsWrapped(f: Any?): Any? = (f as? JSFunction)?.takeUnless { it.packs
 fun jsCheckCallable(f: Any?) {
     if (f is JSNonCallable) throw JSException(JSTypeError("${jsInspect(f.original)} is not a function"))
 }
+inline fun <R> jsWithCallable(f: Any?, body: (Any?) -> R): R {
+    if (!jsIsFunction(f) && f !is Class<*> && f !is JSMethod) throw JSException(JSTypeError("${jsInspect(f)} is not a function"))
+    return body(f)
+}
 private class JSNonCallable0(override val original: Any?) : Function0<Any?>, JSNonCallable { override fun invoke(): Any? = jsCall(original) }
 private class JSNonCallable1(override val original: Any?) : Function1<Any?, Any?>, JSNonCallable { override fun invoke(a: Any?): Any? = jsCall(original, a) }
 private class JSNonCallable2(override val original: Any?) : Function2<Any?, Any?, Any?>, JSNonCallable { override fun invoke(a: Any?, b: Any?): Any? = jsCall(original, a, b) }

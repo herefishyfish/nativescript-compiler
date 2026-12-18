@@ -322,14 +322,13 @@ export const builtinMethods = {
 					const cbShape = arrayCallbackShape(callback, name, this.checker, this.isAny(callback), (d) => this.readsArguments(d), isLibBool);
 					if (cbShape.kind === 'nonCallable') return this.marks.tryCode(`${RT.jsCallMethod}(${t}, ${swiftString(name)}, ${this.coerce(callback, 'Any?')})`);
 					if (!isLiteral && this.isAny(callback)) {
-						const cbExpr = this.expr(callback);
 						const callCode = `try ${RT.jsCall}(__cb, __e, __i, __a)`;
-						const invoke = (body: string, ret: string) => this.marks.tryCode(`{ let __cb: Any? = ${cbExpr}; try ${RT.jsCheckCallable}(__cb); ${ret === 'Void' ? `try ${body}` : `return try ${body}`} }()`);
-						if (['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(name)) return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Bool in ${RT.jsTruthy}(${callCode}) })`, 'Bool');
-						if (name === 'forEach') return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Void in _ = ${callCode} })`, 'Void');
+						const invoke = (body: string) => this.marks.tryCode(`${RT.jsWithCallable}(${this.expr(callback)}, { __cb in try ${body} })`);
+						if (['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(name)) return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Bool in ${RT.jsTruthy}(${callCode}) })`);
+						if (name === 'forEach') return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Void in _ = ${callCode} })`);
 						if (name === 'map') {
 							const out = this.typeOf(e).replace(/^JSArray<(.*)>[?!]?$/, '$1');
-							return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> ${out} in ${isUntyped(spelledType(out)) ? callCode : this.fromAnyCode(callCode, out, true)} })`, `JSArray<${out}>`);
+							return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> ${out} in ${isUntyped(spelledType(out)) ? callCode : this.fromAnyCode(callCode, out, true)} })`);
 						}
 					}
 					if (cbShape.kind === 'readsArguments') {

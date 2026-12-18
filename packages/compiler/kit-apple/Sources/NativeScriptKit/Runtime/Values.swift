@@ -1582,6 +1582,12 @@ public func jsCheckCallable(_ function: Any?) throws {
     throw JSException(JSTypeError("\(jsInspect(function)) is not a function"))
 }
 
+@discardableResult
+public func jsWithCallable<R>(_ function: Any?, _ body: (Any?) throws -> R) throws -> R {
+    try jsCheckCallable(function)
+    return try body(function)
+}
+
 /// `f(...args)` on an untyped value.
 @discardableResult
 public func jsCall(_ function: Any?, spread arguments: [Any?]) throws -> Any? {
