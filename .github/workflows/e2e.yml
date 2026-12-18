@@ -89,13 +89,18 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         template: ${{ fromJSON(needs.plan.outputs.templates) }}
     steps:
       - name: Verify Xcode toolchain
+        id: xcode
         run: |
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "$sdk"
+          key=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
+          echo "key=${key}sdk-${sdk}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout nativescript-compiler
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,16 +122,16 @@ jobs:
           set -euo pipefail
           runtime=$(xcrun simctl list runtimes ios -j | node -e "const r=JSON.parse(require('fs').readFileSync(0,'utf8')).runtimes.filter(x=>x.isAvailable&&x.platform==='iOS');if(!r.length)process.exit(1);console.log(r[r.length-1].identifier)")
           devtype=$(xcrun simctl list devicetypes -j | node -e "const all=JSON.parse(require('fs').readFileSync(0,'utf8')).devicetypes;const t=all.filter(x=>/^iPhone \d+ Pro$/.test(x.name));const pick=t.length?t:all.filter(x=>/^iPhone \d+/.test(x.name));if(!pick.length)process.exit(1);console.log(pick[pick.length-1].identifier)")
-          udid=$(xcrun simctl create e2e "$devtype" "$runtime")
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
+          udid=$(xcrun simctl create "e2e-${GITHUB_RUN_ID}-${{ matrix.template }}" "$devtype" "$runtime")
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$udid" || { sleep 5; xcrun simctl boot "$udid"; }
+          xcrun simctl bootstatus "$udid" -b
 
       - name: Cache the e2e iOS runner
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.agent-device/apple-runner/derived
-          key: agent-device-ios-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+          key: agent-device-ios-${{ runner.os }}-${{ steps.xcode.outputs.key }}-${{ hashFiles('e2e/package-lock.json') }}
 
       - name: Run e2e
         working-directory: e2e
@@ -139,6 +144,14 @@ jobs:
           npm ci --no-audit --no-fund
           npx e2e run --target ios --tag "${{ matrix.template }}" --reporter list,junit
 
+      - name: Clean up simulator
+        if: always() && steps.sim.outputs.udid != ''
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+          xcrun simctl delete "$SIM_UDID" 2>/dev/null || true
+
       - name: Upload e2e results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -147,6 +160,7 @@ jobs:
           path: |
             e2e/.e2e
             ${{ runner.temp }}/apps/*.log
+          include-hidden-files: true
           if-no-files-found: ignore
 
   android:
@@ -212,4 +226,5 @@ jobs:
           path: |
             e2e/.e2e
             ${{ runner.temp }}/apps/*.log
+          include-hidden-files: true
           if-no-files-found: ignore
