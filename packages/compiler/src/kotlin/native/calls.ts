@@ -96,7 +96,7 @@ export const nativeCallsMethods = {
 			throw this.t.error(e, `${javaTypeName(`L${r.classes[0]};`)}.${name} (no Java field of that name)`, 'native');
 		}
 		let target = this.target(e.expression, e);
-		if (this.t.typeOf(e.expression).replace(/\?$/, '') === 'Any') {
+		if (this.t.typeOf(e.expression).replace(/\?$/, '') === 'Any' && !(e.expression.kind === ts.SyntaxKind.ThisKeyword && this.insideSubclassOf(e, f.owner))) {
 			const opt = target.endsWith('?');
 			const baseTarget = target.replace(/^\((.*) \?: jsCannot\w+\("[^"]*"\)\)$/, '$1').replace(/(\?|!!)$/, '');
 			const ownerCls = this.classpath.get(f.owner);
@@ -253,7 +253,7 @@ export const nativeCallsMethods = {
 		const holder = !r.isStatic ? (cast ?? this.t.typeOf(callee.expression).replace(/\?$/, '')) : '';
 		const ownerCls = this.classpath.get(chosen.m.owner);
 		const ownerKt = ownerCls && this.typeParamCount(ownerCls) ? this.classRef(ownerCls, undefined, '*', e, true) : this.kotlinTypeName(chosen.m.owner);
-		if (!r.isStatic && holder === 'Any') {
+		if (!r.isStatic && holder === 'Any' && !(callee.expression.kind === ts.SyntaxKind.ThisKeyword && this.insideSubclassOf(callee, chosen.m.owner))) {
 			const opt = target.endsWith('?');
 			const baseTarget = target.replace(/^\((.*) \?: jsCannot\w+\("[^"]*"\)\)$/, '$1').replace(/(\?|!!)$/, '');
 			target = opt ? `(${baseTarget} as? ${ownerKt})?` : `(${baseTarget} as ${ownerKt})`;

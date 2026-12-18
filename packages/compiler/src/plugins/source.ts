@@ -37,6 +37,8 @@ export interface PluginSource {
 	rev: string | null;
 	/** Installed JavaScript file → the TypeScript file it was compiled from (null: none found). */
 	files: Map<string, string | null>;
+	/** Unpatched checkout files before a compiled/patches patch was applied, so verification can still check the base revision. */
+	unpatchedFiles?: Map<string, string | null>;
 	/** An installed file bundling several sources (an ES module package's `fesm2022/x.mjs`) → the sources its map lists. */
 	bundles: Map<string, BundleSources>;
 	/** The installed files whose source has been checked, as the build reaches them. */
@@ -153,7 +155,12 @@ export class PluginSources {
 				if (!source.checked.has(js) && source.verified === 'published') {
 					const bundle = source.bundles.get(js);
 					if (bundle) check(() => verifyBundle(source.name, js, bundle, this.options.app, source.version));
-					else check(() => verify(source.name, js, src, this.options.app, source.version));
+					else {
+						const unpatched = source.unpatchedFiles?.get(js);
+						if (!unpatched || unpatched === src || readFileSync(src, 'utf8') === readFileSync(unpatched, 'utf8')) {
+							check(() => verify(source.name, js, src, this.options.app, source.version));
+						}
+					}
 				}
 				source.checked.add(js);
 			}
@@ -270,6 +277,7 @@ function acquire(dir: string, options: SourceOptions): PluginSource {
 
 	// Source-level patches apply to a copy of the package's directory (or repo root when sources live in `src/<pkg>` outside `packages/<pkg>`).
 	const patch = sourcePatch(options.app, `${name.replace(/\//g, '+')}+${version}.patch`);
+	let unpatchedFiles: Map<string, string | null> | undefined;
 	if (patch) {
 		const text = readFileSync(patch, 'utf8');
 		const firstTarget = /^---\s+a\/([^\s\n]+)/m.exec(text)?.[1];
@@ -296,6 +304,7 @@ function acquire(dir: string, options: SourceOptions): PluginSource {
 			}
 			writeFileSync(join(copy, '.applied'), patch);
 		}
+		unpatchedFiles = files;
 		files = new Map([...files].map(([js, src]) => [js, src?.startsWith(root + sep) ? join(copy, relative(root, src)) : src]));
 		for (const b of bundles.values()) {
 			b.unpatchedFiles = b.files;
@@ -309,7 +318,7 @@ function acquire(dir: string, options: SourceOptions): PluginSource {
 	// A package that is only its source (a workspace package) has no installed files to map: its typings are beside its source.
 	const typings = typingsNear(mapped.length || !shipped ? mapped : repoFiles.filter((f) => /\.tsx?$/.test(f) && !f.endsWith('.d.ts')), options.platform, root);
 	say(`${name}@${version}: source from ${override ? `${override} (not verified: a configured source)` : shipped ? 'the package (it ships its TypeScript)' : shippedJs ? 'the package (pure JavaScript ES modules)' : fromInstalledJs ? 'installed ES modules (no matching git revision)' : workspaceRoot ? `${workspaceRoot} (local workspace source)` : fromMaps ? 'installed source maps (sourcesContent)' : `${repo} @ ${rev!.slice(0, 7)}`}`);
-	return { name, version, dir, root, repo, rev, files, bundles, typings, checked: new Set(), verified: override ? 'override' : shipped || shippedJs || fromInstalledJs || workspaceRoot ? 'shipped' : 'published' };
+	return { name, version, dir, root, repo, rev, files, unpatchedFiles, bundles, typings, checked: new Set(), verified: override ? 'override' : shipped || shippedJs || fromInstalledJs || workspaceRoot ? 'shipped' : 'published' };
 }
 
 /**

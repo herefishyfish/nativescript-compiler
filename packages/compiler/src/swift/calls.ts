@@ -484,7 +484,12 @@ export const callsMethods = {
 			const dateSetter = t === 'JSDate' ? DATE_SETTER_KINDS.get(method) : undefined;
 			if (dateSetter && e.arguments.some((a) => this.typeOf(a) !== 'Double')) {
 				const [utc, kind] = dateSetter;
-				return `${this.expr(target)}${q}.setFieldsAny(utc: ${utc}, kind: ${kind}, [${e.arguments.map((a) => this.coerce(a, 'Any?')).join(', ')}])`;
+				const maxArgs = kind === 3 ? 4 : kind === 0 || kind === 4 ? 3 : kind === 1 || kind === 5 ? 2 : 1;
+				if (e.arguments.length > 0 && e.arguments.length <= maxArgs && e.arguments.every((a) => /^Double[?!]?$/.test(this.typeOf(a)))) {
+					const nums = e.arguments.map((a) => (this.typeOf(a) === 'Double' ? this.expr(a) : `(${this.expr(a)} ?? .nan)`));
+					return `${this.expr(target)}${q}.${ident(method)}(${nums.join(', ')})`;
+				}
+				return this.marks.tryCode(`${this.expr(target)}${q}.setFieldsAny(utc: ${utc}, kind: ${kind}, [${e.arguments.map((a) => this.coerce(a, 'Any?')).join(', ')}])`);
 			}
 			if (t === 'JSObject') {
 				const code = `${RT.jsCallMethod}(${this.expr(target)}, ${swiftString(method)}${this.untypedArgs(e)})`;
