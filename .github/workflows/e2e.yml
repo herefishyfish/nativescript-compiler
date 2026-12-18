@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         template: ${{ fromJSON(needs.plan.outputs.templates) }}
     steps:
@@ -132,6 +132,8 @@ jobs:
         with:
           path: ~/.agent-device/apple-runner/derived
           key: agent-device-ios-${{ runner.os }}-${{ steps.xcode.outputs.key }}-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: |
+            agent-device-ios-${{ runner.os }}-
 
       - name: Run e2e
         working-directory: e2e
