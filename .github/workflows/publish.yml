@@ -90,12 +90,32 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            packages/compiler/tests/package-lock.json
 
       - name: Setup Java (for Kotlin kit generation)
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: publish-kit-gradle-${{ runner.os }}-${{ hashFiles('packages/compiler/kit-android/build.gradle.kts', 'packages/compiler/kit-android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            publish-kit-gradle-${{ runner.os }}-
+
+      - name: Cache ktfmt jar
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/nativescript/compiled/ktfmt
+          key: ktfmt-${{ runner.os }}-${{ hashFiles('packages/compiler/src/kotlin/ktfmt.ts') }}
 
       - name: Build @nativescript/core declarations
         working-directory: core
@@ -299,7 +319,7 @@ jobs:
   publish:
     name: ${{ inputs.dry_run && 'Pack (dry run)' || 'Publish to npm (OIDC) & Release' }}
     needs: [build-kits]
-    runs-on: offstage-macos
+    runs-on: ubuntu-latest
     environment:
       name: ${{ inputs.dry_run && 'npm-publish-dry-run' || 'npm-publish' }}
     permissions:
@@ -318,9 +338,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Update npm (required for OIDC trusted publishing & dist-tag)
-        run: |
-          npm install -g --prefix "$RUNNER_TEMP/npm-global" npm@^11.21.0
-          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
+        run: npm install -g npm@^11.21.0
 
       - name: Download generated kits & Angular kit-index fragment
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -462,11 +480,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if ! command -v gh >/dev/null 2>&1; then
-            curl -fsSL https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o "$RUNNER_TEMP/gh.zip"
-            unzip -q -o "$RUNNER_TEMP/gh.zip" -d "$RUNNER_TEMP/gh"
-            export PATH="$RUNNER_TEMP/gh/gh_2.108.0_macOS_arm64/bin:$PATH"
-          fi
           VERSION="${{ inputs.version }}"
           TAG_NAME="v${VERSION}"
 

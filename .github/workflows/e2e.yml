@@ -52,8 +52,8 @@ env:
 
 jobs:
   plan:
-    name: Resolve template matrix
-    runs-on: offstage-macos
+    name: Resolve template matrix (Linux)
+    runs-on: ubuntu-latest
     outputs:
       templates: ${{ steps.resolve.outputs.templates }}
     steps:
@@ -104,6 +104,8 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: e2e/package-lock.json
 
       - name: Create and compile the ${{ matrix.template }} template app
         id: app

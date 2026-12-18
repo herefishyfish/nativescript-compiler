@@ -30,14 +30,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
+  gate:
+    name: Check if nightly run is needed (Linux)
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Skip scheduled nightly if main has no new commits since last green run
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "schedule" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LAST_GREEN=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/compiler-nightly.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' || true)
+          if [[ -n "$LAST_GREEN" && "$LAST_GREEN" == "$HEAD_SHA" ]]; then
+            echo "Skipping scheduled nightly: HEAD ${HEAD_SHA} already passed nightly."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Running scheduled nightly: HEAD ${HEAD_SHA} differs from last green (${LAST_GREEN:-none})."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   kotlin-conformance:
-    name: Kotlin conformance shard ${{ matrix.shard }}/4
+    name: Kotlin conformance shard ${{ matrix.shard }}/4 (Linux)
+    needs: gate
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'nightly') ||
-      contains(github.event.pull_request.labels.*.name, 'test262') ||
-      contains(github.event.pull_request.labels.*.name, 'decision-parity')
-    runs-on: offstage-macos
+      needs.gate.outputs.run == 'true' && (
+        github.event_name != 'pull_request' ||
+        contains(github.event.pull_request.labels.*.name, 'nightly') ||
+        contains(github.event.pull_request.labels.*.name, 'test262') ||
+        contains(github.event.pull_request.labels.*.name, 'decision-parity')
+      )
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -77,7 +107,7 @@ jobs:
       - name: Restore Kotlin differential cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/ns-diff-cache
+          path: ~/.cache/ns-diff-cache
           key: ns-diff-kotlin-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-android/**', 'packages/compiler/src/**') }}
           restore-keys: |
             ns-diff-kotlin-${{ runner.os }}-s${{ matrix.shard }}-
@@ -134,18 +164,17 @@ jobs:
           if-no-files-found: ignore
 
   swift-conformance:
-    name: Swift conformance shard ${{ matrix.shard }}/2
+    name: Swift conformance (Offstage macOS)
+    needs: gate
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'nightly') ||
-      contains(github.event.pull_request.labels.*.name, 'test262') ||
-      contains(github.event.pull_request.labels.*.name, 'decision-parity')
+      needs.gate.outputs.run == 'true' && (
+        github.event_name != 'pull_request' ||
+        contains(github.event.pull_request.labels.*.name, 'nightly') ||
+        contains(github.event.pull_request.labels.*.name, 'test262') ||
+        contains(github.event.pull_request.labels.*.name, 'decision-parity')
+      )
     runs-on: offstage-macos
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,67 +183,46 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '26'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            packages/compiler/tests/package-lock.json
 
       - name: Verify Xcode & Swift toolchain
         run: |
           xcodebuild -version
           xcrun swiftc --version
 
-      - name: Cache xcodegen 2.49.1
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/xcodegen-2.49.1
-          key: xcodegen-2.49.1-${{ runner.os }}
-
-      - name: Install xcodegen 2.49.1
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            if [ ! -x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen" ]; then
-              mkdir -p "$HOME/.cache/xcodegen-2.49.1"
-              curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
-              unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen-2.49.1"
-              chmod +x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen"
-            fi
-            echo "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cache/xcodegen-2.49.1/xcodegen/bin:$PATH"
-          fi
-          xcodegen --version
-
       - name: Restore Swift differential cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Caches/ns-diff-cache
-          key: ns-diff-swift-s${{ matrix.shard }}-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}
+          key: ns-diff-swift-all-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**') }}
           restore-keys: |
-            ns-diff-swift-s${{ matrix.shard }}-
+            ns-diff-swift-all-
 
       - name: Install workspace dependencies
         run: |
           npm install --no-audit --no-fund
           npm ci --prefix packages/compiler/tests --no-audit --no-fund
 
-      - name: Run Swift differential suite against Node.js (shard ${{ matrix.shard }}/2)
+      - name: Run Swift differential suite against Node.js
         run: |
           mkdir -p conformance-out
-          node packages/compiler/tests/diff/run.ts --swift --shard ${{ matrix.shard }}/2 --json conformance-out/diff-swift-s${{ matrix.shard }}.json
+          node packages/compiler/tests/diff/run.ts --swift --json conformance-out/diff-swift.json
 
       - name: Run Swift worker checks
-        if: matrix.shard == 1
         run: node packages/compiler/tests/worker/run.ts --swift
 
       - name: Run Swift real-world library corpus
-        if: matrix.shard == 1
         run: node packages/compiler/tests/corpus/run.ts --swift
 
       - name: Summarize Swift conformance
         if: always()
-        env:
-          SHARD: ${{ matrix.shard }}
         run: |
           node --input-type=module -e '
             import { existsSync, readFileSync, writeFileSync } from "node:fs";
-            const shard = process.env.SHARD;
-            const file = `conformance-out/diff-swift-s${shard}.json`;
+            const file = "conformance-out/diff-swift.json";
             if (!existsSync(file)) process.exit(0);
             const data = JSON.parse(readFileSync(file, "utf8"));
             const raw = data.swift ?? data.results ?? data;
@@ -224,9 +232,9 @@ jobs:
               const s = typeof e === "string" ? e : (e?.result ?? e?.status ?? "unknown");
               counts[s] = (counts[s] ?? 0) + 1;
             }
-            const summary = { commit: process.env.GITHUB_SHA, backend: "swift", shard: Number(shard), total: entries.length, counts };
-            writeFileSync(`conformance-out/summary-swift-s${shard}.json`, JSON.stringify(summary, null, 2));
-            const lines = [`## Swift Conformance shard ${shard}/2 (\`${process.env.GITHUB_SHA.slice(0, 10)}\`)`, "", "| Outcome | Count |", "|---|---:|", ...Object.entries(counts).map(([k, v]) => `| ${k} | ${v} |`)];
+            const summary = { commit: process.env.GITHUB_SHA, backend: "swift", total: entries.length, counts };
+            writeFileSync("conformance-out/summary-swift.json", JSON.stringify(summary, null, 2));
+            const lines = [`## Swift Conformance (\`${process.env.GITHUB_SHA.slice(0, 10)}\`)`, "", "| Outcome | Count |", "|---|---:|", ...Object.entries(counts).map(([k, v]) => `| ${k} | ${v} |`)];
             if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n", { flag: "a" });
             console.log(lines.join("\n"));
           '
@@ -235,17 +243,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: conformance-swift-s${{ matrix.shard }}
+          name: conformance-swift
           path: conformance-out/
           if-no-files-found: ignore
 
   decision-parity-nightly:
-    name: Decision parity check — full nightly set
+    name: Decision parity check — full nightly set (Linux)
+    needs: gate
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'nightly') ||
-      contains(github.event.pull_request.labels.*.name, 'decision-parity')
-    runs-on: offstage-macos
+      needs.gate.outputs.run == 'true' && (
+        github.event_name != 'pull_request' ||
+        contains(github.event.pull_request.labels.*.name, 'nightly') ||
+        contains(github.event.pull_request.labels.*.name, 'decision-parity')
+      )
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -265,10 +276,13 @@ jobs:
         run: node packages/compiler/tests/checks/decision-parity.ts --set nightly
 
   release-checks:
-    name: Compiler release checks, platform files & Swift -Osize smoke
+    name: Compiler release checks, platform files & Swift -Osize smoke (Offstage macOS)
+    needs: gate
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'nightly')
+      needs.gate.outputs.run == 'true' && (
+        github.event_name != 'pull_request' ||
+        contains(github.event.pull_request.labels.*.name, 'nightly')
+      )
     runs-on: offstage-macos
     timeout-minutes: 30
     steps:
@@ -279,6 +293,10 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '26'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            packages/compiler/tests/package-lock.json
 
       - name: Setup Java 21
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
@@ -290,6 +308,14 @@ jobs:
         run: |
           xcodebuild -version
           xcrun swiftc --version
+
+      - name: Restore Swift -Osize differential cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ns-diff-cache
+          key: ns-diff-swift-osize-${{ hashFiles('packages/compiler/kit-apple/**', 'packages/compiler/src/**', 'packages/compiler/tests/diff/smoke-cases.json') }}
+          restore-keys: |
+            ns-diff-swift-osize-
 
       - name: Cache xcodegen 2.49.1
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -344,12 +370,15 @@ jobs:
         run: node packages/compiler/tests/diff/run.ts --swift --osize --set smoke
 
   test262-kotlin:
-    name: Test262 Kotlin shard ${{ matrix.shard }}/4
+    name: Test262 Kotlin shard ${{ matrix.shard }}/4 (Linux)
+    needs: gate
     if: >-
-      github.event_name == 'schedule' ||
-      inputs.run_test262 == true ||
-      contains(github.event.pull_request.labels.*.name, 'test262')
-    runs-on: offstage-macos
+      needs.gate.outputs.run == 'true' && (
+        github.event_name == 'schedule' ||
+        inputs.run_test262 == true ||
+        contains(github.event.pull_request.labels.*.name, 'test262')
+      )
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -417,17 +446,20 @@ jobs:
           if-no-files-found: ignore
 
   test262-swift:
-    name: Test262 Swift shard ${{ matrix.shard }}/4
+    name: Test262 Swift shard ${{ matrix.shard }}/2 (Offstage macOS)
+    needs: gate
     if: >-
-      github.event_name == 'schedule' ||
-      inputs.run_test262 == true ||
-      contains(github.event.pull_request.labels.*.name, 'test262')
+      needs.gate.outputs.run == 'true' && (
+        github.event_name == 'schedule' ||
+        inputs.run_test262 == true ||
+        contains(github.event.pull_request.labels.*.name, 'test262')
+      )
     runs-on: offstage-macos
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -436,31 +468,15 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '26'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            packages/compiler/tests/package-lock.json
 
       - name: Verify Xcode & Swift toolchain
         run: |
           xcodebuild -version
           xcrun swiftc --version
-
-      - name: Cache xcodegen 2.49.1
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/xcodegen-2.49.1
-          key: xcodegen-2.49.1-${{ runner.os }}
-
-      - name: Install xcodegen 2.49.1
-        run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            if [ ! -x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen" ]; then
-              mkdir -p "$HOME/.cache/xcodegen-2.49.1"
-              curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
-              unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$HOME/.cache/xcodegen-2.49.1"
-              chmod +x "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin/xcodegen"
-            fi
-            echo "$HOME/.cache/xcodegen-2.49.1/xcodegen/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cache/xcodegen-2.49.1/xcodegen/bin:$PATH"
-          fi
-          xcodegen --version
 
       - name: Restore Test262 cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -475,14 +491,14 @@ jobs:
           npm install --no-audit --no-fund
           npm ci --prefix packages/compiler/tests --no-audit --no-fund
 
-      - name: Run Test262 Swift shard ${{ matrix.shard }}/4
+      - name: Run Test262 Swift shard ${{ matrix.shard }}/2
         env:
           TZ: UTC
           NS_TEST262_BUILD: ${{ github.workspace }}/test262-out
           NS_TEST262_MIN_FREE_GB: '4'
         run: |
           mkdir -p test262-out
-          node packages/compiler/tests/test262/run.ts --swift --shard ${{ matrix.shard }}/4
+          node packages/compiler/tests/test262/run.ts --swift --shard ${{ matrix.shard }}/2
 
       - name: Upload Test262 Swift shard artifact
         if: always()
@@ -493,15 +509,15 @@ jobs:
           if-no-files-found: ignore
 
   test262-ratchet:
-    name: Test262 merge & baseline ratchet
-    needs: [test262-kotlin, test262-swift]
+    name: Test262 merge & baseline ratchet (Linux)
+    needs: [gate, test262-kotlin, test262-swift]
     if: >-
-      always() && (
+      always() && needs.gate.outputs.run == 'true' && (
         github.event_name == 'schedule' ||
         inputs.run_test262 == true ||
         contains(github.event.pull_request.labels.*.name, 'test262')
       )
-    runs-on: offstage-macos
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
@@ -588,11 +604,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! command -v gh >/dev/null 2>&1; then
-            curl -fsSL https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o "$RUNNER_TEMP/gh.zip"
-            unzip -q -o "$RUNNER_TEMP/gh.zip" -d "$RUNNER_TEMP/gh"
-            export PATH="$RUNNER_TEMP/gh/gh_2.108.0_macOS_arm64/bin:$PATH"
-          fi
           BRANCH="chore/test262-baseline-ratchet"
           IMPROVED=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const r = JSON.parse(readFileSync("test262-merged/ratchet-summary.json", "utf8")); console.log(r.totalImproved);')
           DETAILS=$(node --input-type=module -e '
