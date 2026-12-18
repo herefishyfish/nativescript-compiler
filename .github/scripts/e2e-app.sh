@@ -120,6 +120,8 @@ console.log(pkgs.map(p => p + '@' + require(p + '/package.json').version).join('
 
 id=$(node -e "const s=require('fs').readFileSync('nativescript.config.ts','utf8');const m=/id:\s*['\"]([^'\"]+)['\"]/.exec(s);if(!m)process.exit(1);console.log(m[1])")
 
+ext_spec="${compiler_tgz:-@nstudio/nativescript-compiler@$COMPILER}"
+npx ns extension install "$ext_spec" >> "$log" 2>&1 || { tail -80 "$log"; exit 1; }
 npx ns compile "$platform" >> "$log" 2>&1 || { tail -80 "$log"; exit 1; }
 
 if [ "$platform" = ios ]; then
