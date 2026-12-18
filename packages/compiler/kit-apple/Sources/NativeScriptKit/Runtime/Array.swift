@@ -1812,12 +1812,14 @@ func jsMergeSort<T>(_ values: inout [T], _ less: (T, T) throws -> Bool) rethrows
 /// its own element type, and throw a TypeError for a value it cannot hold.
 func jsArrayMethod(_ array: JSArrayProtocol, _ key: String) -> JSMethod? {
     let each = { (callback: Any?, body: (Any?, Any?) throws -> Bool) throws in
+        try jsCheckCallable(callback)
         for (i, element) in array.jsAnyElements.enumerated() where try !body(element, try jsCall(callback, element, Double(i), array)) { return }
     }
     let number = { (args: [Any?], i: Int) -> Double? in jsIsNullish(jsArg(args, i)) ? nil : jsToNumber(jsArg(args, i)) }
     /// The position a relative index argument names, `fallback` when it is absent.
     let position = { (args: [Any?], i: Int, fallback: Int) -> Int in number(args, i).map { jsRelativeIndex($0, array.jsLength) } ?? fallback }
     let fold = { (args: [Any?], indices: [Int]) throws -> Any? in
+        try jsCheckCallable(jsArg(args, 0))
         let elements = array.jsAnyElements
         var order = indices[...]
         var accumulator: Any?
@@ -1831,6 +1833,7 @@ func jsArrayMethod(_ array: JSArrayProtocol, _ key: String) -> JSMethod? {
         return accumulator
     }
     let findLast = { (args: [Any?]) throws -> Int? in
+        try jsCheckCallable(jsArg(args, 0))
         let elements = array.jsAnyElements
         return try elements.indices.reversed().first { jsTruthy(try jsCall(jsArg(args, 0), elements[$0], Double($0), array)) }
     }

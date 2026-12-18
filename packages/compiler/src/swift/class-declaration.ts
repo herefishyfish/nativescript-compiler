@@ -341,8 +341,13 @@ export const classDeclMethods = {
 				}
 				return [];
 			});
+			const allKeys = cls.members.flatMap((m) => {
+				if (!isStatic(m) || !m.name) return [];
+				const n = ts.isIdentifier(m.name) ? m.name.text : (this.staticName(m) ?? literalKey(m.name, this.checker));
+				return n ? [n] : [];
+			});
 			if (entries.length) {
-				const keys = `[${[...new Set(entries.map(([n]) => n))].map(swiftString).join(', ')}]`;
+				const keys = `[${[...new Set(allKeys)].map(swiftString).join(', ')}]`;
 				const cases = entries.map(([n, v]) => `case ${swiftString(n)}: return .some(${v})`).join('; ');
 				const clsMod = '';
 				if (!appBase || !this.states.byNameStatics(appBase)) {

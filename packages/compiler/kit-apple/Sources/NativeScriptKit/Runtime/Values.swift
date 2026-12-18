@@ -1576,7 +1576,7 @@ public func jsCall(_ function: Any?, _ arguments: Any?...) throws -> Any? {
 }
 
 /// Throws a TypeError when `function` is not callable.
-func jsCheckCallable(_ function: Any?) throws {
+public func jsCheckCallable(_ function: Any?) throws {
     let f = jsFlat(function)
     if f is JSFunctionObject || f is JSFunction || f is JSMethod || f is JSMootValue { return }
     throw JSException(JSTypeError("\(jsInspect(function)) is not a function"))

@@ -334,7 +334,7 @@ private fun jsWrapped(f: Any?): Any? = (f as? JSFunction)?.takeUnless { it.packs
 
 /** A non-function value wrapped in a typed Kotlin function slot (e.g. `false` from `cond && fn`), keeping its JS truthiness. */
 @PublishedApi internal interface JSNonCallable { val original: Any? }
-@PublishedApi internal fun jsCheckCallable(f: Any?) {
+fun jsCheckCallable(f: Any?) {
     if (f is JSNonCallable) throw JSException(JSTypeError("${jsInspect(f.original)} is not a function"))
 }
 private class JSNonCallable0(override val original: Any?) : Function0<Any?>, JSNonCallable { override fun invoke(): Any? = jsCall(original) }

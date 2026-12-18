@@ -385,20 +385,37 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
             }
             return this
         }
-        storage.reverse()
+        val list = storage
+        list.reverse()
+        val holes = jsHoles
+        if (holes != null && !holes.isEmpty) {
+            val n = list.size
+            val rev = java.util.BitSet(n)
+            var bit = holes.nextSetBit(0)
+            while (bit in 0 until n) {
+                rev.set(n - 1 - bit)
+                bit = holes.nextSetBit(bit + 1)
+            }
+            jsHoles = rev
+        }
         trigger()
         return this
     }
 
-    /** `array.sort()`: in place and stable, by string form in UTF-16 order, undefined last. */
+    /** `array.sort()`: in place and stable, by string form in UTF-16 order, undefined last, holes after undefined. */
     @Suppress("UNCHECKED_CAST")
     fun sort(): JSArray<T> {
-        val values = arrayOfNulls<Any?>(storage.size)
-        val texts = arrayOfNulls<String>(storage.size)
+        val list = storage
+        val holes = jsHoles
+        val values = arrayOfNulls<Any?>(list.size)
+        val texts = arrayOfNulls<String>(list.size)
         var undefineds: ArrayList<T>? = null
+        var holeCount = 0
         var defined = 0
         // Undefined is `null` or `Unit` (jsIsNullish).
-        for (e in storage) {
+        for (i in 0 until list.size) {
+            if (holes?.get(i) == true) { holeCount++; continue }
+            val e = list[i]
             if (e == null || e === Unit) (undefineds ?: ArrayList<T>().also { undefineds = it }).add(e)
             else {
                 values[defined] = e
@@ -410,7 +427,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val order = arrayOfNulls<Any?>(defined)
         for (k in 0 until defined) order[k] = k
         stableSort(order, defined) { a, b -> texts[a as Int]!! < texts[b as Int]!! }
-        replaceSorted(defined, undefineds) { k -> values[order[k] as Int] as T }
+        replaceSorted(defined, undefineds, holeCount) { k -> values[order[k] as Int] as T }
         return this
     }
 
@@ -419,24 +436,39 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     @Suppress("UNCHECKED_CAST")
     fun sort(compare: ((T, T) -> Double)?): JSArray<T> {
         if (compare == null) return sort()
-        val values = arrayOfNulls<Any?>(storage.size)
+        val list = storage
+        val holes = jsHoles
+        val values = arrayOfNulls<Any?>(list.size)
         var undefineds: ArrayList<T>? = null
+        var holeCount = 0
         var defined = 0
-        for (e in storage) {
+        for (i in 0 until list.size) {
+            if (holes?.get(i) == true) { holeCount++; continue }
+            val e = list[i]
             if (e == null || e === Unit) (undefineds ?: ArrayList<T>().also { undefineds = it }).add(e)
             else values[defined++] = e
         }
         stableSort(values, defined) { a, b -> compare(a as T, b as T) < 0 }
-        replaceSorted(defined, undefineds) { k -> values[k] as T }
+        replaceSorted(defined, undefineds, holeCount) { k -> values[k] as T }
         return this
     }
 
-    /** The storage as the `defined` sorted elements, then the undefined ones. */
-    private inline fun replaceSorted(defined: Int, undefineds: List<T>?, sorted: (Int) -> T) {
-        val out = ArrayList<T>(defined + (undefineds?.size ?: 0))
+    /** The storage as the `defined` sorted elements, then the undefined ones, then any holes. */
+    @Suppress("UNCHECKED_CAST")
+    private inline fun replaceSorted(defined: Int, undefineds: List<T>?, holeCount: Int, sorted: (Int) -> T) {
+        val nonHoles = defined + (undefineds?.size ?: 0)
+        val out = ArrayList<T>(nonHoles + holeCount)
         for (k in 0 until defined) out.add(sorted(k))
         if (undefineds != null) out.addAll(undefineds)
+        for (k in 0 until holeCount) out.add(null as T)
         storage = out
+        if (holeCount > 0) {
+            val newHoles = java.util.BitSet(out.size)
+            newHoles.set(nonHoles, out.size)
+            jsHoles = newHoles
+        } else {
+            jsHoles = null
+        }
         trigger()
     }
 
@@ -454,6 +486,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val s = jsRelativeIndex(start, n)
         val e = if (end == null) n else jsRelativeIndex(end, n)
         for (i in s until e) list[i] = value
+        if (s < e) jsHoles?.clear(s, e)
         trigger()
         return this
     }

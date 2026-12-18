@@ -322,12 +322,14 @@ export const builtinMethods = {
 					const cbShape = arrayCallbackShape(callback, name, this.checker, this.isAny(callback), (d) => this.readsArguments(d), isLibBool);
 					if (cbShape.kind === 'nonCallable') return this.marks.tryCode(`${RT.jsCallMethod}(${t}, ${swiftString(name)}, ${this.coerce(callback, 'Any?')})`);
 					if (!isLiteral && this.isAny(callback)) {
-						const callCode = this.marks.tryCode(`${RT.jsCall}(${this.expr(callback)}, __e, __i, __a)`);
-						if (['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(name)) return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Bool in ${RT.jsTruthy}(${callCode}) })`;
-						if (name === 'forEach') return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Void in _ = ${callCode} })`;
+						const cbExpr = this.expr(callback);
+						const callCode = `try ${RT.jsCall}(__cb, __e, __i, __a)`;
+						const invoke = (body: string, ret: string) => this.marks.tryCode(`{ let __cb: Any? = ${cbExpr}; try ${RT.jsCheckCallable}(__cb); ${ret === 'Void' ? `try ${body}` : `return try ${body}`} }()`);
+						if (['filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every'].includes(name)) return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Bool in ${RT.jsTruthy}(${callCode}) })`, 'Bool');
+						if (name === 'forEach') return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> Void in _ = ${callCode} })`, 'Void');
 						if (name === 'map') {
 							const out = this.typeOf(e).replace(/^JSArray<(.*)>[?!]?$/, '$1');
-							return `${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> ${out} in ${isUntyped(spelledType(out)) ? callCode : this.fromAnyCode(callCode, out, true)} })`;
+							return invoke(`${t}.${name}({ (__e: ${el}, __i: Double, __a: JSArray<${el}>) throws -> ${out} in ${isUntyped(spelledType(out)) ? callCode : this.fromAnyCode(callCode, out, true)} })`, `JSArray<${out}>`);
 						}
 					}
 					if (cbShape.kind === 'readsArguments') {

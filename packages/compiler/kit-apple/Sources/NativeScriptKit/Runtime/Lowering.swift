@@ -151,7 +151,7 @@ public func jsHasKey(_ object: Any?, _ key: String) -> Bool {
     // A class object passes a cast to a protocol its instances take; its keys are a function's own and its statics.
     if let v = jsFlat(object), jsIsClassObject(v) {
         if key == "name" || key == "length" || key == "prototype" { return true }
-        if let cls = v as? JSStaticKeyed.Type { return cls.jsStaticKeys.contains(key) }
+        if let cls = v as? JSStaticKeyed.Type, cls.jsStaticKeys.contains(key) { return true }
         return (v as? AnyClass).map { JSPrototypes.staticMember($0, key) != nil } ?? false
     }
     // A field given a descriptor is the object's own even where hidden from `jsKeys`.
