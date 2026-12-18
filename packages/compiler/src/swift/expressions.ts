@@ -448,8 +448,8 @@ export const expressionsMethods = {
 			const target = e.expression;
 			if (ts.isElementAccessExpression(target) && isKit(spelledType(this.typeOf(target.expression)), 'JSRecord')) return `${this.expr(target.expression)}.delete(${this.str(target.argumentExpression)})`;
 			if (ts.isPropertyAccessExpression(target) && isKit(spelledType(this.typeOf(target.expression)), 'JSRecord')) return `${this.expr(target.expression)}.delete(${swiftString(target.name.text)})`;
-			if (ts.isPropertyAccessExpression(target) && this.isAny(target.expression)) return `${RT.jsDelete}(${this.expr(target.expression)}, ${swiftString(target.name.text)})`;
-			if (ts.isElementAccessExpression(target) && this.isAny(target.expression)) return `${RT.jsDelete}(${this.expr(target.expression)}, ${this.propertyKey(target.argumentExpression)})`;
+			if (ts.isPropertyAccessExpression(target) && (this.isAny(target.expression) || isNamed(spelledType(this.typeOf(target.expression)), 'JSObject'))) return `${RT.jsDelete}(${this.expr(target.expression)}, ${swiftString(target.name.text)})`;
+			if (ts.isElementAccessExpression(target) && (this.isAny(target.expression) || isNamed(spelledType(this.typeOf(target.expression)), 'JSObject'))) return `${RT.jsDelete}(${this.expr(target.expression)}, ${this.propertyKey(target.argumentExpression)})`;
 			// A field of a program class that Swift holds as optional: nil is no key of the object (jsKeys, `in`), as a deleted property is none.
 			if (ts.isPropertyAccessExpression(target) && !(isSelf(target.expression, this.subst) && this.props.has(target.name.text))) {
 				const decl = this.checker.getSymbolAtLocation(target.name)?.valueDeclaration;

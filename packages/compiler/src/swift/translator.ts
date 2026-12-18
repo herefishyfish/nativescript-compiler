@@ -221,7 +221,8 @@ export class Translator implements AsyncTranslator {
 			(d) => this.compiledMember(d),
 			(e) => {
 				try {
-					return this.isExpando(e) || (!this.library && ((!isWriteTarget(e) && this.core.throwingAccess(e)) || (!e.questionDotToken && this.core.optionalKitValue(e.expression))));
+					if ((isWriteTarget(e) || ts.isDeleteExpression(e.parent)) && isNamed(spelledType(this.typeOf(e.expression)), 'JSObject')) return true;
+					return ts.isPropertyAccessExpression(e) && (this.isExpando(e) || (!this.library && ((!isWriteTarget(e) && this.core.throwingAccess(e)) || (!e.questionDotToken && this.core.optionalKitValue(e.expression)))));
 				} catch (e) {
 					rethrowUnlessRefused(e);
 					return false;

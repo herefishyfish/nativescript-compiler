@@ -526,59 +526,65 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
 
     fun some(f: (T) -> Boolean): Boolean {
         val n = size
-        for (i in 0 until minOf(n, storage.size)) if (f(read(i))) return true
+        for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (f(read(i))) return true }
         return false
     }
 
     fun some(f: (T, Double) -> Boolean): Boolean {
         val n = size
-        for (i in 0 until minOf(n, storage.size)) if (f(read(i), i.toDouble())) return true
+        for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (f(read(i), i.toDouble())) return true }
         return false
     }
 
     fun some(f: (T, Double, JSArray<T>) -> Boolean): Boolean {
         val n = size
-        for (i in 0 until minOf(n, storage.size)) if (f(read(i), i.toDouble(), this)) return true
+        for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (f(read(i), i.toDouble(), this)) return true }
         return false
     }
 
     fun every(f: (T) -> Boolean): Boolean {
         val n = size
-        for (i in 0 until minOf(n, storage.size)) if (!f(read(i))) return false
+        for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (!f(read(i))) return false }
         return true
     }
 
     fun every(f: (T, Double) -> Boolean): Boolean {
         val n = size
-        for (i in 0 until minOf(n, storage.size)) if (!f(read(i), i.toDouble())) return false
+        for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (!f(read(i), i.toDouble())) return false }
         return true
     }
 
     fun every(f: (T, Double, JSArray<T>) -> Boolean): Boolean {
         val n = size
-        for (i in 0 until minOf(n, storage.size)) if (!f(read(i), i.toDouble(), this)) return false
+        for (i in 0 until minOf(n, storage.size)) { if (jsHoles?.get(i) == true) continue; if (!f(read(i), i.toDouble(), this)) return false }
         return true
     }
 
     inline fun forEach(f: (T) -> Unit) {
         val list = storage
         val n = size
+        val holes = jsHoles
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && holes == null) {
             while (i < n && i < list.size) { f(list[i]); i++ }
+        } else if (jsTracker == null) {
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) f(list[i]); i++ }
         } else {
-            while (i < n && i < list.size) { f(read(i)); i++ }
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) f(read(i)); i++ }
         }
     }
 
     inline fun forEach(f: (T, Double) -> Unit) {
         val list = storage
         val n = size
+        val holes = jsHoles
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && holes == null) {
             while (i < n && i < list.size) { f(list[i], i.toDouble()); i++ }
+        } else if (jsTracker == null) {
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) f(list[i], i.toDouble()); i++ }
         } else {
-            while (i < n && i < list.size) { f(read(i), i.toDouble()); i++ }
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) f(read(i), i.toDouble()); i++ }
         }
     }
 
@@ -586,7 +592,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val list = storage
         val n = size
         var i = 0
-        while (i < n && i < list.size) { f(read(i), i.toDouble(), this); i++ }
+        while (i < n && i < list.size) { if (jsHoles?.get(i) != true) f(read(i), i.toDouble(), this); i++ }
     }
 
     inline fun <U> map(f: (T) -> U): JSArray<U> {
@@ -594,12 +600,23 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val n = size
         val out = ArrayList<U>(n)
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && jsHoles == null) {
             while (i < n && i < list.size) { out.add(f(list[i])); i++ }
-        } else {
-            while (i < n && i < list.size) { out.add(f(read(i))); i++ }
+            return JSArray(out)
         }
-        return JSArray(out)
+        var holes: java.util.BitSet? = null
+        if (jsTracker == null) {
+            while (i < n && i < list.size) {
+                if (jsHoles?.get(i) == true) { @Suppress("UNCHECKED_CAST") out.add(null as U); (holes ?: java.util.BitSet().also { holes = it }).set(i) } else out.add(f(list[i]))
+                i++
+            }
+        } else {
+            while (i < n && i < list.size) {
+                if (jsHoles?.get(i) == true) { @Suppress("UNCHECKED_CAST") out.add(null as U); (holes ?: java.util.BitSet().also { holes = it }).set(i) } else out.add(f(read(i)))
+                i++
+            }
+        }
+        return JSArray(out).also { it.jsHoles = holes }
     }
 
     inline fun <U> map(f: (T, Double) -> U): JSArray<U> {
@@ -607,21 +624,36 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val n = size
         val out = ArrayList<U>(n)
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && jsHoles == null) {
             while (i < n && i < list.size) { out.add(f(list[i], i.toDouble())); i++ }
-        } else {
-            while (i < n && i < list.size) { out.add(f(read(i), i.toDouble())); i++ }
+            return JSArray(out)
         }
-        return JSArray(out)
+        var holes: java.util.BitSet? = null
+        if (jsTracker == null) {
+            while (i < n && i < list.size) {
+                if (jsHoles?.get(i) == true) { @Suppress("UNCHECKED_CAST") out.add(null as U); (holes ?: java.util.BitSet().also { holes = it }).set(i) } else out.add(f(list[i], i.toDouble()))
+                i++
+            }
+        } else {
+            while (i < n && i < list.size) {
+                if (jsHoles?.get(i) == true) { @Suppress("UNCHECKED_CAST") out.add(null as U); (holes ?: java.util.BitSet().also { holes = it }).set(i) } else out.add(f(read(i), i.toDouble()))
+                i++
+            }
+        }
+        return JSArray(out).also { it.jsHoles = holes }
     }
 
     fun <U> map(f: (T, Double, JSArray<T>) -> U): JSArray<U> {
         val list = storage
         val n = size
         val out = ArrayList<U>(n)
+        var holes: java.util.BitSet? = null
         var i = 0
-        while (i < n && i < list.size) { out.add(f(read(i), i.toDouble(), this)); i++ }
-        return JSArray(out)
+        while (i < n && i < list.size) {
+            if (jsHoles?.get(i) == true) { @Suppress("UNCHECKED_CAST") out.add(null as U); (holes ?: java.util.BitSet().also { holes = it }).set(i) } else out.add(f(read(i), i.toDouble(), this))
+            i++
+        }
+        return JSArray(out).also { it.jsHoles = holes }
     }
 
     inline fun filter(f: (T) -> Boolean): JSArray<T> {
@@ -629,10 +661,12 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val n = size
         val out = ArrayList<T>()
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && jsHoles == null) {
             while (i < n && i < list.size) { val v = list[i]; if (f(v)) out.add(v); i++ }
+        } else if (jsTracker == null) {
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) { val v = list[i]; if (f(v)) out.add(v) }; i++ }
         } else {
-            while (i < n && i < list.size) { val v = read(i); if (f(v)) out.add(v); i++ }
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) { val v = read(i); if (f(v)) out.add(v) }; i++ }
         }
         return JSArray(out)
     }
@@ -642,10 +676,12 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val n = size
         val out = ArrayList<T>()
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && jsHoles == null) {
             while (i < n && i < list.size) { val v = list[i]; if (f(v, i.toDouble())) out.add(v); i++ }
+        } else if (jsTracker == null) {
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) { val v = list[i]; if (f(v, i.toDouble())) out.add(v) }; i++ }
         } else {
-            while (i < n && i < list.size) { val v = read(i); if (f(v, i.toDouble())) out.add(v); i++ }
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) { val v = read(i); if (f(v, i.toDouble())) out.add(v) }; i++ }
         }
         return JSArray(out)
     }
@@ -654,7 +690,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val n = size
         val out = ArrayList<T>()
         var i = 0
-        while (i < n && i < storage.size) { val v = read(i); if (f(v, i.toDouble(), this)) out.add(v); i++ }
+        while (i < n && i < storage.size) { if (jsHoles?.get(i) != true) { val v = read(i); if (f(v, i.toDouble(), this)) out.add(v) }; i++ }
         return JSArray(out)
     }
 
@@ -679,10 +715,12 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         val list = storage
         val n = size
         var i = 0
-        if (jsTracker == null) {
+        if (jsTracker == null && jsHoles == null) {
             while (i < n && i < list.size) { acc = f(acc, list[i]); i++ }
+        } else if (jsTracker == null) {
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) acc = f(acc, list[i]); i++ }
         } else {
-            while (i < n && i < list.size) { acc = f(acc, read(i)); i++ }
+            while (i < n && i < list.size) { if (jsHoles?.get(i) != true) acc = f(acc, read(i)); i++ }
         }
         return acc
     }
@@ -691,7 +729,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         var acc = initial
         val n = size
         var i = 0
-        while (i < n && i < storage.size) { acc = f(acc, read(i), i.toDouble()); i++ }
+        while (i < n && i < storage.size) { if (jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble()); i++ }
         return acc
     }
 
@@ -699,69 +737,84 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         var acc = initial
         val n = size
         var i = 0
-        while (i < n && i < storage.size) { acc = f(acc, read(i), i.toDouble(), this); i++ }
+        while (i < n && i < storage.size) { if (jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble(), this); i++ }
         return acc
     }
 
     private fun emptyReduce(): Nothing = throw JSException(JSTypeError("Reduce of empty array with no initial value"))
 
     fun reduce(f: (T, T) -> T): T {
-        if (size == 0) emptyReduce()
-        var acc = read(0)
-        for (i in 1 until size) acc = f(acc, read(i))
+        val n = size
+        var k = 0
+        while (k < n && jsHoles?.get(k) == true) k++
+        if (k >= n) emptyReduce()
+        var acc = read(k)
+        for (i in k + 1 until n) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i))
         return acc
     }
 
     fun reduce(f: (T, T, Double, JSArray<T>) -> T): T {
-        if (size == 0) emptyReduce()
-        var acc = read(0)
-        for (i in 1 until size) acc = f(acc, read(i), i.toDouble(), this)
+        val n = size
+        var k = 0
+        while (k < n && jsHoles?.get(k) == true) k++
+        if (k >= n) emptyReduce()
+        var acc = read(k)
+        for (i in k + 1 until n) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble(), this)
         return acc
     }
 
     fun reduce(f: (T, T, Double) -> T): T {
-        if (size == 0) emptyReduce()
-        var acc = read(0)
-        for (i in 1 until size) acc = f(acc, read(i), i.toDouble())
+        val n = size
+        var k = 0
+        while (k < n && jsHoles?.get(k) == true) k++
+        if (k >= n) emptyReduce()
+        var acc = read(k)
+        for (i in k + 1 until n) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble())
         return acc
     }
 
     fun <U> reduceRight(f: (U, T) -> U, initial: U): U {
         var acc = initial
-        for (i in size - 1 downTo 0) acc = f(acc, read(i))
+        for (i in size - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i))
         return acc
     }
 
     fun <U> reduceRight(f: (U, T, Double) -> U, initial: U): U {
         var acc = initial
-        for (i in size - 1 downTo 0) acc = f(acc, read(i), i.toDouble())
+        for (i in size - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble())
         return acc
     }
 
     fun <U> reduceRight(f: (U, T, Double, JSArray<T>) -> U, initial: U): U {
         var acc = initial
-        for (i in size - 1 downTo 0) acc = f(acc, read(i), i.toDouble(), this)
+        for (i in size - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble(), this)
         return acc
     }
 
     fun reduceRight(f: (T, T) -> T): T {
-        if (size == 0) emptyReduce()
-        var acc = read(size - 1)
-        for (i in size - 2 downTo 0) acc = f(acc, read(i))
+        var k = size - 1
+        while (k >= 0 && jsHoles?.get(k) == true) k--
+        if (k < 0) emptyReduce()
+        var acc = read(k)
+        for (i in k - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i))
         return acc
     }
 
     fun reduceRight(f: (T, T, Double, JSArray<T>) -> T): T {
-        if (size == 0) emptyReduce()
-        var acc = read(size - 1)
-        for (i in size - 2 downTo 0) acc = f(acc, read(i), i.toDouble(), this)
+        var k = size - 1
+        while (k >= 0 && jsHoles?.get(k) == true) k--
+        if (k < 0) emptyReduce()
+        var acc = read(k)
+        for (i in k - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble(), this)
         return acc
     }
 
     fun reduceRight(f: (T, T, Double) -> T): T {
-        if (size == 0) emptyReduce()
-        var acc = read(size - 1)
-        for (i in size - 2 downTo 0) acc = f(acc, read(i), i.toDouble())
+        var k = size - 1
+        while (k >= 0 && jsHoles?.get(k) == true) k--
+        if (k < 0) emptyReduce()
+        var acc = read(k)
+        for (i in k - 1 downTo 0) if (i < storage.size && jsHoles?.get(i) != true) acc = f(acc, read(i), i.toDouble())
         return acc
     }
 

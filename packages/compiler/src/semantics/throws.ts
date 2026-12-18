@@ -109,7 +109,7 @@ export class Throws {
 	private implementation: (decl: ts.Declaration) => ts.Declaration | null;
 
 	/** A member read by name at run time (library mode: one only a declaration file declares), which throws on undefined. */
-	private dynamicMember: (e: ts.PropertyAccessExpression) => boolean;
+	private dynamicMember: (e: ts.PropertyAccessExpression | ts.ElementAccessExpression) => boolean;
 
 	/** Whether converting a value to the type its place declares can fail (an untyped value cast to a class), which throws a TypeError. */
 	private castThrows: (n: ts.Node) => boolean;
@@ -141,7 +141,7 @@ export class Throws {
 		untyped: (n: ts.Node) => boolean,
 		nativeThrows: (call: ts.CallExpression | ts.NewExpression) => boolean = () => false,
 		implementation: (decl: ts.Declaration) => ts.Declaration | null = () => null,
-		dynamicMember: (e: ts.PropertyAccessExpression) => boolean = () => false,
+		dynamicMember: (e: ts.PropertyAccessExpression | ts.ElementAccessExpression) => boolean = () => false,
 		baseInitThrows: (cls: ts.ClassLikeDeclaration) => boolean = () => false,
 		replaced: (fn: ts.Node) => boolean = () => false,
 		castThrows: (n: ts.Node) => boolean = () => false,
@@ -492,7 +492,7 @@ export class Throws {
 			if (ts.isCallExpression(n.parent) && n.parent.expression === n && objectPrototypeMethod(n, c)) return false;
 			// Reading a member of an untyped value throws on undefined and null.
 			if (this.untyped(n.expression)) return true;
-			if (ts.isPropertyAccessExpression(n) && this.dynamicMember(n)) return true;
+			if (this.dynamicMember(n)) return true;
 			if (ts.isPropertyAccessExpression(n) && !n.questionDotToken && unsafeReceiver(n.expression, c)) return true;
 			if (ts.isElementAccessExpression(n) && !n.questionDotToken && unsafeReceiver(n.expression, c)) return true;
 			if (ts.isElementAccessExpression(n) && isIndexableTypeParameter(n.expression, c)) return true;

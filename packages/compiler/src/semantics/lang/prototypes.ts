@@ -237,7 +237,8 @@ export function literalFunctionMeta(fn: ts.ArrowFunction | ts.FunctionExpression
 /** JS `Function.length` of a callable expression from its TS call signature (stops before first defaulted or rest parameter). */
 export function signatureLength(target: ts.Expression, checker: ts.TypeChecker): number | null {
 	const sig = checker.getNonNullableType(checker.getTypeAtLocation(target)).getCallSignatures()[0];
-	if (!sig) return null;
+	const decl = sig?.getDeclaration();
+	if (!sig || !decl || decl.getSourceFile().isDeclarationFile) return null;
 	let count = 0;
 	for (const p of sig.getParameters()) {
 		if (p.name === 'this') continue;
