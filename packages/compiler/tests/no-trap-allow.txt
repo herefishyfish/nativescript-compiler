@@ -157,7 +157,6 @@ runtime/Array.kt | !! | return _storage!! | dense backing is materialized into _
 runtime/Array.kt | !! | var d = doubles!! | doubles != null checked before entering the dense fast path
 runtime/Array.kt | !! | val v = _storage!![i] | dense backing is null on this branch so _storage is non-null
 runtime/Array.kt | !! | get() { track(); return if (doubles != null) dSize else _storage!!.size } | _storage is non-null whenever doubles is null
-runtime/Array.kt | !! | get() { track(); return (if (doubles != null) dSize else _storage!!.size).toDouble() } | _storage is non-null whenever doubles is null
 runtime/Array.kt | !! | val list = _storage!! | dense backing is materialized into _storage before reading
 runtime/Array.kt | !! | jsTracker!!.track() | readTracked is only called when jsTracker != null
 runtime/Array.kt | !! | return if (jsTracker == null) _storage!![i] else readTracked(i) | _storage is non-null whenever doubles is null

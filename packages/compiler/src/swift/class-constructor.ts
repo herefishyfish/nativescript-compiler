@@ -126,7 +126,7 @@ export const classConstructorMethods = {
 		};
 		const root = hierarchyRoot(cls);
 		const kitConstructible = !!kitRoot && !this.library && !!this.core.kitMember(kitRoot, 'jsConstruct');
-		const rootConstructible = (!kitRoot || kitConstructible) && !k.collection && !k.isError && !this.inNativeClass(cls) && (!root.typeParameters?.some((p) => !this.erasesTypeParameter(p)) || this.erasesGenerics(root)) && this.facts.classes().some((c) => ts.isClassDeclaration(c) && hierarchyRoot(c) === root && this.heldAsValue(c));
+		const rootConstructible = (!kitRoot || kitConstructible) && !k.collection && !k.isError && !this.inNativeClass(cls) && (!root.typeParameters?.some((p) => !this.erasesTypeParameter(p)) || this.erasesGenerics(root)) && (ts.isClassExpression(cls) || this.facts.classes().some((c) => (ts.isClassExpression(c) || this.heldAsValue(c)) && hierarchyRoot(c) === root));
 		const initCtor = constructorOf(cls, this.checker);
 		if (rootConstructible && (!kitConstructible || !!initCtor || this.core.hasPlainInit(kitRoot!)) && (!cls.typeParameters?.some((p) => !this.erasesTypeParameter(p)) || this.erasesGenerics(cls))) {
 			if (!appBase && !kitConstructible) k.conformances.push('JSConstructibleType');

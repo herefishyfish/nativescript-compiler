@@ -372,7 +372,7 @@ export const declarationsMethods = {
 		const tuple = count <= 3 && isKit(spelledType(held), 'JSArray') ? 0 : count;
 		// An array pattern over a non-array source (e.g. `null`/`undefined`/iterable) iterates through `jsIteratorOf`.
 		let iteratedAny = false;
-		if (ts.isArrayBindingPattern(name) && !tuple && !isUntyped(spelledType(type)) && !isKit(spelledType(held), 'JSArray') && held !== 'JSMatch') {
+		if (ts.isArrayBindingPattern(name) && !tuple && !isKit(spelledType(held), 'JSArray') && held !== 'JSMatch') {
 			const iterTmp = this.fresh('__arr');
 			const hasRest = name.elements.some((el) => ts.isBindingElement(el) && !!el.dotDotDotToken);
 			lines.push(`${i}val ${iterTmp} = JSArray(ArrayList(${RT.jsIteratorOf}(${value}).${hasRest ? 'jsCollect()' : `jsTake(${name.elements.length})`}))`);

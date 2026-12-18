@@ -569,19 +569,39 @@ public func jsObjectAssign(_ target: Any?, _ sources: Any?...) throws -> Any? {
     try jsObjectAssign(target, spread: sources)
 }
 
+/// `ToObject(value)` for `Object.assign`: throws TypeError on null/undefined, boxes primitives into a JSObject wrapper.
+private func jsToObject(_ value: Any?) throws -> Any {
+    guard let flat = jsFlat(value), !(flat is Void), !(flat is JSNull) else {
+        throw JSException(JSTypeError("Cannot convert undefined or null to object"))
+    }
+    if !(flat is String) && !(flat is Double) && !(flat is Bool) && !(flat is JSSymbol) && !(flat is JSBigInt) { return flat }
+    let boxed = JSObject([])
+    try boxed.defineProperty("valueOf", JSPropertyDescriptor(value: .some(jsFunction("valueOf", 0) { _ in flat }), enumerable: false, writable: true, configurable: true))
+    try boxed.defineProperty("toString", JSPropertyDescriptor(value: .some(jsFunction("toString", 0) { _ in jsToString(flat) }), enumerable: false, writable: true, configurable: true))
+    if let s = flat as? String {
+        let units = Array(s.utf16)
+        for (idx, u) in units.enumerated() {
+            try boxed.defineProperty(String(idx), JSPropertyDescriptor(value: .some(String(utf16CodeUnits: [u], count: 1)), enumerable: true, writable: false, configurable: false))
+        }
+        try boxed.defineProperty("length", JSPropertyDescriptor(value: .some(Double(units.count)), enumerable: false, writable: false, configurable: false))
+    }
+    return boxed
+}
+
 /// `Object.assign(target, ...sources)` with the sources spread from an array.
 @discardableResult
 public func jsObjectAssign(_ target: Any?, spread sources: [Any?]) throws -> Any? {
+    let to = try jsToObject(target)
     for source in sources {
         let flat = jsFlat(source)
         if !(flat is AnyClass), let dynamic = flat as? JSDynamic {
-            for key in dynamic.jsKeys { try jsSet(target, key, dynamic[jsKey: key]) }
-            for key in (dynamic as? JSSymbolKeyed)?.jsSymbolKeys ?? [] { try jsSet(target, key, dynamic[jsKey: key]) }
+            for key in dynamic.jsKeys { try jsSet(to, key, dynamic[jsKey: key]) }
+            for key in (dynamic as? JSSymbolKeyed)?.jsSymbolKeys ?? [] { try jsSet(to, key, dynamic[jsKey: key]) }
         } else if let indexed = jsIndexedSource(source) {
-            for key in jsKeysOf(indexed) { try jsSet(target, key, jsField(indexed, key)) }
+            for key in jsKeysOf(indexed) { try jsSet(to, key, jsField(indexed, key)) }
         }
     }
-    return target
+    return to
 }
 
 /// An array or a string, whose own enumerable keys are its indexes (and an array's named keys) when it is spread or assigned from.
@@ -603,7 +623,8 @@ public func jsObjectSpread(_ target: JSObject, _ source: Any?) {
 }
 
 /// `const { a, b, ...rest } = source`: the source's own enumerable properties but those the pattern names.
-public func jsObjectRest(_ source: Any?, _ excluded: Set<String>) -> JSObject {
+public func jsObjectRest(_ source: Any?, _ excluded: Set<String>) throws -> JSObject {
+    try jsRequireObjectCoercible(source)
     let target = JSObject([])
     let flat = jsFlat(source)
     guard !(flat is AnyClass), let dynamic = flat as? JSDynamic else { return target }

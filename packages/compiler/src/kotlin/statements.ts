@@ -5,7 +5,7 @@ import { place, returnCell, type ResultSlot, type ReturnCell } from '../semantic
 import { TYPED_ARRAYS } from '../semantics/globals.ts';
 import { assignsTo, breaksOut, ident, isThisParameter, kotlinString, lambda, optionalType, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
-import { containsJump, shorthandOrLocalSymbol } from '../semantics/ast.ts';
+import { containsJump, derivedConstructorPrimitiveReturn, shorthandOrLocalSymbol } from '../semantics/ast.ts';
 import { isPromiseType } from '../semantics/spelled.ts';
 import { isStatic } from '../semantics/throws.ts';
 import { dynamicEmptySubclass, isCapturedDynamicSubclass } from '../semantics/classes.ts';
@@ -201,6 +201,10 @@ export const statementsMethods = {
 			return this.marks.isPure(code) && !called ? '' : i + code;
 		}
 		if (ts.isReturnStatement(s)) {
+			if (derivedConstructorPrimitiveReturn(s, this.checker)) {
+				const code = s.expression ? this.exprStatement(s.expression) : '';
+				return `${code && !this.marks.isPure(code) ? `${i}${code}\n` : ''}${i}throw JSException(JSTypeError("Derived constructors may only return object or undefined"))`;
+			}
 			const slot = this.resultSlot(s);
 			return this.returned(returnCell(this.returns, s.expression, slot), slot);
 		}

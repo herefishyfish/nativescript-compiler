@@ -7,7 +7,7 @@ import { NONISOLATED_DEINIT, ident, swiftString, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import type { SymbolMethod } from './translator-types.ts';
 import { UNKEYED, memberPlanOf, notesNull, nullNames, definedNamesOf } from '../semantics/shapes.ts';
-import { droppedProtocolMemberNames, initializedNull, membersReadThroughInterfaces } from '../semantics/lang.ts';
+import { droppedProtocolMemberNames, initializedNull, literalKey, membersReadThroughInterfaces } from '../semantics/lang.ts';
 import { isStatic } from '../semantics/throws.ts';
 import { isCoreDeclaration, isShimDeclaration } from '../program/core-facts.ts';
 import { classExprScriptName, cssTypeOf, programBase, rootErrorBase, withClassExprCaptures } from '../semantics/classes.ts';
@@ -73,6 +73,10 @@ export const classDeclMethods = {
 			code = withClassExprCaptures(cls, allowCapture, this.checker, this.classExprs.emitted, this.subst, (k) => `self.__cap_${k}()`, (c, k) => `    var __cap_${k}: (() -> ${this.typeOf(c.decl.name)})!`, () => this.classDeclaration(cls, name));
 			if (code === null) throw this.error(cls, 'expression', 'class-expression');
 			this.hoisted.push(code);
+			if (!this.library && this.states.byNameStatics(cls)) {
+				const stat = this.staticsDeclaration(cls, '    ');
+				if (stat) this.staticInits.push(stat);
+			}
 		} finally {
 			extraInits = this.staticInits;
 			this.staticInits = savedInits;
@@ -327,6 +331,31 @@ export const classDeclMethods = {
 				lines.push(`    open class var jsStaticKeys: [String] { ${own} }`);
 			} else if (own !== '[]') lines.push(`    open override class var jsStaticKeys: [String] { super.jsStaticKeys + ${own} }`);
 			if (!appBase || own !== '[]') this.declare('jsStaticKeys', { kind: 'var', mods: 'class ', type: '[String]' });
+		} else if (!this.library && this.states.byNameStatics(cls) && !this.inNativeClass(cls.members[0] ?? cls)) {
+			const entries = cls.members.flatMap((m): [string, string][] => {
+				if (!isStatic(m) || !m.name) return [];
+				const n = ts.isIdentifier(m.name) ? m.name.text : (this.staticName(m) ?? literalKey(m.name, this.checker));
+				if (!n) return [];
+				if (ts.isPropertyDeclaration(m) || (ts.isGetAccessorDeclaration(m) && !this.throwsInfo.fn(m))) {
+					return [[n, this.convert(`Self.${ident(n)}`, this.typeOf(m.name), 'Any?')]];
+				}
+				return [];
+			});
+			if (entries.length) {
+				const keys = `[${[...new Set(entries.map(([n]) => n))].map(swiftString).join(', ')}]`;
+				const cases = entries.map(([n, v]) => `case ${swiftString(n)}: return .some(${v})`).join('; ');
+				const clsMod = '';
+				if (!appBase || !this.states.byNameStatics(appBase)) {
+					if (!k.conformances.includes('JSStaticKeyed')) k.conformances.push('JSStaticKeyed');
+					lines.push(`    ${clsMod}class var jsStaticKeys: [String] { ${keys} }`);
+					lines.push(`    ${clsMod}class func jsStaticGet(_ key: String) -> Any?? { switch key { ${cases}; default: return nil } }`);
+				} else {
+					lines.push(`    ${clsMod}override class var jsStaticKeys: [String] { super.jsStaticKeys + ${keys} }`);
+					lines.push(`    ${clsMod}override class func jsStaticGet(_ key: String) -> Any?? { switch key { ${cases}; default: return super.jsStaticGet(key) } }`);
+				}
+				this.declare('jsStaticKeys', { kind: 'var', mods: 'class ', type: '[String]' });
+				this.declare('jsStaticGet', { kind: 'func', mods: 'class ', params: '_ key: String', type: 'Any??' });
+			}
 		}
 	},
 

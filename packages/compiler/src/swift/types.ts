@@ -623,6 +623,8 @@ export const typesMethods = {
 		if (this.looseObjectDeclaration(n, t) || (isFunctionType(t) && (this.lenientAppOptional(n) || this.widenedFunctionField(n) || (ts.isPropertyAccessExpression(n) && !isWriteTarget(n) && this.states.widenedFieldRead(n))))) return optionalType(t);
 		// An element of an array literal typed `never[]` (`callbacks = []` under strict checks), or a lenient narrowed-to-never expression (not an explicit `x as never`), which Swift holds as any value.
 		const explicitAsNever = ts.isExpression(n) && ts.isAsExpression(ts.skipOuterExpressions(n, ts.OuterExpressionKinds.Parentheses));
+		if (t === 'JSIterator<Never>') return 'JSIterator<Any?>';
+		if (t === 'JSIterator<(Double, Never)>') return 'JSIterator<(Double, Any?)>';
 		if (t === 'Never' && ((!explicitAsNever && (this.lenient || this.lenientApp)) || ((ts.isIdentifier(n) || ts.isVariableDeclaration(n)) && this.resolve(n)?.valueDeclaration && ts.isVariableDeclaration(this.resolve(n)!.valueDeclaration!)))) return 'Any?';
 		return this.holdingNull(t, n);
 	},

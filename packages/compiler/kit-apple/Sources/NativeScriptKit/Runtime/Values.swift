@@ -1276,7 +1276,7 @@ public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
         }
     }
     // A class itself (`cls.prototype`), before any cast a class object could wrongly pass as an instance.
-    if shape == nil, let cls = object as? AnyClass { return key == "prototype" ? (jsTypedArrayClassPrototype(cls) ?? JSPrototypes.of(cls)) : jsTypedArrayStaticMember(cls, key) ?? JSPrototypes.staticMember(cls, key) ?? (key == "name" ? jsClassValueName(cls) : nil) }
+    if shape == nil, let cls = object as? AnyClass { return key == "prototype" ? (jsTypedArrayClassPrototype(cls) ?? JSPrototypes.of(cls)) : jsTypedArrayStaticMember(cls, key) ?? JSPrototypes.staticMember(cls, key) ?? (cls as? JSStaticKeyed.Type)?.jsStaticGet(key) ?? (key == "name" ? jsClassValueName(cls) : nil) }
     switch object {
     case nil:
         throw JSException(JSTypeError("Cannot read properties of undefined (reading '\(key)')"))
@@ -1391,8 +1391,8 @@ public func jsRequired<T>(_ value: T?, _ name: String) throws -> T {
 @inline(__always)
 public func jsRequireObjectCoercible(_ value: Any?) throws {
     let flat = jsFlat(value)
-    if flat == nil || flat is JSNull {
-        let what = flat == nil ? "undefined" : "null"
+    if flat == nil || flat is Void || flat is JSNull {
+        let what = (flat == nil || flat is Void) ? "undefined" : "null"
         throw JSException(JSTypeError("Cannot destructure '\(what)' as it is \(what)."))
     }
 }
@@ -1573,6 +1573,13 @@ public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
 @discardableResult
 public func jsCall(_ function: Any?, _ arguments: Any?...) throws -> Any? {
     try jsCall(function, spread: arguments)
+}
+
+/// Throws a TypeError when `function` is not callable.
+func jsCheckCallable(_ function: Any?) throws {
+    let f = jsFlat(function)
+    if f is JSFunctionObject || f is JSFunction || f is JSMethod || f is JSMootValue { return }
+    throw JSException(JSTypeError("\(jsInspect(function)) is not a function"))
 }
 
 /// `f(...args)` on an untyped value.

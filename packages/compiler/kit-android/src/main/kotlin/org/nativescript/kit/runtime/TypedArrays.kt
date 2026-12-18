@@ -435,6 +435,15 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
         return self
     }
 
+    /** `array.toReversed()`: returns a reversed copy without mutating `this`. */
+    fun toReversed(): A = slice().reverse()
+
+    /** `array.toSorted()`: returns a sorted copy without mutating `this`. */
+    fun toSorted(): A = slice().sort()
+
+    /** `array.toSorted(compare)`: returns a sorted copy without mutating `this`. */
+    fun toSorted(compare: ((V, V) -> Double)?): A = slice().sort(compare)
+
     // Search
 
     /** `array.at(i)`: negative indexes count from the end; out of range is undefined. */
@@ -660,9 +669,14 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
             "fill" -> JSMethod { _, a -> fill(element.convert(arg(a, 0)), number(a, 1), number(a, 2)) }
             "copyWithin" -> JSMethod { _, a -> copyWithin(number(a, 0) ?: 0.0, number(a, 1), number(a, 2)) }
             "reverse" -> JSMethod { _, _ -> reverse() }
+            "toReversed" -> JSMethod { _, _ -> toReversed() }
             "sort" -> JSMethod { _, a ->
                 val callback = arg(a, 0)
-                if (jsIsNullish(callback)) sort() else sort { x, y -> jsToNumber(jsCall(callback, x, y)) }
+                if (callback == null) sort() else { jsCheckCallable(callback); sort { x, y -> jsToNumber(jsCall(callback, x, y)) } }
+            }
+            "toSorted" -> JSMethod { _, a ->
+                val callback = arg(a, 0)
+                if (callback == null) toSorted() else { jsCheckCallable(callback); toSorted { x, y -> jsToNumber(jsCall(callback, x, y)) } }
             }
             "at" -> JSMethod { _, a -> at(number(a, 0) ?: 0.0) }
             "indexOf" -> JSMethod { _, a -> element.searched(arg(a, 0))?.let { indexOf(it, number(a, 1)) } ?: -1.0 }
@@ -670,18 +684,20 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
             "includes" -> JSMethod { _, a -> element.searched(arg(a, 0))?.let { includes(it, number(a, 1)) } ?: false }
             "join" -> JSMethod { _, a -> join(if (jsIsNullish(arg(a, 0))) "," else jsToString(arg(a, 0))) }
             "toString" -> JSMethod { _, _ -> toString() }
-            "forEach" -> JSMethod { _, a -> val t = test(arg(a, 0)); first { v, k -> t(v, k); false }; null }
-            "map" -> JSMethod { _, a -> val callback = arg(a, 0); mapped { v, k -> element.convert(jsCall(callback, v, k.toDouble(), this)) } }
-            "filter" -> JSMethod { _, a -> filtered(test(arg(a, 0))) }
-            "find" -> JSMethod { _, a -> found(first(false, test(arg(a, 0)))) }
-            "findIndex" -> JSMethod { _, a -> first(false, test(arg(a, 0))).toDouble() }
-            "findLast" -> JSMethod { _, a -> found(first(true, test(arg(a, 0)))) }
-            "findLastIndex" -> JSMethod { _, a -> first(true, test(arg(a, 0))).toDouble() }
-            "some" -> JSMethod { _, a -> first(false, test(arg(a, 0))) >= 0 }
-            "every" -> JSMethod { _, a -> val t = test(arg(a, 0)); first { v, k -> !t(v, k) } < 0 }
+            "toLocaleString" -> JSMethod { _, _ -> toLocaleString() }
+            "forEach" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); val t = test(cb); first { v, k -> t(v, k); false }; null }
+            "map" -> JSMethod { _, a -> val callback = arg(a, 0); jsCheckCallable(callback); mapped { v, k -> element.convert(jsCall(callback, v, k.toDouble(), this)) } }
+            "filter" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); filtered(test(cb)) }
+            "find" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); found(first(false, test(cb))) }
+            "findIndex" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); first(false, test(cb)).toDouble() }
+            "findLast" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); found(first(true, test(cb))) }
+            "findLastIndex" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); first(true, test(cb)).toDouble() }
+            "some" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); first(false, test(cb)) >= 0 }
+            "every" -> JSMethod { _, a -> val cb = arg(a, 0); jsCheckCallable(cb); val t = test(cb); first { v, k -> !t(v, k) } < 0 }
             "reduce", "reduceRight" -> JSMethod { _, a ->
                 val reversed = key == "reduceRight"
                 val callback = arg(a, 0)
+                jsCheckCallable(callback)
                 val step = { acc: Any?, v: V, k: Int -> jsCall(callback, acc, v, k.toDouble(), this) }
                 if (a.size > 1) fold(arg(a, 1), reversed, step) else foldElements<Any?>(reversed, { value(it) }, step)
             }

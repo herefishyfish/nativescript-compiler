@@ -575,6 +575,23 @@ public final class JSTypedArray<Kind: JSTypedArrayElement>: JSTypedArrayProtocol
         return try sort { try compare!($0, $1) }
     }
 
+    /// `array.toReversed()`: returns a reversed copy without mutating `self`.
+    public func toReversed() -> JSTypedArray { slice().reverse() }
+
+    /// `array.toSorted()`: returns a sorted copy without mutating `self`.
+    public func toSorted() -> JSTypedArray { slice().sort() }
+
+    /// `array.toSorted(compare)`: returns a sorted copy without mutating `self`.
+    public func toSorted(_ compare: (Kind.Value, Kind.Value) throws -> Double) rethrows -> JSTypedArray {
+        try slice().sort(compare)
+    }
+
+    /// `array.toSorted(compare)` with a comparator that may be undefined.
+    public func toSorted(_ compare: ((Kind.Value, Kind.Value) throws -> Double)?) rethrows -> JSTypedArray {
+        guard compare != nil else { return slice().sort() }
+        return try slice().sort { try compare!($0, $1) }
+    }
+
     // MARK: Search
 
     /// `array.at(i)`: negative indexes count from the end; out of range is undefined.
@@ -767,6 +784,7 @@ public final class JSTypedArray<Kind: JSTypedArrayElement>: JSTypedArrayProtocol
     public func join(_ separator: String? = ",") -> String { (0..<count).map { Kind.string(value($0)) }.joined(separator: separator ?? ",") }
 
     public func toString() -> String { join() }
+    public func toLocaleString() -> String { join() }
 
     // MARK: JSDynamic
 
@@ -826,25 +844,33 @@ public final class JSTypedArray<Kind: JSTypedArrayElement>: JSTypedArrayProtocol
         case "fill": return fill(try Kind.convert(jsArg(args, 0)), number(1), number(2))
         case "copyWithin": return copyWithin(number(0) ?? 0, number(1), number(2))
         case "reverse": return reverse()
+        case "toReversed": return toReversed()
         case "sort":
-            if jsIsNullish(callback) { return sort() }
+            if jsFlat(callback) == nil { return sort() }
+            try jsCheckCallable(callback)
             return try sort { a, b in jsToNumber(try jsCall(callback, a, b)) }
+        case "toSorted":
+            if jsFlat(callback) == nil { return toSorted() }
+            try jsCheckCallable(callback)
+            return try toSorted { a, b in jsToNumber(try jsCall(callback, a, b)) }
         case "at": return .some(at(number(0) ?? 0))
         case "indexOf": return search().map { indexOf($0, number(1)) } ?? -1.0
         case "lastIndexOf": return search().map { args.count > 1 ? lastIndexOf($0, number(1) ?? 0) : lastIndexOf($0) } ?? -1.0
         case "includes": return search().map { includes($0, number(1)) } ?? false
         case "join": return join(jsIsNullish(jsArg(args, 0)) ? "," : jsToString(jsArg(args, 0)))
         case "toString": return toString()
-        case "forEach": _ = try first { v, k in _ = try test(v, k); return false }; return .some(nil)
-        case "map": return try mapped { v, k in try Kind.convert(try jsCall(callback, v, Double(k), self)) }
-        case "filter": return try filtered(test)
-        case "find": return .some(try first(test)?.1)
-        case "findIndex": return Double(try first(test)?.0 ?? -1)
-        case "findLast": return .some(try first(reversed: true, test)?.1)
-        case "findLastIndex": return Double(try first(reversed: true, test)?.0 ?? -1)
-        case "some": return try first(test) != nil
-        case "every": return try first { v, k in !(try test(v, k)) } == nil
+        case "toLocaleString": return toLocaleString()
+        case "forEach": try jsCheckCallable(callback); _ = try first { v, k in _ = try test(v, k); return false }; return .some(nil)
+        case "map": try jsCheckCallable(callback); return try mapped { v, k in try Kind.convert(try jsCall(callback, v, Double(k), self)) }
+        case "filter": try jsCheckCallable(callback); return try filtered(test)
+        case "find": try jsCheckCallable(callback); return .some(try first(test)?.1)
+        case "findIndex": try jsCheckCallable(callback); return Double(try first(test)?.0 ?? -1)
+        case "findLast": try jsCheckCallable(callback); return .some(try first(reversed: true, test)?.1)
+        case "findLastIndex": try jsCheckCallable(callback); return Double(try first(reversed: true, test)?.0 ?? -1)
+        case "some": try jsCheckCallable(callback); return try first(test) != nil
+        case "every": try jsCheckCallable(callback); return try first { v, k in !(try test(v, k)) } == nil
         case "reduce", "reduceRight":
+            try jsCheckCallable(callback)
             let reversed = key == "reduceRight"
             let step = { (a: Any?, v: Kind.Value, k: Int) throws -> Any? in try jsCall(callback, a, v, Double(k), self) }
             if args.count > 1 { return .some(try fold(jsArg(args, 1), reversed, step)) }

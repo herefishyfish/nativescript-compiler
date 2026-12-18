@@ -6,7 +6,7 @@ import type { Translator } from './translator.ts';
 import { place, returnCell, type ResultSlot, type ReturnCell } from '../semantics/placement.ts';
 import { notedField } from '../semantics/shapes.ts';
 import { deadZoneBinding, leadingNeverRead } from '../semantics/lang.ts';
-import { shorthandOrLocalSymbol } from '../semantics/ast.ts';
+import { derivedConstructorPrimitiveReturn, shorthandOrLocalSymbol } from '../semantics/ast.ts';
 import { isAsync, isStatic } from '../semantics/throws.ts';
 import { dynamicEmptySubclass, isCapturedDynamicSubclass, prototypeDecorated, readEarly, sourceParamDecorators } from '../semantics/classes.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
@@ -266,6 +266,7 @@ export const statementsMethods = {
 			return i + (code.startsWith('{') ? `do { ${assigned} }` : assigned) + (note ? `\n${i}${note}` : '');
 		}
 		if (ts.isReturnStatement(s)) {
+			if (derivedConstructorPrimitiveReturn(s, this.checker)) return `${s.expression && !this.pure(s.expression) ? `${i}_ = ${this.marks.tryBefore(this.tryPrefix(s.expression), this.expr(s.expression))}\n` : ''}${i}throw JSException(JSTypeError("Derived constructors may only return object or undefined"))`;
 			const slot = this.resultSlot(s);
 			return this.returned(returnCell(this.returns, s.expression, slot), slot);
 		}

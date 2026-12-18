@@ -187,17 +187,22 @@ fun jsReplaceAll(s: String, pattern: String, replacement: String): String {
     return out.toString()
 }
 
-fun jsPadStart(s: String, length: Double, fill: String = " "): String {
-    val missing = length.toInt() - s.length
-    if (missing <= 0 || fill.isEmpty()) return s
-    return fill.repeat(missing / fill.length + 1).substring(0, missing) + s
+private const val JS_MAX_STRING_LENGTH = 536_870_888.0
+
+private fun jsPadding(s: String, length: Double, fill: String): String {
+    val target = jsToIntegerOrInfinity(length)
+    val have = s.length.toDouble()
+    if (target <= have || fill.isEmpty()) return ""
+    if (target > JS_MAX_STRING_LENGTH) throw JSException(JSRangeError("Invalid string length"))
+    val missing = (target - have).toInt()
+    return fill.repeat(missing / fill.length + 1).substring(0, missing)
 }
 
-fun jsPadEnd(s: String, length: Double, fill: String = " "): String {
-    val missing = length.toInt() - s.length
-    if (missing <= 0 || fill.isEmpty()) return s
-    return s + fill.repeat(missing / fill.length + 1).substring(0, missing)
-}
+fun jsPadStart(s: String, length: Double, fill: String = " "): String = jsPadding(s, length, fill) + s
+fun jsPadStart(s: String, length: Double, fill: Any?): String = jsPadding(s, length, if (fill == null) " " else jsToStringThrowing(fill)) + s
+
+fun jsPadEnd(s: String, length: Double, fill: String = " "): String = s + jsPadding(s, length, fill)
+fun jsPadEnd(s: String, length: Double, fill: Any?): String = s + jsPadding(s, length, if (fill == null) " " else jsToStringThrowing(fill))
 
 fun jsRepeat(s: String, count: Double): String {
     if (count < 0 || count.isInfinite()) throw JSException(JSRangeError("Invalid count value: ${jsNumberToString(count)}"))
@@ -390,8 +395,8 @@ internal fun jsStringMethod(s: String, key: String): JSMethod? {
         "lastIndexOf" -> JSMethod { _, args -> jsLastIndexOf(s, jsToString(arg(args, 0)), number(args, 1)) }
         "trimStart" -> JSMethod { _, _ -> jsTrimStart(s) }
         "trimEnd" -> JSMethod { _, _ -> jsTrimEnd(s) }
-        "padStart" -> JSMethod { _, args -> jsPadStart(s, number(args, 0) ?: 0.0, arg(args, 1)?.let { jsToString(it) } ?: " ") }
-        "padEnd" -> JSMethod { _, args -> jsPadEnd(s, number(args, 0) ?: 0.0, arg(args, 1)?.let { jsToString(it) } ?: " ") }
+        "padStart" -> JSMethod { _, args -> jsPadStart(s, number(args, 0) ?: 0.0, arg(args, 1)) }
+        "padEnd" -> JSMethod { _, args -> jsPadEnd(s, number(args, 0) ?: 0.0, arg(args, 1)) }
         "repeat" -> JSMethod { _, args -> jsRepeat(s, number(args, 0) ?: 0.0) }
         else -> null
     }

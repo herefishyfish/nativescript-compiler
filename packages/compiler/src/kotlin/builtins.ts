@@ -469,9 +469,9 @@ export const builtinMethods = {
 			case 'repeat':
 				return `${RT.jsRepeat}(${t}, ${n(0)})`;
 			case 'padStart':
-				return `${RT.jsPadStart}(${t}, ${n(0)}${e.arguments[1] ? `, ${s(1)}` : ''})`;
+				return `${RT.jsPadStart}(${t}, ${e.arguments[0] ? n(0) : '0.0'}${e.arguments[1] ? `, ${this.isString(e.arguments[1]) ? s(1) : this.coerce(e.arguments[1], 'Any?')}` : ''})`;
 			case 'padEnd':
-				return `${RT.jsPadEnd}(${t}, ${n(0)}${e.arguments[1] ? `, ${s(1)}` : ''})`;
+				return `${RT.jsPadEnd}(${t}, ${e.arguments[0] ? n(0) : '0.0'}${e.arguments[1] ? `, ${this.isString(e.arguments[1]) ? s(1) : this.coerce(e.arguments[1], 'Any?')}` : ''})`;
 			case 'concat':
 				return `(${[t, ...e.arguments.map((x) => this.str(x))].join(' + ')})`;
 			case 'localeCompare':

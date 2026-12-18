@@ -211,6 +211,8 @@ object JSPrototypes {
 internal fun jsClassGet(cls: Class<*>, key: String): Any? {
     if (key == "prototype") return jsTypedArrayClassPrototype(cls) ?: JSPrototypes.of(cls)
     JSPrototypes.staticMember(cls, key)?.let { return it.value }
+    runCatching { cls.getDeclaredField("Companion").get(null) }
+    JSPrototypes.staticMember(cls, key)?.let { return it.value }
     // A class's `name` is its own, as script declared it, before any static Java member.
     if (key == "name") return cls.simpleName
     // Function.prototype.toString: a class of the runtime's (`JSWeakRef`) is built in, as the platform's are.

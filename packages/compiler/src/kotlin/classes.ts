@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { ident, isThisParameter, kotlinString, nullishType, optionalType, setterMethod, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { allowedDeprecation, calledOnAnyThread } from '../targets/android/deprecations.ts';
-import { hasModifier } from '../semantics/ast.ts';
+import { hasModifier, untypedArrayDestructuringParam } from '../semantics/ast.ts';
 import { isStatic } from '../semantics/throws.ts';
 import { isNativePropertyDecorator } from '../program/patterns.ts';
 import { hasUntypedOverrideParam, programBase, prototypeDecorated, readEarly } from '../semantics/classes.ts';
@@ -270,7 +270,7 @@ export const classesMethods = {
 
 	/** A parameter's Kotlin type as `params` declares it. */
 	paramType(this: Translator, p: ts.ParameterDeclaration): string {
-		if (this.typeTested(p) || hasUntypedOverrideParam(p, this.library, this.extendedDecls, (c) => this.throwsInfo.descendants(c), (q) => isUntyped(spelledType(this.typeOf(q.name))))) return 'Any?';
+		if (this.typeTested(p) || hasUntypedOverrideParam(p, this.library, this.extendedDecls, (c) => this.throwsInfo.descendants(c), (q) => isUntyped(spelledType(this.typeOf(q.name)))) || untypedArrayDestructuringParam(p, this.checker)) return 'Any?';
 		const raw = this.typeOf(p.name);
 		if (this.states.nullishHeld(p)) return nullishType(raw);
 		const t = this.states.mayBeNull(p) ? optionalType(raw) : raw;

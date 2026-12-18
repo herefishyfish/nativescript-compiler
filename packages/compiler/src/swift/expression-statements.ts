@@ -148,11 +148,12 @@ export const exprStatementsMethods = {
 			});
 			return;
 		}
+		if (!pattern.properties.length) return void lines.push(`try ${RT.jsRequireObjectCoercible}(${value})`);
 		const named: string[] = [];
 		for (const p of pattern.properties) {
 			if (ts.isSpreadAssignment(p)) {
 				const restType = this.typeOf(p.expression);
-				write(p.expression, this.fromAny(`${RT.jsObjectRest}(${value}, [${named.join(', ')}])`, restType), restType, undefined);
+				write(p.expression, this.fromAny(this.marks.ownTried(`${RT.jsObjectRest}(${value}, [${named.join(', ')}])`), restType), restType, undefined);
 				continue;
 			}
 			if (!ts.isShorthandPropertyAssignment(p) && !ts.isPropertyAssignment(p)) throw this.error(p, 'this member of a destructuring assignment', 'destructuring');

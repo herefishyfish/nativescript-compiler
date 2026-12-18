@@ -258,6 +258,35 @@ export function inAssignmentPattern(e: ts.Node): boolean {
 	}
 }
 
+/** Whether a `return <expr>` inside a derived class constructor returns a non-undefined primitive, which JS rejects with a TypeError. */
+export function derivedConstructorPrimitiveReturn(s: ts.ReturnStatement, checker: ts.TypeChecker): boolean {
+	if (!s.expression) return false;
+	const fn = ts.findAncestor(s.parent, ts.isFunctionLike);
+	if (!fn || !ts.isConstructorDeclaration(fn)) return false;
+	const cls = fn.parent;
+	if (!ts.isClassLike(cls) || !cls.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ExtendsKeyword)) return false;
+	const bare = ts.skipOuterExpressions(s.expression);
+	if (bare.kind === ts.SyntaxKind.UndefinedKeyword || (ts.isIdentifier(bare) && bare.text === 'undefined')) return false;
+	if (bare.kind === ts.SyntaxKind.NullKeyword) return true;
+	const t = checker.getTypeAtLocation(s.expression);
+	return !!(t.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Null));
+}
+
+/** An unannotated array destructuring parameter with no default whose elements are omitted or untyped (`function* f([,]) {}`, `function* f([]) {}`), which callers may pass any iterable to. */
+export function untypedArrayDestructuringParam(p: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+	if (p.type || p.initializer || !ts.isArrayBindingPattern(p.name)) return false;
+	const fn = p.parent;
+	if ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && checker.getContextualType(fn)) return false;
+	if (p.name.elements.length === 0 || p.name.elements.every(ts.isOmittedExpression)) return true;
+	const t = checker.getTypeAtLocation(p.name);
+	if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true;
+	if (checker.isArrayType(t)) {
+		const el = checker.getTypeArguments(t as ts.TypeReference)[0];
+		return !el || !!(el.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never));
+	}
+	return false;
+}
+
 /** Whether `n` holds a jump of this kind that leaves it: not one inside a nested function, nor a break or continue of a nested loop. */
 export function containsJump(n: ts.Node, kind: ts.SyntaxKind): boolean {
 	let found = false;

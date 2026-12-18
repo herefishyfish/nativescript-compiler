@@ -6,7 +6,7 @@ import { errorClassName } from '../semantics/globals.ts';
 import { OBJECT_TO_STRING, ident, kotlinString, lambda, optionalType, splitTopLevel, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { UNKEYED, isPropertyField, memberPlanOf, notesNull, nullNames, definedNamesOf } from '../semantics/shapes.ts';
-import { droppedProtocolMemberNames, implementedInterfaces, initializedNull, membersReadThroughInterfaces } from '../semantics/lang.ts';
+import { droppedProtocolMemberNames, implementedInterfaces, initializedNull, literalKey, membersReadThroughInterfaces } from '../semantics/lang.ts';
 import { hasModifier } from '../semantics/ast.ts';
 import { isStatic } from '../semantics/throws.ts';
 import { isCoreDeclaration, isShimDeclaration } from '../program/core-facts.ts';
@@ -281,12 +281,13 @@ export const classDeclMethods = {
 	staticsByNameCode(this: Translator, k: ClassParts): void {
 		const { cls, name } = k;
 		// Statics script reads by name (`(Registry as any)[key]`), which a companion's members are not to reflection.
-		if (this.staticInits && this.states.byNameStatics(cls)) {
+		if (this.states.byNameStatics(cls)) {
 			const owner = name.replace(/<.*$/, '');
 			const entries = cls.members.flatMap((m): string[] => {
-				if (!isStatic(m) || !m.name || !ts.isIdentifier(m.name)) return [];
-				const n = m.name.text,
-					ref = `${owner}.${ident(n)}`;
+				if (!isStatic(m) || !m.name) return [];
+				const n = ts.isIdentifier(m.name) ? m.name.text : literalKey(m.name, this.checker);
+				if (!n) return [];
+				const ref = `${owner}.${ident(n)}`;
 				if (ts.isMethodDeclaration(m)) {
 					if (!m.body || m.typeParameters?.length || m.asteriskToken || m.parameters.some((p) => p.dotDotDotToken) || this.readsArguments(m) || cls.members.filter((x) => ts.isMethodDeclaration(x) && x.name.getText() === n).length > 1) return [];
 					const call = `${ref}(${m.parameters.map((p, k) => this.fromAnyCode(this.marks.pureCode(`__a.getOrNull(${k})`), this.paramType(p), true)).join(', ')})`;
@@ -294,7 +295,11 @@ export const classDeclMethods = {
 				}
 				return ts.isPropertyDeclaration(m) || ts.isGetAccessorDeclaration(m) ? [`${kotlinString(n)} to { ${ref} }`] : [];
 			});
-			if (entries.length) this.staticInits.push(`    JSPrototypes.declareStatics(${owner}::class.java, listOf(${entries.join(', ')}))`);
+			if (entries.length) {
+				const reg = `JSPrototypes.declareStatics(${owner}::class.java, listOf(${entries.join(', ')}))`;
+				if (this.staticInits && !ts.isClassExpression(cls)) this.staticInits.push(`    ${reg}`);
+				else k.statics.push(`        init { ${reg} }`);
+			}
 		}
 	},
 

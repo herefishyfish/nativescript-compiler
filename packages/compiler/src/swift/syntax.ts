@@ -528,6 +528,7 @@ export { scriptLength } from '../semantics/lang.ts';
 
 export function numberLiteral(text: string): string {
 	const t = text.replace(/_/g, '');
+	if (!Number.isFinite(Number(t))) return 'Double.infinity';
 	// Past 2^53 an integer literal is the double JavaScript rounds it to, written so Swift cannot infer Int (which overflows past 2^63).
 	if (/^(\d+|0[xob][\da-f]+)$/i.test(t) && Number(t) > Number.MAX_SAFE_INTEGER) {
 		const d = String(Number(t));

@@ -2,7 +2,7 @@
 import ts from 'typescript';
 import { assignsTo, ident, implicitType, isFunctionType, isOptional, nullishType, optionalElementsType, optionalType, swiftString, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
-import { boundNames, hasModifier } from '../semantics/ast.ts';
+import { boundNames, hasModifier, untypedArrayDestructuringParam } from '../semantics/ast.ts';
 import { hasUntypedOverrideParam } from '../semantics/classes.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
 
@@ -14,7 +14,7 @@ export const parametersMethods = {
 
 	/** A parameter's Swift type as `params` declares it (an unwrapped optional written as optional, as a function type has it). */
 	paramType(this: Translator, p: ts.ParameterDeclaration): string {
-		if (hasUntypedOverrideParam(p, this.library, this.extendedDecls, (c) => this.throwsInfo.descendants(c), (q) => isUntyped(spelledType(this.typeOf(q.name))))) return 'Any?';
+		if (hasUntypedOverrideParam(p, this.library, this.extendedDecls, (c) => this.throwsInfo.descendants(c), (q) => isUntyped(spelledType(this.typeOf(q.name)))) || untypedArrayDestructuringParam(p, this.checker)) return 'Any?';
 		const t = this.typeOf(p.name);
 		if (t.replace(/\?$/, '') === 'Void' && !p.type && p.initializer) return 'Any?';
 		if (this.states.nullishHeld(p)) return nullishType(t);
@@ -107,7 +107,7 @@ export const parametersMethods = {
 						const given = p.questionToken || (p.initializer && !this.templateParams) ? ' = nil' : '';
 						return `_ __w_${name}: Any?${given}`;
 					}
-					let t = this.typeOf(p.name);
+					let t = untypedArrayDestructuringParam(p, this.checker) ? 'Any?' : this.typeOf(p.name);
 					// An object element's parameter stays as `mayBeNull` spells it (implicitly unwrapped, which takes the optional).
 					if (closure && ts.isIdentifier(p.name) && !p.questionToken && ['Double', 'String', 'Bool'].includes(t) && this.states.optionalBinding(p.name)) return `${name}: ${this.bindsOptional(p.name, t)}`;
 					if (this.states.nullishHeld(p)) return closure ? `${name}: ${nullishType(t)}` : `_ ${name}: ${nullishType(t)}${p.questionToken || p.initializer ? ' = nil' : ''}`;
@@ -243,7 +243,8 @@ export const parametersMethods = {
 				const read = this.isAny(p.initializer) ? this.expr(p.initializer) : ts.isElementAccessExpression(p.initializer) ? `${RT.jsGet}(${this.expr(p.initializer.expression)}, ${this.propertyKey(p.initializer.argumentExpression)})` : `${RT.jsGet}(${this.expr((p.initializer as ts.PropertyAccessExpression).expression)}, ${swiftString((p.initializer as ts.PropertyAccessExpression).name.text)})`;
 				push(p, `${i}${assigned ? 'var' : 'let'} ${name}: ${optionalType(pt)} = ${this.tryPrefix(p.initializer)}${name} ?? ${this.fromAny(read, optionalType(pt))}`);
 			} else if (p.initializer && !this.templateParams && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) || !this.constantDefault(p))) {
-				push(p, `${i}${assigned ? 'var' : 'let'} ${name}: ${this.typeOf(p.name)} = ${this.tryPrefix(p.initializer)}${name} ?? ${this.stored(p.initializer, p, this.typeOf(p.name))}`);
+				const initType = untypedArrayDestructuringParam(p, this.checker) ? 'Any?' : this.typeOf(p.name);
+				push(p, `${i}${assigned ? 'var' : 'let'} ${name}: ${initType} = ${this.tryPrefix(p.initializer)}${name} ?? ${this.stored(p.initializer, p, initType)}`);
 			} else if (!p.initializer && ((this.optionalWidened(p) && !ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) || ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && !this.lenient && this.states.mayBeNull(p) && (this.protocols.has(pt) || pt.startsWith('any '))))) push(p, `${i}${assigned ? 'var' : 'let'} ${name}: ${implicitType(pt)} = ${name}`);
 			else if (assigned) push(p, this.states.mayBeNull(p) ? `${i}var ${name}: ${this.lenient ? optionalType(pt) : implicitType(pt)} = ${name}` : `${i}var ${name} = ${name}`);
 			if (this.states.destructuresEmpty(p)) {

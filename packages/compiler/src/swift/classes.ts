@@ -6,7 +6,7 @@ import { escapingParam, functionParts, ident, identPath, optionalType, sameClass
 import type { IteratorMethod, Translator } from './translator.ts';
 import type { KitMember } from '../kit/kit-index.ts';
 import type { RecordedMember } from '../kit/manifest.ts';
-import { forwardedSetter, isObjectToStringCall, isSelf } from '../semantics/lang.ts';
+import { forwardedSetter, isObjectToStringCall, isSelf, literalKey } from '../semantics/lang.ts';
 import { withoutDefault, isWriteTarget } from '../semantics/ast.ts';
 import { isAsync, isStatic } from '../semantics/throws.ts';
 import { isCoreDeclaration, isShimDeclaration } from '../program/core-facts.ts';
@@ -386,14 +386,15 @@ export const classesMethods = {
 	},
 
 	/** `JSPrototypes.declareStatics` of the class's static methods and properties, for script reading them by name; null where it has none. */
-	staticsDeclaration(this: Translator, cls: ts.ClassDeclaration, i?: string): string | null {
+	staticsDeclaration(this: Translator, cls: ts.ClassLikeDeclaration, i?: string): string | null {
 		if (i === undefined) i = this.indent;
-		const name = this.className(cls);
+		const name = ts.isClassDeclaration(cls) ? this.className(cls) : this.classExprs.name(cls);
 		const statics = cls.members.flatMap((m): string[] => {
 			// A native subclass's `ObjCProtocols` and `ObjCExposedMethods` are the runtime's metadata, compiled into its declaration, no members.
-			if (!isStatic(m) || !m.name || !ts.isIdentifier(m.name) || ['ObjCProtocols', 'ObjCExposedMethods'].includes(m.name.text)) return [];
-			const n = m.name.text,
-				ref = `${name}.${ident(n)}`;
+			if (!isStatic(m) || !m.name) return [];
+			const n = ts.isIdentifier(m.name) ? m.name.text : (this.staticName(m) ?? literalKey(m.name, this.checker));
+			if (!n || ['ObjCProtocols', 'ObjCExposedMethods'].includes(n)) return [];
+			const ref = `${name}.${ident(n)}`;
 			if (ts.isMethodDeclaration(m)) {
 				if (!m.body || m.typeParameters?.length || m.asteriskToken || isAsync(m) || cls.members.filter((x) => ts.isMethodDeclaration(x) && x.name.getText() === n).length > 1) return [];
 				const sig = this.signatureOf(m);

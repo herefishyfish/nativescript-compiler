@@ -6,6 +6,7 @@ function implementsBuiltinCollection(cls: ts.ClassLikeDeclaration): boolean {
 	return !!cls.heritageClauses?.some((h) => h.token === ts.SyntaxKind.ImplementsKeyword && h.types.some((t) => ts.isIdentifier(t.expression) && /^(?:Readonly)?(?:Map|Set)$/.test(t.expression.text)));
 }
 import { heldDowncasts } from '../nullish.ts';
+import { isStatic } from '../throws.ts';
 
 export const byNameMethods = {
 	heldCasts(this: ValueStates): ReturnType<typeof heldDowncasts> {
@@ -55,7 +56,7 @@ export const byNameMethods = {
 
 	/** An app class whose statics script reaches by name (`Forms.byNameStaticClasses`), or an object type does (`Forms.viewedStaticClasses`). */
 	byNameStatics(this: ValueStates, cls: ts.ClassLikeDeclaration): boolean {
-		return !this.backend.library && !this.packaged(cls) && (this.forms().byNameStaticClasses().has(cls) || this.forms().viewedStaticClasses().has(cls));
+		return !this.backend.library && !this.packaged(cls) && (this.forms().byNameStaticClasses().has(cls) || this.forms().viewedStaticClasses().has(cls) || cls.members.some((m) => isStatic(m) && !!m.name && ts.isComputedPropertyName(m.name)));
 	},
 };
 

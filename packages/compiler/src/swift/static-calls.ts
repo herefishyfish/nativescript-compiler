@@ -320,6 +320,7 @@ export const staticCallsMethods = {
 		const same = values.every((v) => v === values[0]);
 		const tuple = result.replace(/^JSPromise<(.*)>$/, '$1');
 		const toTuple = (element: string) => `.then { (__a: JSArray<${element}>) -> ${tuple} in (${values.map((_, k) => `__a[${k}]`).join(', ')}) }`;
+		if (values.length === 0) return `JSPromise<Any?>.${method}(JSArray<Any?>([]))`;
 		if (method === 'all') {
 			if (values.length >= 2 && values.length <= 4 && tuple.startsWith('(')) return `${RT.jsPromiseAll}(${list.elements.map(promise).join(', ')})`;
 			if (values.length >= 2 && values.length <= 4 && /^JSArray<Any\?>$/.test(tuple)) return `JSPromise<Any?>.all(JSArray<Any?>([${list.elements.map((x) => this.expr(x)).join(', ')}]))`;

@@ -6,6 +6,7 @@ import type { Translator } from './translator.ts';
 import { uncheckedMatch } from '../semantics/lang.ts';
 import { slotOf } from '../semantics/trust.ts';
 import { isStatic } from '../semantics/throws.ts';
+import { untypedArrayDestructuringParam } from '../semantics/ast.ts';
 import { rethrowUnlessRefused } from '../semantics/refusals.ts';
 import { isLibGlobal } from '../semantics/globals.ts';
 import { isKit, isUntyped, spelledType, parseNativeType } from '../semantics/types.ts';
@@ -94,7 +95,7 @@ export const checkedMethods = {
 		if (nullishField(this, n) && this.nullishPresent(n)) return true;
 		if ((ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n) || ts.isCallExpression(n)) && !n.questionDotToken && nullishField(this, ts.skipOuterExpressions(n.expression, ts.OuterExpressionKinds.Parentheses))) return true;
 		return (
-			(ts.isParameter(n) && this.states.destructuresEmpty(n)) ||
+			(ts.isParameter(n) && (this.states.destructuresEmpty(n) || untypedArrayDestructuringParam(n, this.checker))) ||
 			this.spreadThrows(n) ||
 			this.requiredField(n) ||
 			this.requiredNarrowed(n) ||

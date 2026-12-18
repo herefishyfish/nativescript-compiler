@@ -166,13 +166,14 @@ export const controlFlowMethods = {
 		const guarded = [s.tryBlock, s.catchClause?.block].filter((b): b is ts.Block => !!b);
 		const hasBreakOrContinue = guarded.some((b) => containsJump(b, ts.SyntaxKind.BreakStatement) || containsJump(b, ts.SyntaxKind.ContinueStatement));
 		const finJumps = refusedFinally(s, this.ledger);
+		const finLoopJump = containsJump(s.finallyBlock, ts.SyntaxKind.BreakStatement) || containsJump(s.finallyBlock, ts.SyntaxKind.ContinueStatement);
 		if (finJumps && (this.asyncCtx || hasBreakOrContinue)) throw this.error(s.finallyBlock, 'return or throw in a finally block', 'finally-jump');
 		const outer = ts.findAncestor(s.parent, ts.isFunctionLike);
 		// Swift 6 treats `defer` inside a closure as nonisolated, which breaks both `@MainActor` calls and
 		// `MainActor.assumeIsolated` captures of local non-Sendable values; run the finally inline instead.
 		const inClosure = !this.library && !!outer && (ts.isArrowFunction(outer) || ts.isFunctionExpression(outer) || isAsync(outer) || ('asteriskToken' in outer && !!outer.asteriskToken));
 		const finThrows = this.throwsInfo.expr(s.finallyBlock);
-		if ((!finThrows && !finJumps && (!inClosure || hasBreakOrContinue)) || this.asyncCtx) {
+		if ((!finThrows && !finJumps && !finLoopJump && (!inClosure || hasBreakOrContinue)) || this.asyncCtx) {
 			const inner = this.nested(() => this.tryStatement(ts.factory.updateTryStatement(s, s.tryBlock, s.catchClause, undefined)));
 			const deferFin = finThrows || /\btry\s/.test(fin) ? `{ ${RT.jsReport} { do ${fin.trimStart()} } }` : fin;
 			return `${i}do {\n${i}    defer ${deferFin}\n${inner}\n${i}}`;
@@ -182,7 +183,7 @@ export const controlFlowMethods = {
 		if (finThrows && !this.ledger.finallyJumps && hasBreakOrContinue) throw this.error(s, 'break or continue in a try whose finally block throws', 'finally-jump');
 		const returns = guarded.some((b) => containsJump(b, ts.SyntaxKind.ReturnStatement));
 		const alwaysExits = (st: ts.Statement): boolean => {
-			if (ts.isReturnStatement(st) || ts.isThrowStatement(st)) return true;
+			if (ts.isReturnStatement(st) || ts.isThrowStatement(st) || ts.isBreakStatement(st) || ts.isContinueStatement(st)) return true;
 			if (ts.isBlock(st)) return st.statements.some(alwaysExits);
 			if (ts.isIfStatement(st)) return !!st.elseStatement && alwaysExits(st.thenStatement) && alwaysExits(st.elseStatement);
 			return false;
@@ -208,7 +209,7 @@ export const controlFlowMethods = {
 		// Inside another such try, the return goes on to that one's finally.
 		const resume = this.resumedReturn(value, saved);
 		const catches = throwsOutside(inner);
-		if (!returns && !finThrows && !finJumps && catches) {
+		if (!returns && !finThrows && !finJumps && !finLoopJump && catches) {
 			const plainInner = this.nested(() => this.tryStatement(ts.factory.updateTryStatement(s, s.tryBlock, s.catchClause, undefined)));
 			return [`${i}do {`, plainInner, `${i}} catch {`, `${i}    do ${fin.trimStart()}`, `${i}    throw error`, `${i}}`, `${i}do ${fin.trimStart()}`].join('\n');
 		}

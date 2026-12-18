@@ -90,6 +90,10 @@ public func jsPadStart(_ s: String, _ length: Double, _ fill: String = " ") thro
     try jsPadding(s, length, fill) + s
 }
 
+public func jsPadStart(_ s: String, _ length: Double, _ fill: Any?) throws -> String {
+    try jsPadding(s, length, try jsPadFill(fill)) + s
+}
+
 /// The key of an unkeyed `for`: the item itself, by reference for objects.
 public func jsKey(_ item: Any) -> String {
     if let object = item as AnyObject?, type(of: item) is AnyClass { return "\(ObjectIdentifier(object).hashValue)" }

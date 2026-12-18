@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { accessedDeclaration, boxedReplacement, readWrite, intlConstructor, isStringRaw, iteratedType, iterationThrows, uncheckedMatch, unsafeReceiver } from './lang.ts';
 import { callableSignal, linkedSignalCall, linkedSignalRuns, mayBeUnset, signalEqual, signalWriteEqual } from './signals.ts';
-import { isWriteTarget } from './ast.ts';
+import { derivedConstructorPrimitiveReturn, isWriteTarget } from './ast.ts';
 import { isIndexableTypeParameter } from './types.ts';
 import { BUFFER_TYPES } from './globals.ts';
 import { conversionThrows, convertsPlainly, convertsUntyped, conversionCall } from './apis/operators.ts';
@@ -442,8 +442,19 @@ export class Throws {
 				if (item && iterationThrows(item, c)) return true;
 			}
 		}
-		// An empty object destructuring `{}` requires its source to be object-coercible (`jsRequireObjectCoercible`).
+		// An empty object destructuring `{}` or object rest `{ ...r }` requires its source to be object-coercible (`jsRequireObjectCoercible`).
 		if (ts.isObjectBindingPattern(n) && n.elements.length === 0) return true;
+		if (ts.isBindingElement(n) && !!n.dotDotDotToken && ts.isObjectBindingPattern(n.parent)) return true;
+		if (
+			ts.isObjectLiteralExpression(n) &&
+			n.properties.length === 0 &&
+			((ts.isBinaryExpression(n.parent) && n.parent.left === n && n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
+				(ts.isForOfStatement(n.parent) && n.parent.initializer === n) ||
+				(ts.isParenthesizedExpression(n.parent) && ts.isBinaryExpression(n.parent.parent) && n.parent.parent.left === n.parent && n.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken))
+		)
+			return true;
+		if (ts.isSpreadAssignment(n) && ts.isObjectLiteralExpression(n.parent) && ((ts.isBinaryExpression(n.parent.parent) && n.parent.parent.left === n.parent) || (ts.isForOfStatement(n.parent.parent) && n.parent.parent.initializer === n.parent))) return true;
+		if (ts.isReturnStatement(n) && derivedConstructorPrimitiveReturn(n, c)) return true;
 		if (ts.isVariableDeclaration(n) && ts.isArrayBindingPattern(n.name) && n.initializer && iterationThrows(c.getTypeAtLocation(n.initializer), c)) return true;
 		if (ts.isBindingElement(n) && ts.isArrayBindingPattern(n.name) && (this.untyped(n.name) || iterationThrows(c.getTypeAtLocation(n.name), c) || (!!n.initializer && (this.untyped(n.initializer) || iterationThrows(c.getTypeAtLocation(n.initializer), c))))) return true;
 		if (ts.isBindingElement(n) && (ts.isObjectBindingPattern(n.name) || ts.isArrayBindingPattern(n.name)) && ts.isObjectBindingPattern(n.parent)) {

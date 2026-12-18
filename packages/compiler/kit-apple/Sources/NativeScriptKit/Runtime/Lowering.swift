@@ -305,6 +305,15 @@ public func jsPadEnd(_ s: String, _ length: Double, _ fill: String = " ") throws
     s + (try jsPadding(s, length, fill))
 }
 
+public func jsPadEnd(_ s: String, _ length: Double, _ fill: Any?) throws -> String {
+    s + (try jsPadding(s, length, try jsPadFill(fill)))
+}
+
+func jsPadFill(_ fill: Any?) throws -> String {
+    let f = jsFlat(fill)
+    return f == nil ? " " : try jsToStringThrowing(f)
+}
+
 /// V8's longest string, in UTF-16 units: a longer result is a RangeError.
 let jsMaxStringLength = 536_870_888.0
 
@@ -582,8 +591,8 @@ func jsStringMethod(_ s: String, _ key: String) -> JSMethod? {
     case "codePointAt": return { _, args in jsCodePointAt(s, number(args, 0) ?? 0) }
     case "at": return { _, args in jsStringAt(s, number(args, 0) ?? 0) }
     case "lastIndexOf": return { _, args in jsLastIndexOf(s, jsToString(jsArg(args, 0)), number(args, 1)) }
-    case "padEnd": return { _, args in try jsPadEnd(s, number(args, 0) ?? 0, jsIsNullish(jsArg(args, 1)) ? " " : jsToString(jsArg(args, 1))) }
-    case "padStart": return { _, args in try jsPadStart(s, number(args, 0) ?? 0, jsIsNullish(jsArg(args, 1)) ? " " : jsToString(jsArg(args, 1))) }
+    case "padEnd": return { _, args in try jsPadEnd(s, number(args, 0) ?? 0, jsArg(args, 1)) }
+    case "padStart": return { _, args in try jsPadStart(s, number(args, 0) ?? 0, jsArg(args, 1)) }
     case "repeat": return { _, args in try jsRepeat(s, number(args, 0) ?? 0) }
     case "substr": return { _, args in jsSubstr(s, number(args, 0) ?? 0, number(args, 1)) }
     case "concat": return { _, args in s + args.map { jsToString($0) }.joined() }
@@ -621,6 +630,11 @@ func jsListNumbers(_ list: Any?) throws -> [Double] {
 /// A class whose static members script names (`'tapEvent' in view.constructor`): its own and its bases'.
 public protocol JSStaticKeyed: AnyObject {
     static var jsStaticKeys: [String] { get }
+    static func jsStaticGet(_ key: String) -> Any??
+}
+
+public extension JSStaticKeyed {
+    static func jsStaticGet(_ key: String) -> Any?? { nil }
 }
 
 /// `value.constructor`: the class of the object.

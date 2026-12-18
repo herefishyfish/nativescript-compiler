@@ -301,8 +301,9 @@ fun <T : Any> jsRequired(value: T?, name: String): T = value ?: throw JSExceptio
 
 /** `RequireObjectCoercible(value)`: throws TypeError on `null` or `undefined` (e.g. empty `{}` destructuring). */
 fun jsRequireObjectCoercible(value: Any?) {
-    if (value == null || value === JSNull) {
-        throw JSException(JSTypeError("Cannot destructure '${if (value == null) "undefined" else "null"}' as it is ${if (value == null) "undefined" else "null"}."))
+    if (value == null || value === Unit || value === JSNull) {
+        val what = if (value == null || value === Unit) "undefined" else "null"
+        throw JSException(JSTypeError("Cannot destructure '$what' as it is $what."))
     }
 }
 

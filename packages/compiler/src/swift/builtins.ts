@@ -369,6 +369,15 @@ export const builtinMethods = {
 						const body = this.marks.tryIf(throwing, `(${this.fn(callback)})(${isUntyped(spelledType(el)) && isUntyped(spelledType(heldType(held.params[0].replace(/^@escaping /, '')))) && !isOptional(held.params[0]) ? this.presentFromAny('__e', held.params[0].replace(/^@escaping /, '')) : this.convert('__e', el, held.params[0])})`);
 						return `${t}.${name}({ (__e: ${el}) ${throwing ? 'throws ' : ''}-> ${want} in ${want === 'Void' ? (held.result === 'Void' ? body : `_ = ${body}`) : `return ${this.convert(body, held.result, want!)}`} })`;
 					}
+					if (held?.params.length === 0 || (isLiteral && callback.parameters.length === 0 && !this.unusedParameters(callback).length)) {
+						const throwing = isLiteral ? this.throwsInfo.fn(callback) : this.valueThrows(callback);
+						const cbRet = isLiteral ? this.returnTypeOf(callback) : held!.result;
+						const zeroWant = name === 'map' ? /^JSArray<(.*)>[?!]?$/.exec(this.typeOf(e))?.[1] ?? 'Any?' : name === 'forEach' ? 'Void' : name === 'flatMap' ? undefined : 'Bool';
+						if (zeroWant) {
+							const body = this.marks.tryIf(throwing, `(${this.fn(callback)})()`);
+							return `${t}.${name}({ (_: ${el}) ${throwing ? 'throws ' : ''}-> ${zeroWant} in ${cbRet === 'Never' ? body : zeroWant === 'Void' ? (cbRet === 'Void' ? body : `_ = ${body}`) : `return ${this.convert(body, cbRet, zeroWant)}`} })`;
+						}
+					}
 					if (isLiteral && name === 'forEach') {
 						const cbRet = this.returnTypeOf(callback);
 						if (cbRet !== 'Void') {
@@ -612,9 +621,9 @@ export const builtinMethods = {
 			case 'repeat':
 				return `${RT.jsRepeat}(${t}, ${a[0]})`;
 			case 'padStart':
-				return `${RT.jsPadStart}(${t}, ${a[0]}, ${a[1] ?? '" "'})`;
+				return `${RT.jsPadStart}(${t}, ${a[0] ?? '0'}, ${e.arguments[1] ? (this.isString(e.arguments[1]) ? this.str(e.arguments[1]) : this.coerce(e.arguments[1], 'Any?')) : '" "'})`;
 			case 'padEnd':
-				return `${RT.jsPadEnd}(${t}, ${a[0]}, ${a[1] ?? '" "'})`;
+				return `${RT.jsPadEnd}(${t}, ${a[0] ?? '0'}, ${e.arguments[1] ? (this.isString(e.arguments[1]) ? this.str(e.arguments[1]) : this.coerce(e.arguments[1], 'Any?')) : '" "'})`;
 			case 'concat':
 				return `(${[t, ...e.arguments.map((x) => this.str(x))].join(' + ')})`;
 			case 'localeCompare':

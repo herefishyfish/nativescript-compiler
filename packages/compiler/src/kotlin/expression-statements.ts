@@ -208,6 +208,7 @@ export const exprStatementsMethods = {
 			return;
 		}
 		if (!ts.isObjectLiteralExpression(target)) throw this.error(target, 'this destructuring target', 'destructuring');
+		if (!target.properties.length) return void out.push(`${RT.jsRequireObjectCoercible}(${value})`);
 		const keys: string[] = [];
 		for (const p of target.properties) {
 			if (ts.isShorthandPropertyAssignment(p)) {

@@ -31,6 +31,11 @@ export const componentMethods = {
 		const voidSlot = !!slot && !!(slot.getReturnType().flags & ts.TypeFlags.Void) && !isAsync(fn);
 		const own = this.returnTypeOf(fn);
 		const slotType = slot && !voidSlot && !(slot.getReturnType().flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) ? this.type(slot.getReturnType(), fn) : null;
+		if (own === 'Never' && !fn.type) {
+			if (voidSlot) return 'Void';
+			if (slotType && slotType !== 'Never') return slotType;
+			if (slot && slot.getReturnType().flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return 'Any?';
+		}
 		// An async callback's promise of a literal is the promise its slot declares (`Promise<IteratorResult<T>>`).
 		if (isAsync(fn)) return slotType && slotType !== own && /^JSPromise<Object_/.test(own) && isKit(spelledType(slotType), 'JSPromise') ? slotType : own;
 		// A callback returning nothing where its slot takes any value or an optional (`TFunction | void`, `Subscription | void`) returns undefined.

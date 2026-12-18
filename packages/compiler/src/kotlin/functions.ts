@@ -4,7 +4,7 @@ import { resultSlot, returnCell } from '../semantics/placement.ts';
 import type { ResultSlot } from '../semantics/placement.ts';
 import { assignsTo, branch, functionTypeParts, ident, isFunctionType, isNullable, isThisParameter, jsObjectCode, kotlinString, mentions, nullishType, numberLiteral, optionalElementsType, optionalType, refersTo, returnsNull, splitTopLevel, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
-import { boundNames, hasEnclosingTypeParameter, hasValueReturn, thisNodes, takesOwnThis, zeroCallbackArgs } from '../semantics/ast.ts';
+import { boundNames, hasEnclosingTypeParameter, hasValueReturn, thisNodes, takesOwnThis, untypedArrayDestructuringParam, zeroCallbackArgs } from '../semantics/ast.ts';
 import { isAsync } from '../semantics/throws.ts';
 import { methodValues, thisArgBound } from '../semantics/lang.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
@@ -88,6 +88,7 @@ export const functionsMethods = {
 					return `__w${k}: Any?${given}`;
 				}
 				let t = this.typeOf(p.name);
+				if (untypedArrayDestructuringParam(p, this.checker)) t = 'Any?';
 				if (!this.library && isUntyped(spelledType(t)) && ts.isIdentifier(p.name)) {
 					const sym = this.checker.getSymbolAtLocation(p.name);
 					if (sym) this.untypedDecls.add(sym);
@@ -208,7 +209,7 @@ export const functionsMethods = {
 				const nt = nullishType(this.typeOf(p.name));
 				push(p, `${i}${assigned ? 'var' : 'val'} ${name}: ${nt} = if (${given}.jsAny == null) JSNullish.of(${this.stored(p.initializer, p, nt.slice('JSNullish<'.length, -1))}) else ${given}`);
 			} else if (p.initializer && !this.templateParams && (closure || !this.constantDefault(p))) {
-				const t = this.typeOf(p.name);
+				const t = untypedArrayDestructuringParam(p, this.checker) ? 'Any?' : this.typeOf(p.name);
 				const init = p.initializer;
 				const untypedDefault =
 					!isUntyped(spelledType(t)) &&
@@ -535,6 +536,7 @@ export const functionsMethods = {
 		const contextual = this.checker.getContextualType(fn as ts.Expression)?.getCallSignatures()[0];
 		const voidSlot = slotRet ? slotRet === 'Unit' : !!contextual && !!(contextual.getReturnType().flags & ts.TypeFlags.Void) && !isAsync(fn);
 		let ret = voidSlot ? 'Unit' : (slotRet ?? this.returnTypeOf(fn));
+		if (ret === 'Nothing' && fn.type?.kind !== ts.SyntaxKind.NeverKeyword && (!slotRet || slotRet === 'Any?')) ret = 'Unit';
 		// A function giving nothing where a value or nothing is taken (`init: () => (() => void) | void`): of the slot's type,
 		// so the lambda's last statement is not taken for its value; ending without a `return`, it gives null.
 		const taken = !voidSlot && !slotRet && ret === 'Unit' && !isAsync(fn) ? contextual?.getReturnType() : undefined;

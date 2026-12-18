@@ -326,7 +326,7 @@ export const declarationsMethods = {
 						.filter((x) => x !== el)
 						.map((x) => (x.propertyName && ts.isComputedPropertyName(x.propertyName) ? this.propertyKey(x.propertyName.expression) : swiftString((x.propertyName ?? x.name).getText())));
 					const restType = this.typeOf(el.name);
-					const rest = this.fromAny(`${RT.jsObjectRest}(${value}, [${named.join(', ')}])`, restType);
+					const rest = this.fromAny(`try ${RT.jsObjectRest}(${value}, [${named.join(', ')}])`, restType);
 					lines.push(ts.isIdentifier(el.name) ? `${this.indent}${keyword(el.name, restType)}${ident(mutable === 'assign' ? this.topName(el, el.name.text) : el.name.text)}${mutable === 'assign' ? '' : `: ${restType}`} = ${rest}` : this.bindTo(el.name, rest, '', mutable));
 					return;
 				}

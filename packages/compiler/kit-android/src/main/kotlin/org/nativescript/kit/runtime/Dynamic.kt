@@ -475,19 +475,37 @@ interface JSDeletable {
     fun jsDelete(key: String): Boolean
 }
 
+private fun jsToObject(value: Any?): Any {
+    if (value == null || value === Unit || value === JSNull) {
+        throw JSException(JSTypeError("Cannot convert undefined or null to object"))
+    }
+    if (value !is String && value !is Number && value !is Boolean && value !is JSSymbol && value !is JSBigInt) return value
+    val boxed = JSObject()
+    boxed.defineProperty("valueOf", JSPropertyDescriptor(value = jsFunction(0) { value }, hasValue = true, enumerable = false, writable = true, configurable = true))
+    boxed.defineProperty("toString", JSPropertyDescriptor(value = jsFunction(0) { jsToString(value) }, hasValue = true, enumerable = false, writable = true, configurable = true))
+    if (value is String) {
+        for (i in value.indices) {
+            boxed.defineProperty(i.toString(), JSPropertyDescriptor(value = value[i].toString(), hasValue = true, enumerable = true, writable = false, configurable = false))
+        }
+        boxed.defineProperty("length", JSPropertyDescriptor(value = value.length.toDouble(), hasValue = true, enumerable = false, writable = false, configurable = false))
+    }
+    return boxed
+}
+
 /** `Object.assign(target, ...sources)` onto any value: each source's own enumerable string and symbol keys written in order. */
 fun jsAssign(target: Any?, vararg sources: Any?): Any? {
+    val to = jsToObject(target)
     for (source in sources) {
         when (source) {
             is JSDynamic -> {
-                for (key in source.jsKeys.toList()) jsSet(target, key, source.jsGet(key))
-                if (source is JSSymbolKeyed) for (key in source.jsSymbolKeys.toList()) jsSet(target, key, source.jsGet(key))
+                for (key in source.jsKeys.toList()) jsSet(to, key, source.jsGet(key))
+                if (source is JSSymbolKeyed) for (key in source.jsSymbolKeys.toList()) jsSet(to, key, source.jsGet(key))
             }
-            is JSArray<*>, is String -> for (key in jsKeysOf(source)) jsSet(target, key, jsField(source, key))
+            is JSArray<*>, is String -> for (key in jsKeysOf(source)) jsSet(to, key, jsField(source, key))
             else -> {}
         }
     }
-    return target
+    return to
 }
 
 /** `unescape(text)`: `%XX` and `%uXXXX` sequences as the characters they name. */

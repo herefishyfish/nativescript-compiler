@@ -306,6 +306,7 @@ fun jsObjectSpread(target: JSObject, source: Any?) {
 
 /** `const { a, ...rest } = source`: a new object of the source's own enumerable keys but those the pattern names. */
 fun jsObjectRest(source: Any?, taken: List<String>): JSObject {
+    jsRequireObjectCoercible(source)
     val rest = JSObject()
     jsObjectSpread(rest, source)
     for (key in taken) rest.delete(key)
