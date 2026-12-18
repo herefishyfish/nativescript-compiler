@@ -21,12 +21,23 @@ on:
         required: false
         default: false
         type: boolean
+      only_job:
+        description: 'Run only a specific job in isolation (all runs the full workflow)'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - swift-conformance
+          - kotlin-conformance
+          - decision-parity
+          - release-checks
 
 permissions:
   contents: read
 
 concurrency:
-  group: compiler-nightly-${{ github.ref }}
+  group: compiler-nightly-${{ github.ref }}${{ inputs.only_job && inputs.only_job != 'all' && format('-{0}', inputs.only_job) || '' }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
@@ -61,7 +72,8 @@ jobs:
     name: Kotlin conformance shard ${{ matrix.shard }}/4 (Linux)
     needs: gate
     if: >-
-      needs.gate.outputs.run == 'true' && (
+      needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'kotlin-conformance') && (
         github.event_name != 'pull_request' ||
         contains(github.event.pull_request.labels.*.name, 'nightly') ||
         contains(github.event.pull_request.labels.*.name, 'test262') ||
@@ -167,7 +179,8 @@ jobs:
     name: Swift conformance (Offstage macOS)
     needs: gate
     if: >-
-      needs.gate.outputs.run == 'true' && (
+      needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'swift-conformance') && (
         github.event_name != 'pull_request' ||
         contains(github.event.pull_request.labels.*.name, 'nightly') ||
         contains(github.event.pull_request.labels.*.name, 'test262') ||
@@ -251,7 +264,8 @@ jobs:
     name: Decision parity check — full nightly set (Linux)
     needs: gate
     if: >-
-      needs.gate.outputs.run == 'true' && (
+      needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'decision-parity') && (
         github.event_name != 'pull_request' ||
         contains(github.event.pull_request.labels.*.name, 'nightly') ||
         contains(github.event.pull_request.labels.*.name, 'decision-parity')
@@ -279,7 +293,8 @@ jobs:
     name: Compiler release checks, platform files & Swift -Osize smoke (Offstage macOS)
     needs: gate
     if: >-
-      needs.gate.outputs.run == 'true' && (
+      needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'release-checks') && (
         github.event_name != 'pull_request' ||
         contains(github.event.pull_request.labels.*.name, 'nightly')
       )
@@ -404,7 +419,8 @@ jobs:
     name: Test262 Kotlin shard ${{ matrix.shard }}/4 (Linux)
     needs: gate
     if: >-
-      needs.gate.outputs.run == 'true' && (
+      needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all') && (
         github.event_name == 'schedule' ||
         inputs.run_test262 == true ||
         contains(github.event.pull_request.labels.*.name, 'test262')
@@ -480,7 +496,8 @@ jobs:
     name: Test262 Swift shard ${{ matrix.shard }}/2 (Offstage macOS)
     needs: gate
     if: >-
-      needs.gate.outputs.run == 'true' && (
+      needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all') && (
         github.event_name == 'schedule' ||
         inputs.run_test262 == true ||
         contains(github.event.pull_request.labels.*.name, 'test262')
@@ -543,7 +560,8 @@ jobs:
     name: Test262 merge & baseline ratchet (Linux)
     needs: [gate, test262-kotlin, test262-swift]
     if: >-
-      always() && needs.gate.outputs.run == 'true' && (
+      always() && needs.gate.outputs.run == 'true' &&
+      (inputs.only_job == '' || inputs.only_job == 'all') && (
         github.event_name == 'schedule' ||
         inputs.run_test262 == true ||
         contains(github.event.pull_request.labels.*.name, 'test262')
