@@ -39,7 +39,7 @@ export const typeFactsMethods = {
 		if (!this.library && this.untypedDecls.has(sym)) return 'Any?';
 		if (ts.isVariableDeclaration(decl) && decl.parent.flags & ts.NodeFlags.Const && decl.initializer && this.classPrototypeRef(decl.initializer)) return 'Any?';
 		const laundered = this.launderedType(decl);
-		if (laundered) return laundered;
+		if (laundered === 'Any?') return 'Any?';
 		// A write into an erased generic member (`points: P[]`) gives it what it holds; reads convert at `property`.
 		const erased = isWriteTarget(e) ? this.erasedMemberType(decl) : null;
 		if (erased) return erased;
@@ -52,7 +52,7 @@ export const typeFactsMethods = {
 		if (ts.isParameter(decl) && this.typeTested(decl)) return 'Any?';
 		if (this.library && this.untypedJavaFields().has(decl)) return 'Any?';
 		const evolved = ts.isVariableDeclaration(decl) ? evolvingArrayType(decl, this.checker) : null;
-		let t = this.type(evolved ?? this.checker.getTypeOfSymbolAtLocation(sym, decl), decl);
+		let t = laundered ?? this.type(evolved ?? this.checker.getTypeOfSymbolAtLocation(sym, decl), decl);
 		if (!this.library && ts.isGetAccessorDeclaration(decl)) t = this.heldElements(decl, t);
 		if (this.isLenientDecl(decl) || ts.isGetAccessorDeclaration(decl)) t = this.lenientRef(t);
 		if (!this.library && ts.isGetAccessorDeclaration(decl) && !decl.getSourceFile().isDeclarationFile && decl.body && !isNullable(t) && !isUntyped(spelledType(t)) && isNullable(this.returnTypeOf(decl))) t = optionalType(t);

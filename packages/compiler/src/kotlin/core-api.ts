@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { addedDeclarations, augmentedProperty, inheritedCoreOwner, isCoreDeclaration, isShimDeclaration, ownPropertyOnly } from '../program/core-facts.ts';
 import { KitTypes, kitExtends, kitMember, platformClass, type KitMember, type KitType } from '../kit/kit-index.ts';
 import { KIT_NAMES_ANDROID } from './library.ts';
-import { functionTypeParts, kotlinString, numberLiteral, safeCast, splitTopLevel, RT } from './syntax.ts';
+import { functionTypeParts, ident, kotlinString, numberLiteral, safeCast, splitTopLevel, RT } from './syntax.ts';
 import type { KotlinCore, Translator } from './translator.ts';
 import { KIT_ANDROID } from '../driver/paths.ts';
 import type { AdapterKit } from '../api/adapter-api.ts';
@@ -462,7 +462,8 @@ export class CoreKotlin extends KitTypes implements KotlinCore {
 		// One the kit holds present (`Device`), whatever the declarations type it.
 		if (top?.kind === 'var' && !access.questionDotToken) return code;
 		const nonNullCast = !this.t.typeOf(target).endsWith('?') && /^\(.* as [^\s?]+\)$/.test(code);
-		const nullable = !nonNullCast && (this.t.typeOf(target).endsWith('?') || (!this.t.library && (this.t.declaredTypeOf(target)?.endsWith('?') ?? false)) || this.t.marks.isNullableCode(code) || ts.isOptionalChain(target));
+		const held = !this.t.library && ts.isIdentifier(target) && code === ident(target.text) && this.t.states.heldOptional(target);
+		const nullable = !nonNullCast && (this.t.typeOf(target).endsWith('?') || held || (!this.t.library && (this.t.declaredTypeOf(target)?.endsWith('?') ?? false)) || this.t.marks.isNullableCode(code) || ts.isOptionalChain(target));
 		if (access.questionDotToken || (access.flags & ts.NodeFlags.OptionalChain && nullable)) return `${code}?`;
 		return nullable ? this.t.present(code, key, target, write) : code;
 	}
