@@ -28,7 +28,7 @@ export const nativeTypesMethods = {
 		if (includeEnumMember && sym.flags & ts.SymbolFlags.EnumMember) sym = (sym as ts.Symbol & { parent?: ts.Symbol }).parent;
 		if (!sym || !this.isNativeSymbol(sym)) return undefined;
 		if (sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum)) return sym;
-		const vd = sym.declarations?.find((d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && !!d.type && ts.isTypeQueryNode(d.type));
+		const vd = sym.declarations?.find((d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && !!d.type && (ts.isTypeQueryNode(d.type) || (ts.isImportTypeNode(d.type) && !!d.type.isTypeOf)));
 		if (vd) {
 			const target = this.t.checker.getTypeOfSymbolAtLocation(sym, vd).getSymbol();
 			if (target && target !== sym && target.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum) && this.isNativeSymbol(target)) return target;

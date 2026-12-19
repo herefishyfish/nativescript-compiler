@@ -79,8 +79,13 @@ export function classStaticsPattern(d: ts.VariableDeclaration, checker: ts.TypeC
 	if (!plain(init)) return null;
 	let sym = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(init) ? init.name : init);
 	if (sym && sym.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
-	if (!sym || !(sym.flags & ts.SymbolFlags.Class)) return null;
 	const statics = checker.getTypeAtLocation(init);
+	if (sym && !(sym.flags & ts.SymbolFlags.Class)) {
+		const vd = sym.declarations?.find((decl): decl is ts.VariableDeclaration => ts.isVariableDeclaration(decl) && !!decl.type && (ts.isTypeQueryNode(decl.type) || (ts.isImportTypeNode(decl.type) && !!decl.type.isTypeOf)));
+		const target = vd ? statics.getSymbol() : undefined;
+		if (target && target.flags & ts.SymbolFlags.Class) sym = target;
+	}
+	if (!sym || !(sym.flags & ts.SymbolFlags.Class)) return null;
 	const out: StaticBinding[] = [];
 	for (const el of d.name.elements) {
 		if (el.dotDotDotToken || el.initializer || !ts.isIdentifier(el.name)) return null;

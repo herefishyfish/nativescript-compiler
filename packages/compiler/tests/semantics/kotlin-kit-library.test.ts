@@ -9,7 +9,7 @@ import type { KotlinNative } from '../../src/kotlin/translator-types.ts';
 const MAIN = '/core/main.ts';
 
 /** `files` maps absolute paths to sources; every `.ts` one is compiled as a core file, the `.d.ts` ones only declare. */
-function kitKotlin(files: Record<string, string>, native?: KotlinNative): string {
+function kitKotlin(files: Record<string, string>, native?: KotlinNative | ((checker: ts.TypeChecker) => KotlinNative)): string {
 	const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2022, useDefineForClassFields: false, module: ts.ModuleKind.ESNext, strict: false, experimentalDecorators: true, noEmit: true };
 	const host = ts.createCompilerHost(options);
 	const readLib = host.getSourceFile.bind(host);
@@ -23,11 +23,12 @@ function kitKotlin(files: Record<string, string>, native?: KotlinNative): string
 	const program = ts.createProgram(Object.keys(files), options, host);
 	const checker = program.getTypeChecker();
 	const compiled = program.getSourceFiles().filter((f) => Object.hasOwn(files, f.fileName) && !f.isDeclarationFile);
+	const resolvedNative = typeof native === 'function' ? native(checker) : native;
 	const translator = new KotlinTranslator(checker, new Map(), compiled, {
 		pluginFiles: compiled.map((f) => f.fileName),
 		properties: collectProperties(checker, compiled),
 		lenient: true,
-		native: native && (() => native),
+		native: resolvedNative && (() => resolvedNative),
 		library: { identities: new Set(), counterpart: () => null, moduleName: (file) => (compiled.some((f) => f.fileName === file) ? 'Core_main' : null) },
 	});
 	return translator.module(program.getSourceFile(MAIN)!).code;
@@ -252,6 +253,83 @@ test('library mode keeps Java package and class value reads instead of emitting 
 	assert.match(kotlin, /JSJavaPackage\("androidx\.core\.graphics"\)/);
 	assert.match(kotlin, /androidx\.appcompat\.widget\.AppCompatTextView::class\.java/);
 	assert.doesNotMatch(kotlin, /jsGet\(androidx,/);
+});
+
+test('library mode treats ns:native/android global class re-exports merged with nested-type namespaces as Java classes, not JSJavaPackage', () => {
+	const modulesTypings = '/types-android/androidx-modules.d.ts';
+	const globalsTypings = '/types-android/androidx-globals.d.ts';
+	const isTypings = (d: ts.Node) => d.getSourceFile().fileName === modulesTypings || d.getSourceFile().fileName === globalsTypings;
+	const kotlin = kitKotlin(
+		{
+			[modulesTypings]: `
+				declare module "ns:native/android/androidx.core.view" {
+					export class ViewCompat { static setElevation(v: any, e: number): void; }
+					export namespace ViewCompat { export interface OnApplyWindowInsetsListener {} }
+				}
+				declare module "ns:native/android/android.view" {
+					export class ViewGroup {}
+					export namespace ViewGroup { export class LayoutParams {} }
+				}
+				declare module "ns:native/android/android.os" {
+					export class Build { static FINGERPRINT: string; }
+					export namespace Build { export class VERSION { static SDK_INT: number; } }
+				}
+			`,
+			[globalsTypings]: `
+				declare namespace androidx.core.graphics { class BlendModeCompat {} }
+				declare namespace androidx.core.view {
+					const ViewCompat: typeof import("ns:native/android/androidx.core.view").ViewCompat;
+					type ViewCompat = import("ns:native/android/androidx.core.view").ViewCompat;
+					namespace ViewCompat { type OnApplyWindowInsetsListener = import("ns:native/android/androidx.core.view").ViewCompat.OnApplyWindowInsetsListener; }
+				}
+				declare namespace android.view {
+					const ViewGroup: typeof import("ns:native/android/android.view").ViewGroup;
+					type ViewGroup = import("ns:native/android/android.view").ViewGroup;
+					namespace ViewGroup { type LayoutParams = import("ns:native/android/android.view").ViewGroup.LayoutParams; }
+				}
+				declare namespace android.os {
+					const Build: typeof import("ns:native/android/android.os").Build;
+					type Build = import("ns:native/android/android.os").Build;
+					namespace Build { type VERSION = import("ns:native/android/android.os").Build.VERSION; }
+				}
+			`,
+			[MAIN]: `
+				const androidxGraphics = androidx.core.graphics;
+				export function check(v: any) {
+					const compat = <any>androidx.core.view.ViewCompat;
+					const { FINGERPRINT } = android.os.Build;
+					const isGroup = v instanceof android.view.ViewGroup;
+					return [androidxGraphics, compat, FINGERPRINT, isGroup];
+				}
+			`,
+		},
+		(checker) => ({
+			...rectBinding(globalsTypings),
+			isNativeDeclaration: isTypings,
+			unwrapNativeClassSymbol: (sym) => {
+				if (!sym) return undefined;
+				if (sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum)) return sym;
+				const vd = sym.declarations?.find((d): d is ts.VariableDeclaration => ts.isVariableDeclaration(d) && !!d.type && (ts.isTypeQueryNode(d.type) || (ts.isImportTypeNode(d.type) && !!d.type.isTypeOf)));
+				if (vd) {
+					const target = checker.getTypeOfSymbolAtLocation(sym, vd).getSymbol();
+					if (target && target !== sym && target.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum)) return target;
+				}
+				return undefined;
+			},
+			type: (ty) => {
+				const raw = ty.aliasSymbol ?? ty.getSymbol();
+				if (raw?.name === 'ViewGroup') return 'android.view.ViewGroup';
+				return null;
+			},
+		}),
+	);
+	assert.match(kotlin, /JSJavaPackage\("androidx\.core\.graphics"\)/);
+	assert.match(kotlin, /androidx\.core\.view\.ViewCompat::class\.java/);
+	assert.match(kotlin, /android\.os\.Build\.FINGERPRINT/);
+	assert.match(kotlin, /is android\.view\.ViewGroup/);
+	assert.doesNotMatch(kotlin, /JSJavaPackage\("androidx\.core\.view\.ViewCompat"\)/);
+	assert.doesNotMatch(kotlin, /JSJavaPackage\("android\.os\.Build"\)/);
+	assert.doesNotMatch(kotlin, /JSJavaPackage\("android\.view\.ViewGroup"\)/);
 });
 
 test('object literals typed `{ value }` without eventName are kept as plain JSObjects instead of EventData.fromJS under generatedKit', () => {

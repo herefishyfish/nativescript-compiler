@@ -291,7 +291,8 @@ export const operatorsMethods = {
 				// Library mode: a class the program declares, by its Kotlin name; a class held in a value, tested when the program runs.
 				const cls = this.library && !ERRORS[name] ? this.resolve(e.right)?.valueDeclaration : undefined;
 				if (cls && ts.isClassDeclaration(cls) && !cls.getSourceFile().isDeclarationFile) return this.decidedInstanceOf(e) ? `${RT.jsIs}<${this.className(cls)}>(${left})` : `(${left} is ${this.className(cls)})`;
-				const rightSym = this.resolve(ts.isPropertyAccessExpression(e.right) ? e.right.name : e.right);
+				const rawRightSym = this.resolve(ts.isPropertyAccessExpression(e.right) ? e.right.name : e.right);
+				const rightSym = rawRightSym ? (this.native?.unwrapNativeClassSymbol?.(rawRightSym) ?? rawRightSym) : undefined;
 				// A generic class is tested whatever its type arguments: `is Box<*>`.
 				const generic = rightSym?.valueDeclaration && ts.isClassDeclaration(rightSym.valueDeclaration) ? (rightSym.valueDeclaration.typeParameters?.length ?? 0) : 0;
 				const tested =

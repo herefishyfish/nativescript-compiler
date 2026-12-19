@@ -249,7 +249,8 @@ export const accessMethods = {
 		if (native) return native;
 		// Library mode: a Java class used as a value (`const compat = androidx.core.view.ViewCompat`).
 		const p = e.parent;
-		const cls = this.library ? this.resolve(e.name) : undefined;
+		const rawCls = this.library ? this.resolve(e.name) : undefined;
+		const cls = rawCls ? (this.native?.unwrapNativeClassSymbol?.(rawCls) ?? rawCls) : undefined;
 		if (cls && cls.flags & ts.SymbolFlags.Class && cls.declarations?.some((d) => this.native?.isNativeDeclaration(d)) && !((ts.isPropertyAccessExpression(p) || ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === e) && !(ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) && !ts.isExpressionWithTypeArguments(p)) return `${e.getText().replace(/\s+/g, '')}::class.java`;
 		// A field the app's class only types again: the kit class's property, read as the app declares it.
 		const retyped = this.checker.getSymbolAtLocation(e.name)?.valueDeclaration;

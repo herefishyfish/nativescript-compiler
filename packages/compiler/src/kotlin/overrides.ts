@@ -550,7 +550,7 @@ export const overridesMethods = {
 	},
 
 	isJavaPackage(this: Translator, sym: ts.Symbol | undefined): boolean {
-		return !!sym && !!(sym.flags & ts.SymbolFlags.Namespace) && !(sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum)) && !!sym.declarations?.length && sym.declarations.some((d) => !!this.native?.isNativeDeclaration(d)) && sym.declarations.every((d) => d.getSourceFile().isDeclarationFile || hasModifier(d, ts.SyntaxKind.DeclareKeyword));
+		return !!sym && !!(sym.flags & ts.SymbolFlags.Namespace) && !(sym.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Enum | ts.SymbolFlags.Variable | ts.SymbolFlags.Interface | ts.SymbolFlags.TypeAlias)) && !!sym.declarations?.length && sym.declarations.some((d) => !!this.native?.isNativeDeclaration(d)) && sym.declarations.every((d) => d.getSourceFile().isDeclarationFile || hasModifier(d, ts.SyntaxKind.DeclareKeyword));
 	},
 
 	/** Library mode: a place read and written by key (`info.runCount` of an untyped object, a Java object's expando), for `+=` and `++`. */

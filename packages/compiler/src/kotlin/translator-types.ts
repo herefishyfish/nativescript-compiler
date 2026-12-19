@@ -69,6 +69,8 @@ export interface KotlinNative {
 	createdArrayVar?(d: ts.VariableDeclaration): { code: string; desc: string; kt: string } | null;
 	/** A Java class read as a value (`android?.provider?.Settings?.Global`), as `Class::class.java`. */
 	classValue?(e: ts.PropertyAccessExpression): string | null;
+	/** Unwraps `ns:native/android/*` global re-exports (`const View: typeof import(...).View`) to the underlying native class or enum symbol. */
+	unwrapNativeClassSymbol?(sym: ts.Symbol | undefined, includeEnumMember?: boolean): ts.Symbol | undefined;
 }
 
 /** What the kit generated from core leaves out of core's modules, or implements itself. */

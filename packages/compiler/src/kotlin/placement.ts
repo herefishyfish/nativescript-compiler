@@ -855,7 +855,9 @@ export const placementMethods = {
 	/** `Color` in `Color.equals(…)`: a class by its name, not a value holding one. */
 	namesClass(this: Translator, e: ts.Node | undefined): boolean {
 		if (!e || !(ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) || isDeclarationName(e)) return false;
-		return !!((this.resolve(ts.isPropertyAccessExpression(e) ? e.name : e)?.flags ?? 0) & ts.SymbolFlags.Class);
+		const raw = this.resolve(ts.isPropertyAccessExpression(e) ? e.name : e);
+		const sym = raw ? (this.native?.unwrapNativeClassSymbol?.(raw) ?? raw) : undefined;
+		return !!((sym?.flags ?? 0) & ts.SymbolFlags.Class);
 	},
 	/** The Kotlin names of the classes the program declares. */
 	sourceClassNames(this: Translator): Set<string> {
