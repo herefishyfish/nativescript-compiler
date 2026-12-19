@@ -249,24 +249,27 @@ Every case runs under Node.js and as a compiled native binary (Swift on macOS, K
 
 ### 2. ECMA-262 `tc39/test262` Native Conformance
 
-`test262` is untyped JavaScript mechanically adapted to TypeScript modules (`18,817` selected tests, `3,657` rejected by TypeScript's own type checker and `~2,950–3,140` intentionally refused for out-of-scope constructs like `eval`, `Proxy`, `Reflect`, and `with`). Across accepted tests, **4,748 Swift (63.4% accepted)** and **5,184 Kotlin (67.4% accepted)** official ECMAScript conformance tests pass natively with no JavaScript engine — with standout accepted pass rates across core built-ins:
+`test262` is untyped JavaScript mechanically adapted to TypeScript modules (`18,817` selected tests, `3,657` rejected by TypeScript's own type checker and `~2,900–3,050` intentionally refused for out-of-scope constructs like `eval`, `Proxy`, `Reflect`, and `with`). Across accepted tests, **6,397 Swift (84.6% accepted)** and **6,654 Kotlin (86.5% accepted)** official ECMAScript conformance tests pass natively with no JavaScript engine (**0 crashes or timeouts** across both backends) — with standout accepted pass rates across core built-ins:
 
 | test262 Area | Swift Accepted Pass Rate | Kotlin Accepted Pass Rate | Notes |
 | --- | ---: | ---: | --- |
-| **Math** | **84.4%** *(130 pass)* | **94.8%** *(146 pass)* | — |
-| **`typeof` & Equality** | **80.6%** *(25 pass)* | **93.5%** *(29 pass)* | — |
-| **Number** | **85.4%** *(152 pass)* | **92.4%** *(158 pass)* | — |
-| **JSON** | **89.9%** *(71 pass)* | **91.3%** *(73 pass)* | — |
-| **String** | **78.6%** *(265 pass)* | **87.3%** *(296 pass)* | — |
-| **Map** | **87.2%** *(41 pass)* | **87.2%** *(41 pass)* | 0 wrong outputs on both |
-| **Set** | **75.4%** *(46 pass)* | **86.9%** *(53 pass)* | 0 wrong outputs on both |
-| **RegExp** | **92.7%** *(242 pass)* | **85.4%** *(229 pass)* | — |
-| **Optional Chaining & Nullish** | **68.9%** *(31 pass)* | **84.4%** *(38 pass)* | 0 wrong outputs on Swift |
-| **Object** | **83.4%** *(312 pass)* | **81.9%** *(307 pass)* | — |
-| **Array** | **74.3%** *(942 pass)* | **76.4%** *(997 pass)* | — |
-| **Destructuring** | **65.0%** *(134 pass)* | **71.6%** *(156 pass)* | — |
-| **Date** | **76.2%** *(144 pass)* | **70.0%** *(133 pass)* | — |
-| **BigInt** | **70.0%** *(21 pass)* | **70.0%** *(21 pass)* | 0 wrong outputs on both |
+| **Date** | **97.4%** *(184 pass)* | **99.5%** *(189 pass)* | — |
+| **Math** | **96.1%** *(148 pass)* | **96.8%** *(149 pass)* | — |
+| **Destructuring** | **95.6%** *(197 pass)* | **95.4%** *(208 pass)* | — |
+| **JSON** | **92.4%** *(73 pass)* | **95.0%** *(76 pass)* | 0 compile errors on both |
+| **Set** | **93.4%** *(57 pass)* | **93.4%** *(57 pass)* | 0 wrong outputs on Kotlin |
+| **RegExp** | **93.5%** *(244 pass)* | **92.2%** *(247 pass)* | — |
+| **Array** | **91.6%** *(1,168 pass)* | **91.5%** *(1,194 pass)* | — |
+| **String** | **89.9%** *(303 pass)* | **90.9%** *(308 pass)* | — |
+| **Exceptions** | **90.5%** *(133 pass)* | **90.3%** *(139 pass)* | — |
+| **Number** | **86.5%** *(154 pass)* | **92.4%** *(158 pass)* | 0 compile errors on Kotlin |
+| **Map** | **87.2%** *(41 pass)* | **89.4%** *(42 pass)* | — |
+| **Async functions** | **87.3%** *(1,124 pass)* | **89.4%** *(1,168 pass)* | — |
+| **Object** | **86.1%** *(322 pass)* | **86.9%** *(326 pass)* | — |
+| **Typed arrays & buffers** | **81.6%** *(890 pass)* | **83.8%** *(905 pass)* | — |
+| **Iterators & generators** | **81.8%** *(584 pass)* | **85.2%** *(628 pass)* | — |
+| **Global functions** | **83.7%** *(215 pass)* | **94.9%** *(244 pass)* | — |
+| **Weak references** | **89.4%** *(42 pass)* | **89.4%** *(42 pass)* | 0 wrong outputs on both |
 
 See the full per-area report and reproduction instructions in [packages/compiler/tests/test262/README.md](packages/compiler/tests/test262/README.md#results).
 

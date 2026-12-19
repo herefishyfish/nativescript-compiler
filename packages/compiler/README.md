@@ -12,8 +12,8 @@ See [Why NativeScript Makes This Possible](https://github.com/nstudio/nativescri
 ## Requirements
 
 - Node.js `>= 20.17.0`
-- NativeScript CLI `>= 9.1.0`
-- Xcode (for iOS builds) / JDK & Android SDK (for Android builds)
+- NativeScript CLI `>= 9.2.0`
+- Xcode 26+ (for iOS builds) / JDK 17+ & Android SDK (for Android builds)
 
 ## Installation
 
@@ -52,6 +52,7 @@ Run `ns compile --help` (or `ns compile <command> --help`) for all flags and opt
 | React (`react-nativescript`) | `@nstudio/nativescript-compiler-react` |
 | Solid (`@nativescript-community/solid-js`) | `@nstudio/nativescript-compiler-solid` |
 | Octane (`@nativescript-community/octane`) | `@nstudio/nativescript-compiler-octane` |
+| Effect UI (`@effect/ui`) | `@nstudio/nativescript-compiler-effect-ui` |
 
 ## Configuration
 
@@ -59,6 +60,7 @@ Optional compiler settings live under `release` in `nativescript.config.ts` (Typ
 
 ```ts
 import { NativeScriptConfig } from '@nativescript/core';
+import '@nstudio/nativescript-compiler/config';
 
 export default {
   id: 'org.nativescript.app',

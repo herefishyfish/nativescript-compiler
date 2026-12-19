@@ -46,7 +46,7 @@ export default {
 
 | Option | What it does |
 | --- | --- |
-| `pluginSources`, `pluginReplacements`, `stubPlugins` | How a package is compiled ([PACKAGE-TYPES.md](https://github.com/NativeScript/NativeScript/blob/main/packages/compiler/docs/PACKAGE-TYPES.md)) |
+| `pluginSources`, `pluginReplacements`, `stubPlugins` | How a package is compiled ([PACKAGE-TYPES.md](https://github.com/nstudio/nativescript-compiler/blob/main/packages/compiler/docs/PACKAGE-TYPES.md)) |
 | `allowUnimplementedProperties` | Build, with warnings, when the app sets a property core declares that the kit does not apply (otherwise the build stops with the view, property and file:line) |
 | `allowCoreMismatch` | Build, with a warning, when the app's `@nativescript/core` is not the release the kit was generated from |
 | `allowUntestedFrameworks` | Build when the app's framework packages are outside the versions its adapter is tested with |
@@ -86,7 +86,7 @@ Before compiling, the compiler checks the following, and stops with the file and
   from, and the app's framework packages against the ranges its adapter declares under
   `nativescript.compilerAdapter.testedVersions`;
 - the limits preflight finds (`src/driver/preflight.ts`), each with a rewrite; every refusal is listed in
-  [LIMITS.md](https://github.com/NativeScript/NativeScript/blob/main/packages/compiler/docs/LIMITS.md).
+  [LIMITS.md](https://github.com/nstudio/nativescript-compiler/blob/main/packages/compiler/docs/LIMITS.md).
 
 ## Environment
 
@@ -128,4 +128,4 @@ The generated projects carry `App_Resources` and the app's settings as the CLI c
   over a JavaScript build keeps the JavaScript build's files in the bundle. `--clean` (which uninstalls first) avoids it.
 - **Windows.** `kit-android` has no `gradlew.bat`.
 - **Plugins** whose native code the build does not handle yet (a resource bundle, a `.framework`, native libraries)
-  stop the build with the file ([PACKAGE-TYPES.md](https://github.com/NativeScript/NativeScript/blob/main/packages/compiler/docs/PACKAGE-TYPES.md#limits)).
+  stop the build with the file ([PACKAGE-TYPES.md](https://github.com/nstudio/nativescript-compiler/blob/main/packages/compiler/docs/PACKAGE-TYPES.md#limits)).
