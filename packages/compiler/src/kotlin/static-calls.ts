@@ -176,9 +176,10 @@ export const staticCallsMethods = {
 			case 'String':
 				if (method === 'fromCharCode' && e.arguments.some(ts.isSpreadElement)) return `${RT.jsFromCharCodeList}(${this.packed(e.arguments, 'JSArray<Double>')})`;
 				if (method === 'fromCharCode') return `${RT.jsFromCharCode}(${a().join(', ')})`;
+				if (method === 'fromCodePoint' && !e.arguments.some(ts.isSpreadElement)) return `${RT.jsFromCodePoint}(${e.arguments.map((x) => (undefinedLiteral(x) ? 'Double.NaN' : this.restArgument(e, x, 'Double'))).join(', ')})`;
 				break;
 			case 'BigInt':
-				if (method === 'asIntN' || method === 'asUintN') return `JSBigInt.${method}(${this.toNumber(arg(0))}, ${this.expr(arg(1))})`;
+				if (method === 'asIntN' || method === 'asUintN') return `JSBigInt.${method}(${this.coerce(arg(0), 'Any?')}, ${this.coerce(arg(1), 'Any?')})`;
 				break;
 			case 'Symbol':
 				if (method === 'for') return `JSSymbol.\`for\`(${this.str(arg(0))})`;

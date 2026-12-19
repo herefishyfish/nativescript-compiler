@@ -91,23 +91,61 @@ public struct JSBigInt: Hashable, Comparable, CustomStringConvertible, Expressib
     /// `Number(bigint)`: the nearest double.
     public func toDouble() -> Double { negative ? -magnitude.toDouble() : magnitude.toDouble() }
 
-    public func toString(_ radix: Double = 10) -> String {
-        let r = UInt32(radix)
-        if r == 10 { return (negative ? "-" : "") + magnitude.decimalString() }
+    public func toString() -> String {
+        (negative ? "-" : "") + magnitude.decimalString()
+    }
+
+    public func toString(base: Int) -> String {
+        if base == 10 { return toString() }
         if magnitude.isZero { return "0" }
+        let r = UInt64(base)
         var digits: [Character] = []
         var current = magnitude.limbs
         while !current.isEmpty {
             var remainder: UInt64 = 0
             for i in stride(from: current.count - 1, through: 0, by: -1) {
                 let v = (remainder << 32) | UInt64(current[i])
-                current[i] = UInt32(v / UInt64(r))
-                remainder = v % UInt64(r)
+                current[i] = UInt32(v / r)
+                remainder = v % r
             }
             while let last = current.last, last == 0 { current.removeLast() }
-            digits.append(Character(String(remainder, radix: Int(r))))
+            digits.append(Character(String(remainder, radix: base)))
         }
         return (negative ? "-" : "") + String(digits.reversed())
+    }
+
+    public func toString(radix: Double?) throws -> String {
+        guard let radix else { return toString() }
+        let n = jsToIntegerOrInfinity(radix)
+        guard n >= 2, n <= 36 else {
+            throw JSException(JSRangeError("toString() radix argument must be between 2 and 36"))
+        }
+        return toString(base: Int(n))
+    }
+
+    /// §7.1.13 `ToBigInt(value)`: converts primitives/objects (throwing `TypeError` for `Number`, `undefined`, `null`, `Symbol`).
+    public static func toBigInt(_ value: Any?) throws -> JSBigInt {
+        let prim = try jsToPrimitiveThrowing(jsFlat(value), "number")
+        switch jsFlat(prim) {
+        case let b as JSBigInt: return b
+        case let b as Bool: return JSBigInt(b ? 1 : 0)
+        case let s as String: return try JSBigInt(convert: s)
+        case nil: throw JSException(JSTypeError("Cannot convert undefined to a BigInt"))
+        case is JSNull: throw JSException(JSTypeError("Cannot convert null to a BigInt"))
+        case let sym as JSSymbol: throw JSException(JSTypeError("Cannot convert \(sym) to a BigInt"))
+        default: throw JSException(JSTypeError("Cannot convert \(jsToString(prim)) to a BigInt"))
+        }
+    }
+
+    /// §7.1.22 `ToIndex(value)`.
+    private static func toIndex(_ value: Any?) throws -> Int64 {
+        let flat = jsFlat(value)
+        if flat == nil { return 0 }
+        let n = jsToIntegerOrInfinity(try jsToNumberThrowing(flat))
+        guard n >= 0, n <= 9_007_199_254_740_991 else {
+            throw JSException(JSRangeError("Invalid index"))
+        }
+        return Int64(n)
     }
 
     public var description: String { toString() }
@@ -249,10 +287,20 @@ public struct JSBigInt: Hashable, Comparable, CustomStringConvertible, Expressib
     /// `BigInt.asUintN(bits, value)`.
     public static func asUintN(_ bits: Double, _ value: JSBigInt) -> JSBigInt {
         let n = Int(bits)
+        if n == 0 { return JSBigInt(0) }
+        if !value.negative && n >= value.magnitude.limbs.count * 32 { return value }
         let limbs = value.twos(max(value.magnitude.limbs.count, n / 32 + 1) + 1)
         var out = [UInt32](repeating: 0, count: n / 32 + 1)
         for i in 0..<n where (limbs[i / 32] >> UInt32(i % 32)) & 1 == 1 { out[i / 32] |= 1 << UInt32(i % 32) }
         return JSBigInt(negative: false, magnitude: JSBigUInt(limbs: out))
+    }
+
+    public static func asUintN(_ bits: Any?, _ value: Any?) throws -> JSBigInt {
+        let n = try toIndex(bits)
+        let bi = try toBigInt(value)
+        if n == 0 { return JSBigInt(0) }
+        if !bi.negative && n >= Int64(bi.magnitude.limbs.count) * 32 { return bi }
+        return asUintN(Double(n), bi)
     }
 
     /// The value modulo 2^64 as a signed integer, as `BigInt64Array` stores it.
@@ -269,11 +317,20 @@ public struct JSBigInt: Hashable, Comparable, CustomStringConvertible, Expressib
     public static func asIntN(_ bits: Double, _ value: JSBigInt) -> JSBigInt {
         let n = Int(bits)
         if n == 0 { return JSBigInt(0) }
+        if n > value.magnitude.limbs.count * 32 { return value }
         let u = asUintN(bits, value)
         guard u.magnitude.bit(n - 1) else { return u }
         var full = JSBigUInt(1)
         full.shiftLeft(n)
         return u - JSBigInt(negative: false, magnitude: full)
+    }
+
+    public static func asIntN(_ bits: Any?, _ value: Any?) throws -> JSBigInt {
+        let n = try toIndex(bits)
+        let bi = try toBigInt(value)
+        if n == 0 { return JSBigInt(0) }
+        if n > Int64(bi.magnitude.limbs.count) * 32 { return bi }
+        return asIntN(Double(n), bi)
     }
 
     // MARK: Comparison

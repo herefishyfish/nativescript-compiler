@@ -472,11 +472,13 @@ export const functionsMethods = {
 			const extra = (slotParts?.params ?? []).slice(fn.parameters.length).map((t, k) => `__u${fn.parameters.length + k}: ${t}`);
 			return `fun(${[this.params(fn, true), ...extra].filter(Boolean).join(', ')}) { (${this.closure(fn)})(${names.join(', ')}) }`;
 		}
-		if (ts.isFunctionExpression(fn) && this.readsArguments(fn) && slotParts && contextual && contextual.getDeclaration() !== fn) {
+		if (ts.isFunctionExpression(fn) && this.readsArguments(fn) && slotParts && !(slotParts.params.length === 1 && slotParts.params[0] === 'JSArray<Any?>')) {
 			const names = slotParts.params.map((_, k) => `__a${k}`);
 			const inner = this.closure(fn);
 			const call = `__f(${RT.jsArrayOf}<Any?>(${names.join(', ')}))`;
-			return `kotlin.run { val __f = ${inner}; fun(${names.map((n, k) => `${n}: ${slotParts.params[k]}`).join(', ')})${slotParts.ret === 'Unit' ? ` { ${call} }` : `: ${slotParts.ret} = ${call}`} }`;
+			const fnRet = this.returnTypeOf(fn);
+			const retExpr = slotParts.ret === 'Unit' ? call : fnRet !== slotParts.ret ? this.convert(call, fnRet, slotParts.ret) : call;
+			return `kotlin.run { val __f = ${inner}; fun(${names.map((n, k) => `${n}: ${slotParts.params[k]}`).join(', ')})${slotParts.ret === 'Unit' ? ` { ${call} }` : `: ${slotParts.ret} = ${retExpr}`} }`;
 		}
 		// A slot taking the arguments as a rest (`callback: (...args: any[]) => void`) given a function of separate parameters: each read from the rest.
 		const restAt = contextual?.getParameters().findIndex((p) => !!p.valueDeclaration && ts.isParameter(p.valueDeclaration) && !!p.valueDeclaration.dotDotDotToken) ?? -1;

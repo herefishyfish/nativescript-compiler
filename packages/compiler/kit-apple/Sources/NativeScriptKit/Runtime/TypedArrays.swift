@@ -1104,6 +1104,16 @@ public final class JSDataView: JSArrayBufferView, JSToStringTag, JSHostObject {
     public func setFloat64(_ byteOffset: Double, _ value: Double, _ littleEndian: Bool? = nil) throws { try store(byteOffset, value.bitPattern, littleEndian) }
     public func setBigInt64(_ byteOffset: Double, _ value: JSBigInt, _ littleEndian: Bool? = nil) throws { try store(byteOffset, value.int64, littleEndian) }
     public func setBigUint64(_ byteOffset: Double, _ value: JSBigInt, _ littleEndian: Bool? = nil) throws { try store(byteOffset, value.uint64, littleEndian) }
+    public func setBigInt64(_ byteOffset: Double, _ value: Any?, _ littleEndian: Bool? = nil) throws {
+        guard jsIndex(byteOffset) != nil else { throw JSException(JSRangeError("Offset is outside the bounds of the DataView")) }
+        let bi = try JSBigInt.toBigInt(value)
+        try store(byteOffset, bi.int64, littleEndian)
+    }
+    public func setBigUint64(_ byteOffset: Double, _ value: Any?, _ littleEndian: Bool? = nil) throws {
+        guard jsIndex(byteOffset) != nil else { throw JSException(JSRangeError("Offset is outside the bounds of the DataView")) }
+        let bi = try JSBigInt.toBigInt(value)
+        try store(byteOffset, bi.uint64, littleEndian)
+    }
 
     public var jsToStringTag: String { "DataView" }
     public var jsKeys: [String] { [] }

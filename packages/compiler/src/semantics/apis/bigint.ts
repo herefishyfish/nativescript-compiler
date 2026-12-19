@@ -64,3 +64,24 @@ export function bigIntArithmetic(op: BigIntOp, a: string, b: string, runtime: { 
 export function bigIntCompare(big: string, number: string, runtime: { readonly [Op in SharedOp]: string }): string {
 	return `${runtime['JSBigInt.compare']}(${big}, ${number})`;
 }
+
+/** `BigInt.prototype.toString([radix])` call code for either backend. */
+export function bigIntToStringCall(
+	t: {
+		expr(e: ts.Expression): string;
+		coerce(e: ts.Expression, target: string): string;
+		typeOf(e: ts.Node): string;
+		states: { nilIsNull(e: ts.Node): boolean };
+		syntax: { readonly runtime: { readonly jsToNumberThrowing: string }; readonly untypedType: string };
+	},
+	recv: string,
+	arg: ts.Expression | undefined,
+	opts: { readonly literalBase?: number | null; readonly nullVal: string; readonly undefVal: string; readonly coalesce: string; readonly radixLabel: string },
+): string {
+	if (!arg) return `${recv}.toString()`;
+	if (opts.literalBase != null) return `${recv}.toString(base: ${opts.literalBase})`;
+	const rb = ts.skipParentheses(arg);
+	const rt = t.typeOf(arg);
+	const radix = rb.kind === ts.SyntaxKind.NullKeyword ? opts.nullVal : ts.isIdentifier(rb) && rb.text === 'undefined' ? opts.undefVal : rt === 'Double?' && t.states.nilIsNull(arg) ? `(${t.expr(arg)} ${opts.coalesce} ${opts.nullVal})` : rt === 'Double' || rt === 'Double?' ? t.expr(arg) : `${t.syntax.runtime.jsToNumberThrowing}(${t.coerce(arg, t.syntax.untypedType)})`;
+	return `${recv}.toString(${opts.radixLabel}${radix})`;
+}

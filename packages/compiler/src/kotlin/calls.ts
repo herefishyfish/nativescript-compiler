@@ -15,6 +15,7 @@ import { isCoreDeclaration, isKitInstanceMethod } from '../program/core-facts.ts
 import { appModuleRegistrations, dynamicImportModule } from '../program/module-order.ts';
 import { globalOp, type NamedGlobal } from '../semantics/apis/globals.ts';
 import { DATE_SETTER_KINDS } from '../semantics/apis/date.ts';
+import { bigIntToStringCall } from '../semantics/apis/bigint.ts';
 
 /** `e` with `callee` as its callee, placed where `e` is: what reads its file or context reads `e`'s. */
 const recalled = (e: ts.CallExpression, callee: ts.Expression, typeArguments = e.typeArguments): ts.CallExpression => Object.assign(ts.factory.updateCallExpression(e, callee, typeArguments, e.arguments), { parent: e.parent });
@@ -377,6 +378,7 @@ export const callsMethods = {
 			if (t === 'String' && q === '?' && this.typeOf(target).endsWith('?')) return `${this.expr(target)}?.let { __s -> ${this.stringMethod(method, target, e, '__s')} }`;
 			if (t === 'String') return this.stringMethod(method, target, e);
 			if (t === 'Double') return this.numberMethod(method, target, e);
+			if (t === 'JSBigInt' && method === 'toString') return bigIntToStringCall(this, `${this.expr(target)}${q}`, e.arguments[0], { nullVal: '0.0', undefVal: 'null', coalesce: '?:', radixLabel: '' });
 			if (t === 'JSBigInt' && method === 'toLocaleString') return `${RT.jsBigIntToLocaleString}(${[this.expr(target), ...e.arguments.map((x) => this.restArgument(e, x, 'Any?'))].join(', ')})`;
 			// A typed array's predicate, which the library types `unknown`: a Boolean, as the kit's overloads take it.
 			const predicate = e.arguments[0];

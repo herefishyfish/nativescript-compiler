@@ -1003,6 +1003,16 @@ class JSDataView(override val buffer: JSArrayBuffer, byteOffset: Double? = null,
     fun setFloat64(byteOffset: Double, value: Double, littleEndian: Boolean? = null) { bytes.putDouble(at(byteOffset, 8, littleEndian), value) }
     fun setBigInt64(byteOffset: Double, value: JSBigInt, littleEndian: Boolean? = null) { bytes.putLong(at(byteOffset, 8, littleEndian), value.value.toLong()) }
     fun setBigUint64(byteOffset: Double, value: JSBigInt, littleEndian: Boolean? = null) { bytes.putLong(at(byteOffset, 8, littleEndian), value.value.toLong()) }
+    fun setBigInt64(byteOffset: Double, value: Any?, littleEndian: Boolean? = null) {
+        if (jsIndex(byteOffset) == null) throw JSException(JSRangeError("Offset is outside the bounds of the DataView"))
+        val bi = JSBigInt.toBigInt(value)
+        bytes.putLong(at(byteOffset, 8, littleEndian), bi.value.toLong())
+    }
+    fun setBigUint64(byteOffset: Double, value: Any?, littleEndian: Boolean? = null) {
+        if (jsIndex(byteOffset) == null) throw JSException(JSRangeError("Offset is outside the bounds of the DataView"))
+        val bi = JSBigInt.toBigInt(value)
+        bytes.putLong(at(byteOffset, 8, littleEndian), bi.value.toLong())
+    }
 
     override val jsToStringTag: String get() = "DataView"
     override val jsKeys: List<String> get() = emptyList()

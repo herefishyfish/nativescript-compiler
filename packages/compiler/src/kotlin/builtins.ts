@@ -10,7 +10,7 @@ import { promiseMember } from '../semantics/apis/promise.ts';
 import { regexpStringMember } from '../semantics/apis/regexp.ts';
 import { stringMember } from '../semantics/apis/string.ts';
 import { cast, functionTypeParts, ident, isFunctionType, isNullable, isThisParameter, kotlinString, optionalType, splitTopLevel, undefinedAbsent, RT, adaptOf } from './syntax.ts';
-import { assertedPattern, boxedReplacement, nullishAssignTarget, spreadsArrays } from '../semantics/lang.ts';
+import { assertedPattern, boxedReplacement, nullishAssignTarget, spreadsArrays, undefinedLiteral } from '../semantics/lang.ts';
 import { callbackArity } from '../semantics/ast.ts';
 import { isLibGlobal } from '../semantics/globals.ts';
 import { literalPattern, patternGroups } from '../semantics/regexp.ts';
@@ -153,9 +153,14 @@ export const builtinMethods = {
 				const arg0 = e.arguments[0];
 				// `JSArray.includes`/`indexOf`/`lastIndexOf` take `Any?` and compare with SameValueZero/`===`:
 				// avoid coercing mismatched types (e.g. `"42"` on `number[]`) into the element type.
+				const inner = isKit(spelledType(element), 'JSNullish') ? element.slice(10, -1) : element.replace(/\?$/, '');
+				const argBase = arg0 ? this.typeOf(arg0).replace(/\?$/, '') : '';
+				const isNullLit = arg0 && ts.skipOuterExpressions(arg0).kind === ts.SyntaxKind.NullKeyword;
 				const searchSlot = isKit(spelledType(element), 'JSNullish')
-					? element
-					: arg0 && ((isNullable(element) && ts.skipOuterExpressions(arg0).kind === ts.SyntaxKind.NullKeyword) || this.typeOf(arg0).replace(/\?$/, '') === element.replace(/\?$/, ''))
+					? arg0 && (isNullLit || undefinedLiteral(arg0) || argBase === inner)
+						? element
+						: 'Any?'
+					: arg0 && ((isNullable(element) && isNullLit) || argBase === inner)
 						? optionalType(element)
 						: 'Any?';
 				return `${t}.${name}(${[this.restArgument(e, arg0, searchSlot), ...e.arguments.slice(1).map((x) => this.toNumber(x))].join(', ')})`;

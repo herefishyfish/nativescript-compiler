@@ -80,9 +80,9 @@ export const globalCallsMethods = {
 				case 'parseInt':
 					return `${RT.jsParseInt}(${this.str(arg(0))}${arg(1) ? `, ${this.expr(arg(1))}` : ', nil'})`;
 				case 'isNaN':
-					return `(${this.toNumber(arg(0))}).isNaN`;
+					return `(${(arg(0) && conversionCallThrowing(this, e)) || this.toNumber(arg(0))}).isNaN`;
 				case 'isFinite':
-					return `${this.toNumber(arg(0))}.isFinite`;
+					return `(${(arg(0) && conversionCallThrowing(this, e)) || this.toNumber(arg(0))}).isFinite`;
 				case 'setTimeout':
 				case 'setInterval': {
 					const timer = RT[globalOp(op)];

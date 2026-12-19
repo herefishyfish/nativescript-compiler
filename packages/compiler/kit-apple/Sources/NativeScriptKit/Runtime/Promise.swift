@@ -584,14 +584,32 @@ extension JSPromise where T == Any? {
         jsPromiseAllCore(values.elements.map(jsPromiseResolveAny)) { JSArray($0) }
     }
 
+    /// `Promise.all(values)` over any iterable (rejecting if iteration fails or `values` is not iterable).
+    public static func allAny(_ values: Any?) -> JSPromise<JSArray<Any?>> {
+        do { return all(JSArray(try jsIteratorOf(values).jsCollect())) }
+        catch { return JSPromise<JSArray<Any?>>.reject(jsCaught(error)) }
+    }
+
     /// `Promise.all(values)` over a dynamic array, its values read as the type the code gives them (`Promise<void[]>`).
     public static func all<R>(_ values: JSArray<Any?>, as read: @escaping ([Any?]) -> R) -> JSPromise<R> {
         jsPromiseAllCore(values.elements.map(jsPromiseResolveAny), read)
     }
 
+    /// `Promise.all(values)` over any iterable, its values read as `R`.
+    public static func allAny<R>(_ values: Any?, as read: @escaping ([Any?]) -> R) -> JSPromise<R> {
+        do { return all(JSArray(try jsIteratorOf(values).jsCollect()), as: read) }
+        catch { return JSPromise<R>.reject(jsCaught(error)) }
+    }
+
     /// `Promise.allSettled(values)` over a dynamic array of promises and plain values.
     public static func allSettled(_ values: JSArray<Any?>) -> JSPromise<JSArray<JSObject>> {
         jsPromiseAllSettledCore(values.elements.map(jsPromiseResolveAny))
+    }
+
+    /// `Promise.allSettled(values)` over any iterable (rejecting if iteration fails).
+    public static func allSettledAny(_ values: Any?) -> JSPromise<JSArray<JSObject>> {
+        do { return allSettled(JSArray(try jsIteratorOf(values).jsCollect())) }
+        catch { return JSPromise<JSArray<JSObject>>.reject(jsCaught(error)) }
     }
 
     /// `Promise.race(values)` over a dynamic array of promises and plain values.
@@ -602,6 +620,46 @@ extension JSPromise where T == Any? {
         }
         return result
     }
+
+    /// `Promise.race(values)` over any iterable (rejecting if iteration fails).
+    public static func raceAny(_ values: Any?) -> JSPromise<Any?> {
+        do { return race(JSArray(try jsIteratorOf(values).jsCollect())) }
+        catch { return JSPromise<Any?>.reject(jsCaught(error)) }
+    }
+
+    /// `Promise.any(values)` over a dynamic array of promises and plain values.
+    public static func any(_ values: JSArray<Any?>) -> JSPromise<Any?> {
+        jsPromiseAnyCore(values.elements.map(jsPromiseResolveAny))
+    }
+
+    /// `Promise.any(values)` over any iterable (rejecting if iteration fails).
+    public static func anyAny(_ values: Any?) -> JSPromise<Any?> {
+        do { return any(JSArray(try jsIteratorOf(values).jsCollect())) }
+        catch { return JSPromise<Any?>.reject(jsCaught(error)) }
+    }
+}
+
+private func jsPromiseAnyCore(_ thenables: [JSThenable]) -> JSPromise<Any?> {
+    let (result, resolvers) = JSPromise<Any?>.pending()
+    var errors = [Any?](repeating: nil, count: thenables.count)
+    var remaining = 1
+    func rejectAll() {
+        resolvers.reject(JSAggregateError(errors: JSArray(errors), "All promises were rejected"))
+    }
+    for (index, thenable) in thenables.enumerated() {
+        remaining += 1
+        var called = false
+        thenable.jsSubscribe({ resolvers.resolve($0) }, { reason in
+            guard !called else { return }
+            called = true
+            errors[index] = reason
+            remaining -= 1
+            if remaining == 0 { rejectAll() }
+        })
+    }
+    remaining -= 1
+    if remaining == 0 { rejectAll() }
+    return result
 }
 
 /// PromiseResolve(%Promise%, value) for a dynamic value: a native promise of any type as is,

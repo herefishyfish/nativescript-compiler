@@ -241,14 +241,16 @@ function heldOperand(e: ts.Expression, types: Pick<OperandTypes, 'held' | 'big'>
 /** `conversionCall`: `converts` its argument as an operator does; `throws` whatever it holds (`Number` of a Symbol). */
 export type ConversionCall = 'converts' | 'throws';
 
-/** A call of the library's global `String` or `Number` (not a program's own of that name); null for any other call. */
+/** A call of the library's global `String`, `Number`, `isFinite`, or `isNaN` (not a program's own of that name); null for any other call. */
 export function conversionCall(e: ts.CallExpression, checker: ts.TypeChecker): ConversionCall | null {
-	if (!ts.isIdentifier(e.expression) || (e.expression.text !== 'String' && e.expression.text !== 'Number')) return null;
+	if (!ts.isIdentifier(e.expression)) return null;
+	const name = e.expression.text;
+	if (name !== 'String' && name !== 'Number' && name !== 'isFinite' && name !== 'isNaN') return null;
 	const decl = checker.getSymbolAtLocation(e.expression)?.declarations?.[0];
 	if (decl && !decl.getSourceFile().isDeclarationFile) return null;
 	const arg = e.arguments[0];
 	const symbol = (t: ts.Type) => !!(t.flags & ts.TypeFlags.ESSymbolLike);
-	if (e.expression.text === 'Number' && arg) {
+	if (name !== 'String' && arg) {
 		const t = checker.getTypeAtLocation(arg);
 		if (t.isUnion() ? t.types.some(symbol) : symbol(t)) return 'throws';
 	}
@@ -268,7 +270,7 @@ export interface OperandTypes {
 export function untypedOperation(n: ts.Node, types: OperandTypes): UntypedOperation | null {
 	if (!convertsUntyped(n, types.untyped, (e) => conversionCall(e, types.checker))) return null;
 	if (ts.isTemplateSpan(n)) return { kind: 'template' };
-	if (ts.isCallExpression(n)) return (n.expression as ts.Identifier).text === 'Number' ? { kind: 'number' } : { kind: 'string' };
+	if (ts.isCallExpression(n)) return (n.expression as ts.Identifier).text === 'String' ? { kind: 'string' } : { kind: 'number' };
 	if (ts.isPrefixUnaryExpression(n)) return n.operator === K.PlusToken ? { kind: 'toNumber' } : { kind: 'toNumeric', op: n.operator === K.MinusToken ? 'negate' : 'bitNot' };
 	const e = n as ts.BinaryExpression;
 	const op = e.operatorToken.kind;

@@ -98,10 +98,12 @@ export const globalCallsMethods = {
 					return arg(0) ? this.cond(arg(0)) : 'false';
 				case 'parseInt':
 					return `${RT.jsParseInt}(${this.str(arg(0))}${arg(1) ? `, ${this.toNumber(arg(1))}` : ''})`;
-				case 'isNaN':
-					return this.nanTest(arg(0));
+				case 'isNaN': {
+					const thrown = arg(0) ? conversionCallThrowing(this, e) : null;
+					return thrown ? `(${thrown}).isNaN()` : this.nanTest(arg(0));
+				}
 				case 'isFinite':
-					return `${RT.jsIsFinite}(${this.toNumber(arg(0))})`;
+					return `${RT.jsIsFinite}(${(arg(0) && conversionCallThrowing(this, e)) || this.toNumber(arg(0))})`;
 				case 'setTimeout':
 				case 'setInterval': {
 					const timer = RT[globalOp(op)];

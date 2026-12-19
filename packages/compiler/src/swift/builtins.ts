@@ -274,11 +274,14 @@ export const builtinMethods = {
 			case 'lastIndexOf':
 			case 'includes':
 				if (e.arguments[0] && !ts.isSpreadElement(e.arguments[0])) {
-					if (isOptional(el) || isKit(spelledType(el), 'JSNullish')) return `${t}.${name}(${[this.restArgument(e, e.arguments[0], el), ...a().slice(1)].join(', ')})`;
-					const argBase = this.typeOf(e.arguments[0]).replace(/[?!]$/, '');
-					if (!isUntyped(spelledType(el)) && argBase !== el && !this.isSubclassOf(argBase, el) && !(el === 'Double' && numericLiteralOnly(e.arguments[0]))) {
-						return `${t}.${name}(any: ${this.coerce(e.arguments[0], 'Any?')}${e.arguments[1] ? `, ${a()[1]}` : ''})`;
+					const arg0 = e.arguments[0];
+					const elInner = isKit(spelledType(el), 'JSNullish') ? el.slice(10, -1) : el.replace(/[?!]$/, '');
+					const argBase = this.typeOf(arg0).replace(/[?!]$/, '');
+					const sameKind = isUntyped(spelledType(el)) || argBase === elInner || this.isSubclassOf(argBase, elInner) || (elInner === 'Double' && numericLiteralOnly(arg0)) || (isNullish(arg0) && (isOptional(el) || isKit(spelledType(el), 'JSNullish')));
+					if (!sameKind) {
+						return `${t}.${name}(any: ${this.coerce(arg0, 'Any?')}${e.arguments[1] ? `, ${a()[1]}` : ''})`;
 					}
+					if (isOptional(el) || isKit(spelledType(el), 'JSNullish')) return `${t}.${name}(${[this.restArgument(e, arg0, el), ...a().slice(1)].join(', ')})`;
 				}
 			// falls through
 			case 'at':
@@ -799,7 +802,7 @@ export const builtinMethods = {
 		switch (promiseMember(name)?.op) {
 			case 'then': {
 				const adopt = (f && returnsPromise(this, f)) || (g && returnsPromise(this, g));
-				const nullFulfilled = f && isNullish(f);
+				const nullFulfilled = !f || isNullish(f);
 				const hasRejected = g && !isNullish(g);
 				// A handler that ignores the value still takes it.
 				const ignores = f && !nullFulfilled && (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && !f.parameters.length && value !== 'Void';

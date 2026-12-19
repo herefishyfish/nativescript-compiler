@@ -11,7 +11,12 @@ class JSBigInt(val value: BigInteger) : Comparable<JSBigInt> {
     /** `Number(bigint)`: the nearest double. */
     fun toDouble(): Double = value.toDouble()
 
-    fun toString(radix: Double): String = value.toString(radix.toInt())
+    fun toString(radix: Double?): String {
+        if (radix == null) return value.toString()
+        val r = jsToIntegerOrInfinity(radix)
+        if (r < 2 || r > 36) throw JSException(JSRangeError("toString() radix argument must be between 2 and 36"))
+        return value.toString(r.toInt())
+    }
     override fun toString(): String = value.toString()
     override fun equals(other: Any?): Boolean = other is JSBigInt && other.value == value
     override fun hashCode(): Int = value.hashCode()
@@ -69,6 +74,24 @@ class JSBigInt(val value: BigInteger) : Comparable<JSBigInt> {
             }
         }
 
+        /** §7.1.13 `ToBigInt(value)`. */
+        fun toBigInt(value: Any?): JSBigInt = when (val prim = jsBox(jsToPrimitive(jsBox(value), "number"))) {
+            is JSBigInt -> prim
+            is Boolean -> JSBigInt(if (prim) 1L else 0L)
+            is String -> convert(prim)
+            null -> throw JSException(JSTypeError("Cannot convert undefined to a BigInt"))
+            JSNull -> throw JSException(JSTypeError("Cannot convert null to a BigInt"))
+            is JSSymbol -> throw JSException(JSTypeError("Cannot convert $prim to a BigInt"))
+            else -> throw JSException(JSTypeError("Cannot convert ${jsToString(prim)} to a BigInt"))
+        }
+
+        private fun toIndex(value: Any?): Long {
+            val v = jsBox(value) ?: return 0L
+            val n = jsToIntegerOrInfinity(jsToNumberThrowing(v))
+            if (n < 0 || n > 9_007_199_254_740_991.0) throw JSException(JSRangeError("Invalid index"))
+            return n.toLong()
+        }
+
         /** NumberToBigInt: a RangeError unless the number is an integer. */
         fun number(d: Double): JSBigInt {
             if (d.isNaN() || d.isInfinite() || d != Math.floor(d)) throw JSException(JSRangeError("The number ${jsNumberToString(d)} cannot be converted to a BigInt because it is not an integer"))
@@ -100,14 +123,36 @@ class JSBigInt(val value: BigInteger) : Comparable<JSBigInt> {
         fun shiftRight(a: JSBigInt, b: JSBigInt) = JSBigInt(a.value.shiftRight(b.value.toInt()))
 
         /** `BigInt.asUintN(bits, value)`. */
-        fun asUintN(bits: Double, v: JSBigInt): JSBigInt = JSBigInt(v.value.and(BigInteger.ONE.shiftLeft(bits.toInt()).subtract(BigInteger.ONE)))
+        fun asUintN(bits: Double, v: JSBigInt): JSBigInt {
+            val n = bits.toInt()
+            if (n == 0) return JSBigInt(0L)
+            if (v.value.signum() >= 0 && n > v.value.bitLength()) return v
+            return JSBigInt(v.value.and(BigInteger.ONE.shiftLeft(n).subtract(BigInteger.ONE)))
+        }
+
+        fun asUintN(bits: Any?, value: Any?): JSBigInt {
+            val n = toIndex(bits)
+            val bi = toBigInt(value)
+            if (n == 0L) return JSBigInt(0L)
+            if (bi.value.signum() >= 0 && n > bi.value.bitLength().toLong()) return bi
+            return asUintN(n.toDouble(), bi)
+        }
 
         /** `BigInt.asIntN(bits, value)`. */
         fun asIntN(bits: Double, v: JSBigInt): JSBigInt {
             val n = bits.toInt()
             if (n == 0) return JSBigInt(0L)
+            if (n > v.value.bitLength()) return v
             val u = asUintN(bits, v).value
             return JSBigInt(if (u.testBit(n - 1)) u.subtract(BigInteger.ONE.shiftLeft(n)) else u)
+        }
+
+        fun asIntN(bits: Any?, value: Any?): JSBigInt {
+            val n = toIndex(bits)
+            val bi = toBigInt(value)
+            if (n == 0L) return JSBigInt(0L)
+            if (n > bi.value.bitLength().toLong()) return bi
+            return asIntN(n.toDouble(), bi)
         }
 
         /** A BigInt against a number, as `<` and `==` compare them: exactly, NaN unordered. */

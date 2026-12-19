@@ -631,7 +631,7 @@ export class Throws {
 			// Digits or a radix out of range is a RangeError: only a literal in range is known not to throw.
 			if (owner === 'Number.toFixed') return !!args[0] && digitsLiteral(args[0], 0, 100, 0) === null;
 			if (owner === 'Number.toPrecision') return !!args[0] && digitsLiteral(args[0], 1, 100, null) === null;
-			if (owner === 'Number.toString') return !!args[0] && digitsLiteral(args[0], 2, 36, null) === null;
+			if (owner === 'Number.toString' || owner === 'BigInt.toString') return !!args[0] && digitsLiteral(args[0], 2, 36, null) === null;
 			if (owner && /^Date\.set(?:UTC)?(?:Milliseconds|Seconds|Minutes|Hours|Date|Month|FullYear)$/.test(owner) && args.some((a) => !numberLike(c.getTypeAtLocation(a)))) return true;
 			if (owner && THROWING_BUILTINS.has(owner)) return /\.reduce(Right)?$/.test(owner) ? args.length < 2 || callbackThrows() : true;
 			// A timer runs its callback later, reporting what it throws.

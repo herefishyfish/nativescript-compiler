@@ -511,11 +511,21 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
         /** `Promise.all(values)` over promises of any type and plain values. */
         fun allAny(values: Iterable<Any?>): JSPromise<JSArray<Any?>> = jsPromiseAllCore(values.map(::jsPromiseResolveAny)) { JSArray(it) }
 
-        fun allAny(values: Any?): JSPromise<JSArray<Any?>> = allAny(jsIteratorOf(values).jsCollect())
+        fun allAny(values: Any?): JSPromise<JSArray<Any?>> = try {
+            allAny(jsIteratorOf(values).jsCollect())
+        } catch (e: Throwable) {
+            reject(jsCaught(e))
+        }
 
         fun <T> allSettled(promises: Iterable<JSPromise<T>>): JSPromise<JSArray<JSObject>> = jsPromiseAllSettledCore(promises.toList())
 
         fun allSettledAny(values: Iterable<Any?>): JSPromise<JSArray<JSObject>> = jsPromiseAllSettledCore(values.map(::jsPromiseResolveAny))
+
+        fun allSettledAny(values: Any?): JSPromise<JSArray<JSObject>> = try {
+            allSettledAny(jsIteratorOf(values).jsCollect())
+        } catch (e: Throwable) {
+            reject(jsCaught(e))
+        }
 
         fun <T> race(promises: Iterable<JSPromise<T>>): JSPromise<T> {
             val (result, resolvers) = pending<T>()
@@ -527,6 +537,12 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
             val (result, resolvers) = pending<Any?>()
             for (t in values.map(::jsPromiseResolveAny)) t.jsSubscribe({ resolvers.resolve(it) }, { resolvers.reject(it) })
             return result
+        }
+
+        fun raceAny(values: Any?): JSPromise<Any?> = try {
+            raceAny(jsIteratorOf(values).jsCollect())
+        } catch (e: Throwable) {
+            reject(jsCaught(e))
         }
 
         /** `Promise.any(promises)`: rejects with an AggregateError when every promise rejects. */
@@ -551,6 +567,35 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
             remaining--
             if (remaining == 0) rejectAll()
             return result
+        }
+
+        fun anyAny(values: Iterable<Any?>): JSPromise<Any?> {
+            val (result, resolvers) = pending<Any?>()
+            val list = values.map(::jsPromiseResolveAny)
+            val errors = MutableList<Any?>(list.size) { null }
+            var remaining = 1
+            val rejectAll = { resolvers.reject(JSAggregateError(JSArray(ArrayList(errors)), "All promises were rejected")) }
+            for ((index, t) in list.withIndex()) {
+                remaining++
+                var called = false
+                t.jsSubscribe({ resolvers.resolve(it) }, { reason ->
+                    if (!called) {
+                        called = true
+                        errors[index] = reason
+                        remaining--
+                        if (remaining == 0) rejectAll()
+                    }
+                })
+            }
+            remaining--
+            if (remaining == 0) rejectAll()
+            return result
+        }
+
+        fun anyAny(values: Any?): JSPromise<Any?> = try {
+            anyAny(jsIteratorOf(values).jsCollect())
+        } catch (e: Throwable) {
+            reject(jsCaught(e))
         }
     }
 }

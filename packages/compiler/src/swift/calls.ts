@@ -7,13 +7,14 @@ import type { Translator } from './translator.ts';
 import { assertedReceiverCell, nullishField } from '../semantics/placement.ts';
 import { hookedDynamicImport, intlConstructor, isDomGlobalDeclaration, isObjectToStringCall, mergedInterfaceMemberOf, statementLevel, isArguments, isSelf } from '../semantics/lang.ts';
 import { implementationOf, isLibDeclaration, isLibPromiseMethodCall, isSymbolIterator } from '../semantics/ast.ts';
-import { isStatic } from '../semantics/throws.ts';
+import { digitsLiteral, isStatic } from '../semantics/throws.ts';
 import { callableSignal, mayBeUnset } from '../semantics/signals.ts';
 import { baseMethod } from '../semantics/classes.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
 import { isKitInstanceMethod } from '../program/core-facts.ts';
 import { appModuleRegistrations, dynamicImportModule } from '../program/module-order.ts';
 import { DATE_SETTER_KINDS } from '../semantics/apis/date.ts';
+import { bigIntToStringCall } from '../semantics/apis/bigint.ts';
 
 export const callsMethods = {
 	/** How many parameters the called function declares (JavaScript ignores extra arguments). */
@@ -463,6 +464,7 @@ export const callsMethods = {
 			}
 			if (t === 'String') return this.stringMethod(method, target, e);
 			if (t === 'Double') return this.numberMethod(method, target, e);
+			if (t === 'JSBigInt' && method === 'toString') return bigIntToStringCall(this, `${this.expr(target)}${q}`, e.arguments[0], { literalBase: digitsLiteral(e.arguments[0], 2, 36, null), nullVal: '0', undefVal: 'nil', coalesce: '??', radixLabel: 'radix: ' });
 			if (t === 'JSBigInt' && method === 'toLocaleString') return `${RT.jsBigIntToLocaleString}(${[this.expr(target), ...e.arguments.map((x) => this.restArgument(e, x, 'Any?'))].join(', ')})`;
 			if (isKit(spelledType(t), 'JSPromise')) return this.promiseMethod(method, target, e);
 			if (!this.library && isLibPromiseMethodCall(e, method, this.checker)) {

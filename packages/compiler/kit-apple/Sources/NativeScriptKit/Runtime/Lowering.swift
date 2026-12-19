@@ -532,7 +532,7 @@ func jsBigIntMethod(_ b: JSBigInt, _ key: String) -> JSMethod? {
         return { _, a in
             let radix = (jsLenientNumberOrUndefined(jsArg(a, 0)) ?? 10).rounded(.towardZero)
             guard radix >= 2, radix <= 36 else { throw JSException(JSRangeError("toString() radix must be between 2 and 36")) }
-            return b.toString(radix)
+            return b.toString(base: Int(radix))
         }
     case "toLocaleString": return { _, a in try jsBigIntToLocaleString(b, jsArg(a, 0), jsArg(a, 1)) }
     case "valueOf": return { _, _ in b }

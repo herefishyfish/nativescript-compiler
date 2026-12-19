@@ -84,12 +84,19 @@ export const literalsMethods = {
 				return `{ () ${throws ? 'throws ' : ''}-> ${t} in ${binds.join('; ')}; return ${made} }()`;
 			}
 			const types = want ? tupleTypes : [];
+			const nilElem = (slot: string | undefined) => (want ? 'nil' : `(nil as ${slot && (isOptional(slot) || isUntyped(spelledType(slot))) ? slot : 'Any?'})`);
 			// An optional element left out (`['a']` for `[string, string?]`) is undefined.
 			const missing = tupleTypes
 				.slice(e.elements.length)
-				.map((x) => (isOptional(x) || isUntyped(spelledType(x)) ? 'nil' : null));
+				.map((x) => (isOptional(x) || isUntyped(spelledType(x)) ? nilElem(x) : null));
 			if (missing.some((x) => x === null)) throw this.error(e, `an array literal shorter than its tuple type ${t}`);
-			return `(${[...e.elements.map((x, k) => (types[k] ? this.coerce(x, types[k]) : this.expr(x))), ...missing].join(', ')})`;
+			const elem = (x: ts.Expression, k: number) => {
+				if (types[k]) return this.coerce(x, types[k]);
+				const b = ts.skipParentheses(x);
+				if (ts.isOmittedExpression(b) || (ts.isIdentifier(b) && b.text === 'undefined')) return nilElem(tupleTypes[k]);
+				return this.expr(x);
+			};
+			return `(${[...e.elements.map(elem), ...missing].join(', ')})`;
 		}
 		const el = t.replace(/^JSArray<(.*)>$/, '$1');
 		if (!e.elements.length) return /^JSIterable<(.*)>$/.test(t) ? `${RT.jsIterable}(JSArray<${t.slice('JSIterable<'.length, -1)}>())` : /^JSIterator<(.*)>$/.test(t) ? `JSArray<${t.slice('JSIterator<'.length, -1)}>().values()` : `${t}()`;

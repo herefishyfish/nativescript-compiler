@@ -176,7 +176,7 @@ export const staticCallsMethods = {
 				}
 				if (method === 'isInteger') return `${RT.jsIsInteger}(${this.expr(arg(0))})`;
 				if (method === 'isSafeInteger') return `${RT.jsIsSafeInteger}(${this.expr(arg(0))})`;
-				if (method === 'isFinite') return `${this.expr(arg(0))}.isFinite`;
+				if (method === 'isFinite') return `(${this.expr(arg(0))}).isFinite`;
 				if (method === 'isNaN') return `(${this.expr(arg(0))}).isNaN`;
 				if (method === 'parseInt') return `${RT.jsParseInt}(${this.str(arg(0))}${arg(1) ? `, ${this.expr(arg(1))}` : ', nil'})`;
 				break;
@@ -184,10 +184,10 @@ export const staticCallsMethods = {
 				if (method === 'fromCharCode' && e.arguments.some(ts.isSpreadElement)) return `${RT.jsFromCharCode}(codes: ${this.packed(e.arguments, 'JSArray<Double>')}.storage)`;
 				if (method === 'fromCharCode') return `${RT.jsFromCharCode}(${e.arguments.map((x) => this.restArgument(e, x, 'Double')).join(', ')})`;
 				if (method === 'fromCodePoint' && e.arguments.some(ts.isSpreadElement)) return `${RT.jsFromCodePoint}(codes: ${this.packed(e.arguments, 'JSArray<Double>')}.storage)`;
-				if (method === 'fromCodePoint') return `${RT.jsFromCodePoint}(${e.arguments.map((x) => this.restArgument(e, x, 'Double')).join(', ')})`;
+				if (method === 'fromCodePoint') return `${RT.jsFromCodePoint}(${e.arguments.map((x) => (undefinedLiteral(x) ? 'Double.nan' : this.restArgument(e, x, 'Double'))).join(', ')})`;
 				break;
 			case 'BigInt':
-				if (method === 'asIntN' || method === 'asUintN') return `JSBigInt.${method}(${this.toNumber(arg(0))}, ${this.expr(arg(1))})`;
+				if (method === 'asIntN' || method === 'asUintN') return `JSBigInt.${method}(${this.coerce(arg(0), 'Any?')}, ${this.coerce(arg(1), 'Any?')})`;
 				break;
 			case 'Symbol':
 				if (method === 'for') return `JSSymbol.for(${this.str(arg(0))})`;
@@ -223,8 +223,9 @@ export const staticCallsMethods = {
 					const typed = /^JSArray<JSPromise<(.*)>>$/.exec((ts.isIdentifier(src) ? this.declaredTypeOf(src) : null) ?? this.typeOf(src));
 					const resultElem = method === 'all' ? /^JSPromise<JSArray<(.*)>>[?!]?$/.exec(t)?.[1] : undefined;
 					if (typed && (!resultElem || typed[1] === resultElem)) return `JSPromise<${typed[1]}>.${method}(${this.expr(src)})`;
-					// An array of untyped values (`const toClose = []`): the dynamic combinator, its result read as TypeScript types it.
-					const code = `JSPromise<Any?>.${method}(${this.presentCode(this.coerce(src, 'JSArray<Any?>'), 'JSArray<Any?>')})`;
+					// An array of untyped values (`const toClose = []`) or any iterable / non-iterable value (null, undefined, poisoned iterator).
+					const srcArray = !isNullish(src) && isKit(spelledType(this.typeOf(src).replace(/[?!]$/, '')), 'JSArray') && !this.typeOf(src).endsWith('?');
+					const code = srcArray ? `JSPromise<Any?>.${method}(${this.presentCode(this.coerce(src, 'JSArray<Any?>'), 'JSArray<Any?>')})` : `JSPromise<Any?>.${method}Any(${this.coerce(src, 'Any?')})`;
 					const made = method === 'all' ? 'JSPromise<JSArray<Any?>>' : method === 'allSettled' ? 'JSPromise<JSArray<JSObject>>' : 'JSPromise<Any?>';
 					return t === made ? code : method === 'all' ? this.untypedAll(src, t) : this.convert(code, made, t);
 				}
@@ -296,7 +297,10 @@ export const staticCallsMethods = {
 	untypedAll(this: Translator, src: ts.Expression, result: string): string {
 		const to = result.replace(/[?!]$/, '').slice(10, -1);
 		const value = to === 'JSArray<Any?>' ? 'JSArray<Any?>(__v)' : this.fromAny('(JSArray<Any?>(__v) as Any?)', to);
-		return `JSPromise<Any?>.all(${this.presentCode(this.coerce(src, 'JSArray<Any?>'), 'JSArray<Any?>')}, as: { (__v: [Any?]) -> ${to} in ${value} })`;
+		const srcArray = !isNullish(src) && isKit(spelledType(this.typeOf(src).replace(/[?!]$/, '')), 'JSArray') && !this.typeOf(src).endsWith('?');
+		return srcArray
+			? `JSPromise<Any?>.all(${this.presentCode(this.coerce(src, 'JSArray<Any?>'), 'JSArray<Any?>')}, as: { (__v: [Any?]) -> ${to} in ${value} })`
+			: `JSPromise<Any?>.allAny(${this.coerce(src, 'Any?')}, as: { (__v: [Any?]) -> ${to} in ${value} })`;
 	},
 
 	/** `Promise.all([a, b])` and friends over a literal list, which TypeScript types as a tuple. */
