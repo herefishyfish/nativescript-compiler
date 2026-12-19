@@ -1,8 +1,8 @@
 # @nstudio/nativescript-compiler
 
-Official nStudio NativeScript CLI plugin (`ns compile`) and framework adapters that compile NativeScript apps (TypeScript, `@nativescript/core`, framework templates, and plugins) directly to native **Swift** (iOS) and **Kotlin** (Android) — with **no JavaScript runtime** in the release binary.
+NativeScript CLI plugin (`ns compile`) and framework adapters that compile NativeScript apps (TypeScript, `@nativescript/core`, framework templates, and plugins) directly to native **Swift** (iOS) and **Kotlin** (Android) — with **no JavaScript runtime** in the release binary.
 
-[Why NativeScript](#why-nativescript-makes-this-possible) · [Packages](#packages) · [Quick Start](#quick-start-end-users) · [Examples](#examples) · [Crash Traces](#crash-traces) · [Verification](#verification-ns-compile-verify) · [Speed & Footprint](#speed-and-footprint-compiled-vs-js-v8-release) · [Correctness & test262](#correctness-node-parity--ecma-262-test262-coverage) · [Local Development](#local-development) · [Generating Kits](#generating-swift--kotlin-kits-from-nativescriptcore)
+[Why NativeScript](#why-nativescript-makes-this-possible) · [Packages](#packages) · [Quick Start](#quick-start-end-users) · [Examples](#examples) · [Crash Traces](#crash-traces) · [Verification](#verification-ns-compile-verify) · [Speed & Footprint](#speed-and-footprint-compiled-vs-js-v8-release) · [Correctness & test262](#correctness-node-parity--ecma-262-test262-coverage) · [Documentation](#documentation) · [Local Development](#local-development)
 
 ---
 
@@ -45,8 +45,10 @@ See [ARCHITECTURE.md](packages/compiler/docs/ARCHITECTURE.md#related-work-and-wh
 
 ## Quick Start (End Users)
 
+**Prerequisites:** Node.js `>= 20.17.0`, NativeScript CLI `>= 9.2.0` (`npm install -g nativescript@next`), Xcode 26+ (iOS), and JDK 17+ with Android SDK (Android).
+
 ```sh
-# 1. Install the NativeScript CLI extension (npm install -g nativescript@next, nativescript CLI >= 9.2.0 / PR #6215)
+# 1. Install the NativeScript CLI extension
 ns extension install @nstudio/nativescript-compiler        # or @nstudio/nativescript-compiler@alpha
 
 # 2. Pin @nativescript/core in your project to the exact version the compiler's kits were built from
@@ -54,7 +56,7 @@ ns extension install @nstudio/nativescript-compiler        # or @nstudio/natives
 npm install --save-exact @nativescript/core@$(npm view @nstudio/nativescript-compiler 'peerDependencies.@nativescript/core')
 
 # 3. (Framework apps only) Install the matching adapter at the same version/tag as the compiler
-npm install --save-dev @nstudio/nativescript-compiler-angular
+npm install --save-dev @nstudio/nativescript-compiler-angular   # or -vue, -svelte, -react, -solid, -octane, -effect-ui
 
 # 4. Check environment, kits, core version parity, and plugins
 ns compile doctor
@@ -241,15 +243,15 @@ Every case runs under Node.js and as a compiled native binary (Swift on macOS, K
 | **wtfjs edge cases (61 applicable)** | **54 / 54 runnable match Node** *(0 failures, 7 refused)* | **54 / 54 runnable match Node** *(0 failures, 7 refused)* |
 | **Real-world library corpus (6 suites)** | **6 / 6 pass** *(reactive streams, schema, store, binary, AST, Intl)* | **6 / 6 pass** *(same)* |
 | **Worker & runtime concurrency** | **36 / 36 worker checks pass** | **40 / 40 worker checks pass** |
-| **Shared-front decision parity** | **11,788,010** decisions across 48 cases — **0** answered differently *(PR CI gated)* | *(same)* |
-| **Architecture & layering gates** | **341** modules, **0** cycles · **179 / 179** semantics tests · **85 / 85** expression-parser checks | *(same)* |
+| **Shared-front decision parity** | **11,255,848** decisions across 48 cases — **0** answered differently *(PR CI gated)* | *(same)* |
+| **Architecture & layering gates** | **343** modules, **0** cycles · **179 / 179** semantics tests · **85 / 85** expression-parser checks | *(same)* |
 | **Verification mutation self-test** | **22 / 22** planted compiler, behavioral, layout, evidence & provenance defects detected (`ns compile verify selftest`) | *(same)* |
 
 *(2 of Swift's 4 remaining known failures are inherent UTF-16 lone-surrogate limits of Swift `String`; full details in [tests/README.md](packages/compiler/tests/README.md#the-suite-today) and [WTFJS.md](packages/compiler/tests/diff/WTFJS.md).)*
 
 ### 2. ECMA-262 `tc39/test262` Native Conformance
 
-`test262` is untyped JavaScript mechanically adapted to TypeScript modules (`18,817` selected tests, `3,657` rejected by TypeScript's own type checker and `~2,900–3,050` intentionally refused for out-of-scope constructs like `eval`, `Proxy`, `Reflect`, and `with`). Across accepted tests, **6,397 Swift (84.6% accepted)** and **6,654 Kotlin (86.5% accepted)** official ECMAScript conformance tests pass natively with no JavaScript engine (**0 crashes or timeouts** across both backends) — with standout accepted pass rates across core built-ins:
+`test262` is untyped JavaScript mechanically adapted to TypeScript modules (`18,817` selected tests, `3,657` rejected by TypeScript's own type checker and `~2,930–3,070` intentionally refused for out-of-scope constructs like `eval`, `Proxy`, `Reflect`, and `with`). Across accepted tests, **6,455 Swift (85.3% accepted)** and **6,681 Kotlin (86.8% accepted)** official ECMAScript conformance tests pass natively with no JavaScript engine (**0 crashes or timeouts** across both backends) — with standout accepted pass rates across core built-ins:
 
 | test262 Area | Swift Accepted Pass Rate | Kotlin Accepted Pass Rate | Notes |
 | --- | ---: | ---: | --- |
@@ -258,20 +260,33 @@ Every case runs under Node.js and as a compiled native binary (Swift on macOS, K
 | **Destructuring** | **95.6%** *(197 pass)* | **95.4%** *(208 pass)* | — |
 | **JSON** | **92.4%** *(73 pass)* | **95.0%** *(76 pass)* | 0 compile errors on both |
 | **Set** | **93.4%** *(57 pass)* | **93.4%** *(57 pass)* | 0 wrong outputs on Kotlin |
+| **BigInt** | **93.3%** *(28 pass)* | **93.3%** *(28 pass)* | 0 wrong outputs on both |
 | **RegExp** | **93.5%** *(244 pass)* | **92.2%** *(247 pass)* | — |
 | **Array** | **91.6%** *(1,168 pass)* | **91.5%** *(1,194 pass)* | — |
-| **String** | **89.9%** *(303 pass)* | **90.9%** *(308 pass)* | — |
+| **String** | **90.2%** *(304 pass)* | **91.2%** *(309 pass)* | — |
 | **Exceptions** | **90.5%** *(133 pass)* | **90.3%** *(139 pass)* | — |
-| **Number** | **86.5%** *(154 pass)* | **92.4%** *(158 pass)* | 0 compile errors on Kotlin |
+| **Global functions** | **89.1%** *(229 pass)* | **94.9%** *(244 pass)* | — |
+| **Number** | **88.2%** *(157 pass)* | **92.4%** *(158 pass)* | 0 compile errors on both |
 | **Map** | **87.2%** *(41 pass)* | **89.4%** *(42 pass)* | — |
-| **Async functions** | **87.3%** *(1,124 pass)* | **89.4%** *(1,168 pass)* | — |
+| **Async functions** | **88.0%** *(1,132 pass)* | **89.4%** *(1,168 pass)* | — |
 | **Object** | **86.1%** *(322 pass)* | **86.9%** *(326 pass)* | — |
-| **Typed arrays & buffers** | **81.6%** *(890 pass)* | **83.8%** *(905 pass)* | — |
-| **Iterators & generators** | **81.8%** *(584 pass)* | **85.2%** *(628 pass)* | — |
-| **Global functions** | **83.7%** *(215 pass)* | **94.9%** *(244 pass)* | — |
+| **Typed arrays & buffers** | **81.9%** *(894 pass)* | **84.2%** *(909 pass)* | — |
+| **Iterators & generators** | **82.4%** *(588 pass)* | **85.2%** *(628 pass)* | — |
 | **Weak references** | **89.4%** *(42 pass)* | **89.4%** *(42 pass)* | 0 wrong outputs on both |
 
 See the full per-area report and reproduction instructions in [packages/compiler/tests/test262/README.md](packages/compiler/tests/test262/README.md#results).
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [CLI.md](packages/compiler/docs/CLI.md) | `ns compile` commands, `nativescript.config.ts` options, and environment variables |
+| [LIMITS.md](packages/compiler/docs/LIMITS.md) | Refusal catalog (limits, intentional exclusions, gaps) and Swift/Kotlin platform differences |
+| [PACKAGE-TYPES.md](packages/compiler/docs/PACKAGE-TYPES.md) | How npm packages, native plugins, patches, and binding packages compile |
+| [ARCHITECTURE.md](packages/compiler/docs/ARCHITECTURE.md) | Shared semantic front, Swift/Kotlin backends, and comparison with related AOT compilers |
+| [KIT.md](packages/compiler/docs/KIT.md) | `NativeScriptKit` runtime & compiled `@nativescript/core` kit structure |
+| [REFERENCE.md](packages/compiler/docs/REFERENCE.md) | Source lines, stack traces, and low-level compiler details |
+| [RELEASING.md](docs/RELEASING.md) | Release workflow, kit snapshots, and local E2E verification |
 
 ## Local Development
 
