@@ -235,10 +235,32 @@ fun <T : Any> jsCastReadingFields(value: Any?, type: Class<T>): T? {
     return jsCast(value, type)
 }
 
+/** A class's public no-argument constructor and writable public instance fields, found once; null where it has no such constructor. */
+private class JSFieldsOf(val make: java.lang.reflect.Constructor<*>, val fields: Array<java.lang.reflect.Field>)
+private val jsFieldsOf = java.util.concurrent.ConcurrentHashMap<Class<*>, JSFound>()
+
+private class JSFieldsLast(val type: Class<*>, val of: JSFieldsOf?)
+/** The class read last: a map keyed by a Class hashes it, which on ART takes its monitor's slow path. */
+@Volatile private var jsFieldsLast: JSFieldsLast? = null
+
+private fun jsFieldsOf(type: Class<*>): JSFieldsOf? {
+    jsFieldsLast?.let { if (it.type === type) return it.of }
+    return jsFieldsFound(type).also { jsFieldsLast = JSFieldsLast(type, it) }
+}
+
+private fun jsFieldsFound(type: Class<*>): JSFieldsOf? = jsFieldsOf.getOrPut(type) {
+    JSFound(try {
+        // Accessible up front: ART otherwise walks the stack for the caller's access on every construction and write.
+        val make = type.getConstructor().also { it.isAccessible = true }
+        JSFieldsOf(make, type.fields.filter { !Modifier.isStatic(it.modifiers) && !Modifier.isFinal(it.modifiers) }.onEach { it.isAccessible = true }.toTypedArray())
+    } catch (_: ReflectiveOperationException) { null } catch (_: SecurityException) { null })
+}.value as JSFieldsOf?
+
 private fun <T : Any> jsInstanceOfFields(source: JSObject, type: Class<T>): T? {
-    val made = try { type.getConstructor().newInstance() } catch (_: ReflectiveOperationException) { return null }
-    for (f in type.fields) {
-        if (Modifier.isStatic(f.modifiers) || Modifier.isFinal(f.modifiers)) continue
+    val of = jsFieldsOf(type) ?: return null
+    @Suppress("UNCHECKED_CAST")
+    val made = try { of.make.newInstance() as T } catch (_: ReflectiveOperationException) { return null }
+    for (f in of.fields) {
         val v = jsBox(jsGet(source, f.name)) ?: continue
         when (f.type) {
             Int::class.javaPrimitiveType -> f.setInt(made, jsToInt32(jsToNumber(v)))

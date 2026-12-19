@@ -327,7 +327,8 @@ export function createProgram(roots: string[], virtual: Map<string, string>, pla
 			if (!/\.(tsx?|m?js)$/.test(name) || name.endsWith('.d.ts') || !existsSync(name)) return readLib(name, version, onError);
 			const raw = desugarDefaultExport(expandImportMetaGlob(readFileSync(name, 'utf8'), name, appRoot), name);
 			if (/\.m?js$/.test(name)) {
-				return ts.createSourceFile(name, preparePluginJs(raw, name, plugins), version, true, ts.ScriptKind.JS);
+				// Folded for the platform as TypeScript sources are: a package's `__WINDOWS__ || __LINUX__` branches are not this build's.
+				return ts.createSourceFile(name, preparePluginJs(foldPlatform(raw, name, platform, modules, build.defines), name, plugins), version, true, ts.ScriptKind.JS);
 			}
 			const adapterTransformed = rules.transformSource ? rules.transformSource(raw, name) : raw;
 			const lowered = desugarClassMixins(desugarConstructorFactories(declaredExports(name, adapterTransformed), name), name);
@@ -450,7 +451,9 @@ export function createProgram(roots: string[], virtual: Map<string, string>, pla
 				// A type-only import is TypeScript's, which reads `x.d.ts` beside the platforms' files; only the bundler picks `x.ios.ts`.
 				const own = containingNorm === `${stem}.${platform}.ts` || (typeOnly && existsSync(stem + '.d.ts'));
 				const direct = /\.(tsx?|d\.ts)$/.test(base) ? [base] : [];
-				const jsFallback = pluginFiles.has(containingNorm) ? [...(/\.m?js$/.test(base) ? [base] : []), stem + '.js', stem + '.mjs', stem + '/index.js', stem + '/index.mjs'] : [];
+				// A plugin's JavaScript resolves `./x` as the bundler does: the platform's file first (`x.android.js`, `x/index.android.js`), so a
+				// class it extends from a sibling module (`class BlockElement extends Scroll`) is the compiled one, not `x/index.d.ts`'s.
+				const jsFallback = pluginFiles.has(containingNorm) ? [...(/\.m?js$/.test(base) ? [base] : []), `${stem}.${platform}.js`, stem + '.js', stem + '.mjs', `${stem}/index.${platform}.js`, stem + '/index.js', stem + '/index.mjs'] : [];
 				for (const candidate of own ? [...direct, stem + '.d.ts', stem + '.ts'] : [...direct, `${stem}.${platform}.ts`, stem + '.ts', stem + '.tsx', `${stem}/index.${platform}.ts`, stem + '/index.ts', ...jsFallback]) {
 					if (files.has(candidate) || existsSync(candidate)) {
 						if (candidate.endsWith('.d.ts')) return { resolvedModule: { resolvedFileName: candidate, extension: ts.Extension.Dts } };

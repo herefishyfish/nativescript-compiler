@@ -408,7 +408,7 @@ export const expressionsMethods = {
 		if (ts.isDeleteExpression(e)) {
 			const target = e.expression;
 			if (ts.isElementAccessExpression(target) && isKit(spelledType(this.typeOf(target.expression)), 'JSRecord')) return `${this.expr(target.expression)}.delete(${this.str(target.argumentExpression)})`;
-			if (ts.isElementAccessExpression(target) && (this.isAny(target.expression) || this.isObjectRef(target.expression))) return `${RT.jsDelete}(${this.expr(target.expression)}, ${this.propertyKey(target.argumentExpression)})`;
+			if (ts.isElementAccessExpression(target) && (this.isAny(target.expression) || this.isObjectRef(target.expression))) return this.keyed('delete', this.expr(target.expression), target.argumentExpression);
 			if (ts.isPropertyAccessExpression(target) && this.isAny(target.expression)) return `${RT.jsDelete}(${this.expr(target.expression)}, ${kotlinString(target.name.text)})`;
 			if (ts.isPropertyAccessExpression(target) && isKit(spelledType(this.typeOf(target.expression)), 'JSRecord')) return `${this.expr(target.expression)}.delete(${kotlinString(target.name.text)})`;
 			if (ts.isPropertyAccessExpression(target) && this.typeOf(target.expression) === 'JSObject') return `${this.expr(target.expression)}.delete(${kotlinString(target.name.text)})`;

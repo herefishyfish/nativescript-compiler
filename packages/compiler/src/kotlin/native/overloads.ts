@@ -1,10 +1,10 @@
 // Which Java overload a call takes, chosen by its arguments' TypeScript types.
 import ts from 'typescript';
-import { ACC_INTERFACE, ACC_VARARGS, javaTypeName, signatureTypes, type JavaMember } from './classfiles.ts';
+import { ACC_INTERFACE, ACC_PROTECTED, ACC_VARARGS, javaTypeName, signatureTypes, type JavaMember } from './classfiles.ts';
 import type { AndroidNativeAPI } from './api.ts';
 import { BOXED_NUMBERS, FRACTION_RANK, NATIVE_BUFFER_TYPES, NUMBER_RANK, NUMERIC, atom, extensionClasses, numericLiteral, type Callable, type Kind } from './bridging.ts';
 import { argumentSlot, place } from '../../semantics/placement.ts';
-import { cast, RT } from '../syntax.ts';
+import { cast, ident, kotlinString, RT } from '../syntax.ts';
 import { rethrowUnlessRefused } from '../../semantics/refusals.ts';
 import { isKit, isUntyped, spelledType } from '../../semantics/types.ts';
 import { Integrality } from './integral.ts';
@@ -200,6 +200,83 @@ export const nativeOverloadsMethods = {
 		const specific = top.filter((a) => top.every((b) => a === b || this.moreSpecific(a, b)));
 		if (specific.length === 1) return specific[0];
 		throw this.t.error(node, `${what} (ambiguous between ${top.map((c) => this.display(owner, name, c)).join(' and ')}; cast the argument to pick one)`, 'native');
+	},
+
+	/**
+	 * A Java instance call its untyped (`any`, `x as never`) arguments leave between overloads, chosen at run time by a test of each
+	 * argument's value instead of through reflection: `nativeView.addView(child.nativeViewProtected, index as never)` takes
+	 * `addView(View, int)` for a number and `addView(View, LayoutParams)` for params, each a direct Kotlin call. Only where every
+	 * two overloads differ at an untyped argument no one value can be both of (a number and a class that is not one, two unrelated
+	 * classes), so the test picks what NativeScript's runtime picks; any other value (null, a value no overload takes) still takes
+	 * the reflective call. Null where no such test tells the overloads apart.
+	 */
+	overloadSwitch(this: AndroidNativeAPI, e: ts.CallExpression, receiver: string, candidates: Callable[], owner: string, name: string): string | null {
+		const args = [...e.arguments];
+		if (args.some(ts.isSpreadElement) || ts.isOptionalChain(e)) return null;
+		const raw = (a: ts.Expression): ts.Expression => (ts.isAsExpression(a) && a.type.kind === ts.SyntaxKind.NeverKeyword && !this.isBuffer(a) ? a.expression : a);
+		const kinds = args.map((a) => this.kind(a));
+		if (!kinds.some((k) => k.kind === 'any')) return null;
+		if (kinds.some((k) => k.kind !== 'any' && k.kind !== 'number' && k.kind !== 'string' && k.kind !== 'boolean' && k.kind !== 'object')) return null;
+		const fits = candidates.filter((c) => c.params.length === args.length && c.fixed === undefined && kinds.every((k, i) => k.kind === 'any' || this.score(k, c.params[i]) !== null));
+		if (fits.length < 2 || fits.length > 4) return null;
+		// Overloads Kotlin cannot name the same way (a protected, varargs or mapped member, a generic owner, a Kotlin property): left reflective.
+		for (const c of fits) {
+			const cls = this.classpath.get(c.m.owner);
+			if (!cls || c.m.access & (ACC_PROTECTED | ACC_VARARGS) || this.typeParamCount(cls) || c.m.signature?.startsWith('<') || this.kotlinProperty(c) || this.mapped([owner], name, c.m.descriptor)) return null;
+			// A typed number goes only where a Java number or Object goes (not a box class Kotlin would not convert it to).
+			if (kinds.some((k, i) => k.kind === 'number' && !'BSIJFD'.includes(c.params[i]) && c.params[i] !== 'Ljava/lang/Object;')) return null;
+			if (c.params.some((p) => p === 'C' || p.startsWith('[') || (p.startsWith('L') && (!this.classpath.get(p.slice(1, -1)) || this.typeParamCount(this.classpath.get(p.slice(1, -1))))))) return null;
+		}
+		const NUM = 'BSIJFD';
+		const isInterface = (cls: string) => !!((this.classpath.get(cls)?.access ?? ACC_INTERFACE) & ACC_INTERFACE);
+		const valueClass = (p: string): string | null => (NUM.includes(p) && p.length === 1 ? 'java/lang/Double' : p === 'Z' ? 'java/lang/Boolean' : null);
+		// No one value passes both tests: the slots' classes are unrelated (interfaces aside, which one object may both implement).
+		const disjoint = (p: string, q: string): boolean => {
+			if (p === q) return false;
+			const pv = valueClass(p), qv = valueClass(q);
+			if (pv && qv) return pv !== qv;
+			const pc = pv ?? p.slice(1, -1), qc = qv ?? q.slice(1, -1);
+			if (!this.classpath.get(pc) || !this.classpath.get(qc)) return false;
+			if (pv) return this.classpath.distance(pv, qc) === null && this.classpath.distance('java/lang/Number', qc) === null && this.classpath.distance('java/lang/Integer', qc) === null;
+			if (qv) return this.classpath.distance(qv, pc) === null && this.classpath.distance('java/lang/Number', pc) === null && this.classpath.distance('java/lang/Integer', pc) === null;
+			if (isInterface(pc) || isInterface(qc)) return false;
+			return this.classpath.distance(pc, qc) === null && this.classpath.distance(qc, pc) === null;
+		};
+		for (let i = 0; i < fits.length; i++) for (let j = i + 1; j < fits.length; j++) if (!kinds.some((k, at) => k.kind === 'any' && disjoint(fits[i].params[at], fits[j].params[at]))) return null;
+		// Each argument once, in order, into a temporary; the receiver first.
+		const recv = this.t.fresh('__jr');
+		const temps = args.map(() => this.t.fresh('__ja'));
+		const lets = [`val ${recv}: Any? = ${receiver}`, ...args.map((a, i) => {
+			const k = kinds[i];
+			const value = raw(a);
+			const code = k.kind === 'number' ? this.t.toNumber(value) : k.kind === 'any' ? this.t.coerce(value, 'Any?') : this.t.expr(value);
+			return `val ${temps[i]} = ${code}`;
+		})];
+		const numberAs = (v: string, p: string) => ({ B: `${v}.toInt().toByte()`, S: `${v}.toInt().toShort()`, I: `${v}.toInt()`, J: `${v}.toLong()`, F: `${v}.toFloat()`, D: `${v}.toDouble()` })[p]!;
+		const branches = fits.map((c) => {
+			const ownerKt = this.kotlinTypeName(c.m.owner);
+			const tests = [`${recv} is ${ownerKt}`];
+			const passed = c.params.map((p, i) => {
+				const v = temps[i];
+				const ref = p.startsWith('L') ? this.kotlinTypeName(p.slice(1, -1)) : '';
+				if (kinds[i].kind === 'any') {
+					if (NUM.includes(p)) {
+						tests.push(`${v} is Number`);
+						return numberAs(v, p);
+					}
+					tests.push(`${v} is ${p === 'Z' ? 'Boolean' : ref}`);
+					return v;
+				}
+				if (kinds[i].kind === 'number' && NUM.includes(p)) return numberAs(v, p);
+				return ref && kinds[i].kind === 'object' ? `(${v} as ${ref})` : v;
+			});
+			// The tests smart-cast each temporary for its branch.
+			const call = `${recv}.${ident(name)}(${passed.join(', ')})`;
+			const result = c.ret === 'V' ? `{ ${call}; null }` : `fromJavaValue(${call})${c.m.owner.startsWith('org/nativescript/kit/') ? '' : ' ?: JSNull'}`;
+			return `if (${tests.join(' && ')}) ${result}`;
+		});
+		const fallback = `${RT.jsCallMethod}(${[recv, kotlinString(name), ...temps].join(', ')})`;
+		return `kotlin.run { ${lets.join('; ')}; ${branches.join(' else ')} else ${fallback} }`;
 	},
 
 	moreSpecific(this: AndroidNativeAPI, a: Callable, b: Callable): boolean {

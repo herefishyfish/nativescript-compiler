@@ -108,7 +108,7 @@ export const literalsMethods = {
 		for (const x of e.elements) {
 			if (ts.isSpreadElement(x)) {
 				if (run.length) {
-					parts.push(`listOf<${el}>(${run.join(', ')})`);
+					parts.push(`arrayListOf<${el}>(${run.join(', ')})`);
 					run = [];
 				}
 				const iter = this.iterable(x.expression);
@@ -120,7 +120,7 @@ export const literalsMethods = {
 			} else if (ts.isOmittedExpression(x)) throw this.error(x, 'an array hole', 'array-hole');
 			else run.push(place(this.placement, x, this.elementSlot(e, el)(x)));
 		}
-		if (run.length) parts.push(`listOf<${el}>(${run.join(', ')})`);
+		if (run.length) parts.push(`arrayListOf<${el}>(${run.join(', ')})`);
 		return `${t}(${parts.join(' + ')})`;
 	},
 
@@ -178,6 +178,10 @@ export const literalsMethods = {
 			return this.construction(entries.length ? `${name}(listOf(${entries.join(', ')}))` : `${name}()`, name);
 		}
 		// Library mode and generated kit: core's own EventData, holding what the literal adds beyond its fields (only when it carries `eventName` or a spread, not an unrelated `{ value }` payload).
+		if (name === 'EventData' && (this.library || this.generatedKit)) {
+			const direct = this.eventDataDirect(e);
+			if (direct) return direct;
+		}
 		if (name === 'EventData' && (this.library || this.generatedKit) && e.properties.some((p) => ts.isSpreadAssignment(p) || (!!p.name && (literalKey(p.name, this.checker) ?? p.name.getText()) === 'eventName'))) return `EventData.fromJS(${this.dynamicObject(e)})`;
 		if (isUntyped(spelledType(name)) || name === 'Any' || name === 'Nothing' || name === 'JSObject' || name === 'EventData') return this.dynamicObject(e);
 		if (isTypeParameterType(type, this.checker)) return this.fromAnyCode(this.dynamicObject(e), name);
@@ -630,6 +634,28 @@ export const literalsMethods = {
 		};
 		const nulls = notesNulls(from) && notesNulls(to) ? '.also { it.jsNulls = __s.jsNulls?.toMutableSet() }' : '';
 		return `((${code})${nullableSource ? '?' : ''}.let { __s -> ${to}(${fields})${nulls} }${unwrap})`;
+	},
+
+	/**
+	 * `{ eventName, object }` (core's `notify({ eventName: …, object: this })`), made as the EventData it is rather than an
+	 * object read back into one: only those keys, in that order, and an `object` that is never undefined or null, so the
+	 * EventData holds no key the literal lacks. Anything else goes through `EventData.fromJS`.
+	 */
+	eventDataDirect(this: Translator, e: ts.ObjectLiteralExpression): string | undefined {
+		const props = e.properties;
+		if (props.length < 1 || props.length > 2) return undefined;
+		const keyOf = (p: ts.ObjectLiteralElementLike) =>
+			ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name) ? (literalKey(p.name, this.checker) ?? p.name.getText()) : ts.isShorthandPropertyAssignment(p) ? p.name.text : undefined;
+		if (keyOf(props[0]) !== 'eventName' || (props.length === 2 && keyOf(props[1]) !== 'object')) return undefined;
+		const valueOf = (p: ts.ObjectLiteralElementLike) => (ts.isPropertyAssignment(p) ? this.stored(p.initializer, p, 'Any?') : this.coerce((p as ts.ShorthandPropertyAssignment).name, 'Any?'));
+		const event = `${RT.jsConvertedString}(${valueOf(props[0])}, "eventName")`;
+		if (props.length === 1) return `EventData(${event})`;
+		const objectNode = ts.isPropertyAssignment(props[1]) ? props[1].initializer : (props[1] as ts.ShorthandPropertyAssignment).name;
+		const t = this.checker.getTypeAtLocation(objectNode);
+		if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) return undefined;
+		if (t.isUnion() && t.types.some((u) => u.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Any | ts.TypeFlags.Unknown))) return undefined;
+		if (!(objectNode.kind === ts.SyntaxKind.ThisKeyword || t.getSymbol()?.declarations?.some(ts.isClassDeclaration))) return undefined;
+		return `EventData(${event}, (${valueOf(props[1])} as? Observable))`;
 	},
 
 	dynamicObject(this: Translator, e: ts.ObjectLiteralExpression): string {

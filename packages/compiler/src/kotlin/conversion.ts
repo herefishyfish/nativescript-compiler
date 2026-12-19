@@ -77,7 +77,7 @@ export const conversionMethods = {
 		if (symbolic) {
 			lines.push('    private var jsExtra: Any? = null');
 			lines.push('    companion object {');
-			lines.push(`        fun fromJS(o: Any?): ${name} = ${name}(${[...[...fields, ...allFields.filter((f) => f.symbol)].map((f) => `${ident(memberOf(f))} = ${field(f, 'o', view || loose(f))}`), 'jsOrder = (o as? JSDynamic)?.jsKeys'].join(', ')}).also { it.jsExtra = if (o is JSDynamic || o is JSFunction || o is Function<*> || o is Class<*>) o else null }`);
+			lines.push(`        fun fromJS(o: Any?): ${name} = if (o is ${name}) o else ${name}(${[...[...fields, ...allFields.filter((f) => f.symbol)].map((f) => `${ident(memberOf(f))} = ${field(f, 'o', view || loose(f))}`), 'jsOrder = (o as? JSDynamic)?.jsKeys'].join(', ')}).also { it.jsExtra = if (o is JSDynamic || o is JSFunction || o is Function<*> || o is Class<*>) o else null }`);
 			if (this.viewed.has(name)) lines.push(`        fun jsView(o: Any?): ${name} = fromJS(o)`);
 			lines.push('    }');
 			const symMembers = this.dynamicMembers(shapePlanOfShape([], true), { fields, className, symbols });
@@ -88,7 +88,7 @@ export const conversionMethods = {
 			lines.push(...symMembers, '}');
 			return lines.join('\n');
 		}
-		const declared = `listOf(${fields.map((f) => kotlinString(f.name)).join(', ')})`;
+		const declared = `arrayListOf(${fields.map((f) => kotlinString(f.name)).join(', ')})`;
 		if (tracked.size) {
 			lines.push('    private var jsOrder: List<String>? = jsOrder');
 			for (const f of fields) {
@@ -106,7 +106,7 @@ export const conversionMethods = {
 		// Kotlin's null is undefined: the optional fields holding JavaScript's null are noted by key.
 		if (optional.length) lines.push('    var jsNulls: MutableSet<String>? = null');
 		lines.push('    companion object {');
-		lines.push(`        fun fromJS(o: Any?): ${name} = ${name}(${[...[...fields, ...allFields.filter((f) => f.key)].map((f) => `${ident(memberOf(f))} = ${field(f, 'o', view || loose(f))}`), 'jsOrder = (o as? JSDynamic)?.jsKeys'].join(', ')}).also { it.jsExtra = if (o is JSDynamic || o is JSFunction || o is Function<*> || o is Class<*>) o else null${through.size ? '; it.jsSourced = it.jsExtra != null' : ''}${optional.length ? `; it.jsNulls = ${RT.jsNullKeys}(o, listOf(${optional.map((f) => kotlinString(f.name)).join(', ')})); it.jsUnset = ${RT.jsUnsetKeys}(o, listOf(${optional.map((f) => kotlinString(f.name)).join(', ')}))` : ''} }`);
+		lines.push(`        fun fromJS(o: Any?): ${name} = if (o is ${name}) o else ${name}(${[...[...fields, ...allFields.filter((f) => f.key)].map((f) => `${ident(memberOf(f))} = ${field(f, 'o', view || loose(f))}`), 'jsOrder = (o as? JSDynamic)?.jsKeys'].join(', ')}).also { it.jsExtra = if (o is JSDynamic || o is JSFunction || o is Function<*> || o is Class<*>) o else null${through.size ? '; it.jsSourced = it.jsExtra != null' : ''}${optional.length ? `; it.jsNulls = ${RT.jsNullKeys}(o, listOf(${optional.map((f) => kotlinString(f.name)).join(', ')})); it.jsUnset = ${RT.jsUnsetKeys}(o, listOf(${optional.map((f) => kotlinString(f.name)).join(', ')}))` : ''} }`);
 		if (view) lines.push(`        fun jsView(o: Any?): ${name} { val root = ${RT.jsViewRootOf}(o) ?: return fromJS(o); return ${RT.jsViewOf}(root, ${name}::class.java) { r -> ${name}().also { it.jsRoot = r } } }`);
 		else if (this.viewed.has(name)) lines.push(`        fun jsView(o: Any?): ${name} = fromJS(o)`);
 		lines.push('    }');
@@ -408,6 +408,8 @@ export const conversionMethods = {
 			return `${line.slice(0, at + 4)}if (${present}) ${line.slice(at + 4)} else null`;
 		};
 		const ownNames = new Set([...this.instanceKeys()].map((d) => d.name.getText()));
+		// What `jsInvoke` calls for a method (`obj[key](…)`): the method on this object, with no function made to hold it.
+		const invokeCalls = new Map<object, string>();
 		// A method read by name is a script function calling it with the arguments it is given.
 		const method = (m: { name: string; key?: string; params: string[]; rest?: boolean; readsArguments?: boolean; defaults?: (string | undefined)[]; unread?: boolean[]; ret: string }) => {
 			const args = m.readsArguments
@@ -423,6 +425,7 @@ export const conversionMethods = {
 					});
 			// An app class's method sees the object it is called on as `this` when that is one of the class's (`obj[k].call(other)`).
 			const call = `${receiver && !m.key ? `${RT.jsMethodReceiver}(__s, this, ${receiver}::class.java)` : 'this'}.${this.methodIdent(m.name)}(${args.join(', ')})`;
+			invokeCalls.set(m, `this.${this.methodIdent(m.name)}(${args.join(', ')})`);
 			const fn =
 				receiver && !m.key
 					? !m.readsArguments && !m.rest && m.params.length === 0
@@ -486,11 +489,31 @@ export const conversionMethods = {
 		];
 		const superHasSymbol = inherits ? (superclass ? `super<${superclass}>.jsHasDeclaredSymbol(key)` : 'super.jsHasDeclaredSymbol(key)') : extra ? `(jsExtra?.let { ${RT.jsHasKey}(it, key) } == true)` : 'false';
 		const { lines: getLines, hasSymbolLine } = this.byNameGet(getEntries, inherits ? 'super.jsGet(key)' : fallbackGet, keyIndex, superHasSymbol, extra);
+		// `obj[key](…)` of a method this class declares, called directly; a key it holds otherwise (a field, an accessor, a
+		// method an instance may own) is no method of its, so a superclass's of that name is not called in its place.
+		// A value, not a function: the runtime's sentinel for a key that names no method of the class.
+		const noMethod = 'jsNoMethod';
+		const invokeEntries = [
+			...fields.map((f) => ({ name: f.name, line: `        ${kotlinString(f.name)} -> ${noMethod}` })),
+			...accessors.filter((a) => a.readable || a.defined).map((a) => ({ name: accessorKey(a.name), line: `        ${kotlinString(accessorKey(a.name))} -> ${noMethod}` })),
+			...symbols.map((f) => ({ key: f.key, fixed: !!f.fixed, either: !!f.either, maybeUndefined: !!f.maybeUndefined, line: `        ${f.key} -> ${noMethod}` })),
+			...methods
+				.filter((m) => !fields.some((f) => f.name === m.name))
+				.map((m) => {
+					const c = invokeCalls.get(m);
+					const body = !c || (!m.key && ownNames.has(m.name)) ? noMethod : m.ret === 'Unit' ? `{ ${c}; null }` : c;
+					return m.key ? { key: m.key, fixed: !!m.fixed, either: !!m.either, maybeUndefined: !!m.maybeUndefined, line: `        ${m.key} -> ${body}` } : { name: m.name, line: `        ${kotlinString(m.name)} -> ${body}` };
+				}),
+		];
+		const invokeLines = methods.length
+			? this.byNameGet(invokeEntries, inherits ? 'super.jsInvoke(key, __a)' : noMethod, keyIndex, 'false', false, { head: '    override fun jsInvoke(key: String, __a: Array<out Any?>): Any? = ', indexName: 'JSInvokeKeys' }).lines
+			: [];
 		return [
 			...keyLines,
 			...symbolCollectLines,
 			`    override val jsClassName: String? get() = ${className ? kotlinString(className) : 'null'}`,
 			...getLines,
+			...invokeLines,
 			`    override fun jsSet(key: String, value: Any?) {`,
 			'        when (key) {',
 			// A registered property's accessor is the prototype's, which converts what script sets (`col = "1"`): the value as it is.
@@ -537,8 +560,10 @@ export const conversionMethods = {
 		keyIndex: boolean,
 		superHasSymbol: string,
 		extra: boolean,
+		opts: { head?: string; indexName?: string } = {},
 	): { lines: string[]; hasSymbolLine: string | null } {
-		const head = '    override fun jsGet(key: String): Any? = ';
+		const head = opts.head ?? '    override fun jsGet(key: String): Any? = ';
+		const indexName = opts.indexName ?? 'JSSymbolKeys';
 		const computed = entries.flatMap((e) => ('key' in e ? [e] : []));
 		const constant = entries.flatMap((e) => ('name' in e ? [e] : []));
 		const split = computed.length > 0 && computed.every((e) => !e.either && !e.key.startsWith(`${RT.jsPropertyKey}(`)) && constant.every((e) => !e.name.startsWith('\u0000') && e.name !== 'undefined');
@@ -556,7 +581,7 @@ export const conversionMethods = {
 		const fixedEntries = computed.filter((e) => e.fixed);
 		const dynamicEntries = computed.filter((e) => !e.fixed);
 		const indexed = keyIndex && fixedEntries.length > 2;
-		const index = indexed ? [`    private object JSSymbolKeys { val index = JSKeyIndex(${fixedEntries.length}) { when (it) { ${fixedEntries.map((e, i) => `${i} -> ${e.key}`).join('; ')}; else -> "" } } }`] : [];
+		const index = indexed ? [`    private object ${indexName} { val index = JSKeyIndex(${fixedEntries.length}) { when (it) { ${fixedEntries.map((e, i) => `${i} -> ${e.key}`).join('; ')}; else -> "" } } }`] : [];
 		const branchBody = (e: { key: string; line: string }) => {
 			const at = `        ${e.key} -> `;
 			if (!e.line.startsWith(at)) throw new Error(`byNameGet: a branch not keyed by ${e.key}`);
@@ -573,7 +598,7 @@ export const conversionMethods = {
 						]
 					: [`${indent}    else -> ${fallback}`];
 				return [
-					`if (!${RT.jsIsSymbolKey}(key)${undefinedKey}) ${fallback} else when (JSSymbolKeys.index.of(key)) {`,
+					`if (!${RT.jsIsSymbolKey}(key)${undefinedKey}) ${fallback} else when (${indexName}.index.of(key)) {`,
 					...fixedEntries.map((e, i) => `${indent}    ${i} -> ${branchBody(e)}`),
 					...elseBranch,
 					`${indent}}`,

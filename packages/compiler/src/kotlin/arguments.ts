@@ -22,6 +22,9 @@ export const argumentsMethods = {
 		if (!this.library && decl && ts.isParameter(decl) && untypedRuntimeParam(decl, this.checker)) return argumentSlot(this.placement, 'Any?', decl, at);
 		if (decl && this.states.nullishHeld(decl)) return argumentSlot(this.placement, nullishType(this.type(this.checker.getTypeOfSymbolAtLocation(p, e), e)), decl, at, { nullish: true });
 		let pt = decl && this.states.nullish().held.has(decl) ? 'Any?' : this.heldElements(decl && ts.isParameter(decl) ? decl : e, this.type(this.checker.getTypeOfSymbolAtLocation(p, e), e));
+		// A parameter given other classes' instances through an unchecked assertion takes what it holds (`launderedType`).
+		const laundered = decl && ts.isParameter(decl) ? this.launderedType(decl) : null;
+		if (laundered) return argumentSlot(this.placement, laundered, decl, at);
 		const firstP = !this.library ? firstOverloadedInterfaceParam(e, decl, k, this.checker) : null;
 		if (firstP) return argumentSlot(this.placement, this.requirementParamType(firstP), firstP, at);
 		const shapeFnType = !this.library && ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) ? this.shapes.named(this.typeOf(e.expression.expression).replace(/\?$/, ''))?.fields.find((f) => f.name === (e.expression as ts.PropertyAccessExpression).name.text)?.type : undefined;
@@ -398,7 +401,8 @@ export const argumentsMethods = {
 		const d = isIdent ? this.resolve(x)?.valueDeclaration : undefined;
 		const restTupleParam = !!(d && ts.isParameter(d) && d.dotDotDotToken && /^(Pair|Triple)</.test(this.typeOf(x)));
 		const tuple = this.checker.isTupleType(st) ? ((st as ts.TypeReference).target as ts.TupleType) : null;
-		const length = tuple && !tuple.hasRestElement ? this.checker.getTypeArguments(st as ts.TypeReference).length : null;
+		// An array of no known length spread over fixed parameters (`cubicBezier(...named)`): each takes its element, undefined past the end, as JavaScript gives them.
+		const length = tuple && !tuple.hasRestElement ? this.checker.getTypeArguments(st as ts.TypeReference).length : !tuple && restAt < 0 && k < params.length ? params.length - k : null;
 		const canBind = !isIdent && this.spreadBindings !== null && length !== null && restAt < 0;
 		if (!isIdent && !canBind) return null;
 		const present = restTupleParam ? 0 : tuple ? tuple.minLength : 0;
@@ -406,7 +410,9 @@ export const argumentsMethods = {
 		const held = restTupleParam ? 'JSArray<Any?>' : this.typeOf(x);
 		const pair = /^(Pair|Triple)<(.*)>$/.exec(held),
 			array = /^JSArray<(.*)>$/.exec(held);
-		if (!pair && !array) return null;
+		// An untyped value (script's `NAMED_CURVES[curve]`) spread over fixed parameters: each reads its element by key, as JavaScript iterates it.
+		const untypedSpread = !pair && !array && isUntyped(spelledType(held)) && !tuple && restAt < 0;
+		if (!pair && !array && !untypedSpread) return null;
 		let code: string;
 		if (canBind) {
 			const tmp = this.fresh('__sp');
@@ -416,7 +422,7 @@ export const argumentsMethods = {
 			code = this.expr(x);
 		}
 		const fields = pair ? splitTopLevel(pair[2]) : [];
-		const read = (i: number): { code: string; type: string } | null => (pair ? (i < fields.length ? { code: `${code}.${['first', 'second', 'third'][i]}`, type: fields[i] } : null) : i < present ? { code: `${code}[${i}]`, type: array![1] } : { code: `${code}.element(${i}.0)`, type: optionalType(array![1]) });
+		const read = (i: number): { code: string; type: string } | null => untypedSpread ? { code: `${RT.jsGet}(${code}, \"${i}\")`, type: 'Any?' } : (pair ? (i < fields.length ? { code: `${code}.${['first', 'second', 'third'][i]}`, type: fields[i] } : null) : i < present ? { code: `${code}[${i}]`, type: array![1] } : { code: `${code}.element(${i}.0)`, type: optionalType(array![1]) });
 		const out: string[] = [];
 		for (let i = 0; k + i < (restAt >= 0 ? restAt : k + length!); i++) {
 			const s = slot(k + i);
@@ -468,7 +474,7 @@ export const argumentsMethods = {
 			if (ts.isSpreadElement(x) && ts.isArrayLiteralExpression(x.expression) && !x.expression.elements.some(ts.isSpreadElement)) run.push(...x.expression.elements.map(placed));
 			else if (ts.isSpreadElement(x)) {
 				if (run.length) {
-					parts.push(`listOf<${el}>(${run.join(', ')})`);
+					parts.push(`arrayListOf<${el}>(${run.join(', ')})`);
 					run = [];
 				}
 				const list = `(${this.iterable(x.expression)}).toList()`;
@@ -477,7 +483,7 @@ export const argumentsMethods = {
 				parts.push(/^(Pair|Triple)</.test(this.typeOf(x.expression)) || erasedSpread ? `(${list} as List<${el}>)` : list);
 			} else run.push(placed(x));
 		}
-		if (run.length) parts.push(`listOf<${el}>(${run.join(', ')})`);
+		if (run.length) parts.push(`arrayListOf<${el}>(${run.join(', ')})`);
 		return parts.length ? `${arrayType}(${parts.join(' + ')})` : `${arrayType}()`;
 	},
 };

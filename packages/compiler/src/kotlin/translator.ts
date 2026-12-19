@@ -23,6 +23,7 @@ import { observers } from '../semantics/observers.ts';
 import { isLibGlobal } from '../semantics/globals.ts';
 import { ClassExprRegistry, programBase } from '../semantics/classes.ts';
 import { mixins, type Mixins } from './install.ts';
+import { launderedSlots, type LaunderedHold } from '../semantics/laundered.ts';
 import type { KotlinConfig, ShapeField, KotlinCore, KotlinNative, ComponentInfo, KotlinLibrary } from './translator-types.ts';
 export type { ComponentInfo, KotlinNative, KotlinLibrary, KotlinCore, KotlinConfig, CallParams, DynamicMembers, ShapeField } from './translator-types.ts';
 
@@ -358,6 +359,8 @@ export class Translator implements AsyncTranslator {
 
 	/** `this` nodes that read an untyped object (a method of an object literal typed `any`). */
 	untypedThis = new Set<ts.Node>();
+	/** `this` nodes held as a class other than the checker's type (`classBoundThis`). */
+	thisTypes = new Map<ts.Node, string>();
 
 	/** Calls whose nullable result is wanted as it is (see `maybeUndefined`). */
 	rawResults = new Set<ts.Node>();
@@ -477,6 +480,34 @@ export class Translator implements AsyncTranslator {
 
 	/** Variables and parameters emitted with Kotlin type `Any?`, even where TS control flow narrows them. */
 	untypedDecls = new Set<ts.Symbol>();
+	private launderedHolds?: Map<ts.Declaration, LaunderedHold>;
+	/**
+	 * A parameter or field the program gives, through an unchecked assertion, an instance of a class its declared one is not
+	 * (`Style.fromView(this as never, …)` from a `Text`): the Kotlin type that holds what it is given, or null for any other.
+	 */
+	/** `Cls.prototype` of any class, core's included (`KeyframeAnimation.prototype`): the prototype object, not an instance. */
+	classPrototypeRef(e: ts.Expression): boolean {
+		const x = ts.skipOuterExpressions(e);
+		return ts.isPropertyAccessExpression(x) && x.name.text === 'prototype' && !!((this.resolve(x.expression)?.flags ?? 0) & ts.SymbolFlags.Class);
+	}
+	/** A member read through an untyped laundered slot (`this.view.android` of a `Text` held where `View` is declared): untyped, whatever the declared class says. */
+	launderedRead(n: ts.Node): boolean {
+		if (this.library || !(ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n))) return false;
+		const recv = ts.skipOuterExpressions(n.expression);
+		const named = ts.isPropertyAccessExpression(recv) ? recv.name : ts.isIdentifier(recv) ? recv : undefined;
+		const d = named && this.checker.getSymbolAtLocation(named)?.valueDeclaration;
+		return !!d && this.launderedType(d) === 'Any?';
+	}
+	launderedType(d: ts.Node): string | null {
+		if (this.library || !(ts.isParameter(d) || ts.isPropertyDeclaration(d) || ts.isGetAccessorDeclaration(d))) return null;
+		this.launderedHolds ??= launderedSlots(this.checker, this.sourceFiles);
+		const h = this.launderedHolds.get(d);
+		if (!h) return null;
+		if (h.kind === 'untyped') return 'Any?';
+		// As nullable as the slot declares (`view_: View | undefined`).
+		const t = this.type(this.checker.getDeclaredTypeOfSymbol(h.type.getSymbol()!), d);
+		return isNullable(this.type(this.checker.getTypeAtLocation(d.name!), d)) ? optionalType(t) : t;
+	}
 	/** Cached emitted Kotlin field types per interface name for `shapeOrInterfaceFieldType`. */
 	interfaceFieldsCache = new Map<string, ShapeField[]>();
 	/** Variables a function declared before them reads: declared first, assigned where they are declared. */

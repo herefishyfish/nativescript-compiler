@@ -105,6 +105,10 @@ export function programMethodReceiver(e: ts.CallExpression, checker: ts.TypeChec
 	if (!access) return undefined;
 	const value = unwrap(access.expression);
 	if (ts.isPropertyAccessExpression(value) && value.name.text === 'prototype') return undefined;
+	// So is a prototype held by a constant (`const proto = KeyframeAnimation.prototype; const play = proto.play`).
+	const held = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
+	const heldInit = held && ts.isVariableDeclaration(held) && held.parent.flags & ts.NodeFlags.Const && held.initializer ? unwrap(held.initializer) : undefined;
+	if (heldInit && ts.isPropertyAccessExpression(heldInit) && heldInit.name.text === 'prototype') return undefined;
 	const member = checker.getSymbolAtLocation(access.name);
 	if (!member || libDeclared(member)) return undefined;
 	const decl = member.declarations?.find((d) => ts.isMethodDeclaration(d) && !!d.body) ?? member.valueDeclaration;

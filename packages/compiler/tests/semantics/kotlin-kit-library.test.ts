@@ -379,3 +379,42 @@ test('a library-mode object literal holding functions returning leniently nullab
 	assert.match(shapesCode, /var getCurrentRect: \(\) -> android\.graphics\.Rect\?/);
 	assert.doesNotMatch(mainCode, /jsObjectRequired/);
 });
+
+test('a class property setter declaring `this: T`, `T` bound to a core class, reads the receiver as that class', () => {
+	const kotlin = kitKotlin({
+		[MAIN]: `
+			export class Style {
+				viewRef: WeakRef<object> | undefined;
+				count = 0;
+				version: number;
+			}
+			Style.prototype.version = 0;
+			export class CssProperty<T extends Style, U> {
+				public readonly key: symbol;
+				constructor(name: string) {
+					this.key = Symbol(name);
+					const key = this.key;
+					function setCssValue(this: T, newValue: U): void {
+						const view = this.viewRef?.deref();
+						if (!view) return;
+						this.count = this.count + 1;
+						this[key] = newValue;
+					}
+					Object.defineProperty(Style.prototype, name, { set: setCssValue, configurable: true });
+					Object.defineProperty(Style.prototype, name + 'Local', {
+						set(this: T, value: U) {
+							this.count++;
+							this.version++;
+							this[key] = value;
+						},
+						configurable: true,
+					});
+				}
+			}
+		`,
+	});
+	assert.match(kotlin, /val __thisT: Style = jsCastPresent\(__this, Style::class\.java\)/);
+	assert.match(kotlin, /__thisT\.count = /);
+	assert.doesNotMatch(kotlin, /jsGet\(__thisT, "(count|version)"\)/, kotlin);
+	assert.doesNotMatch(kotlin, /jsGet\(__this\w*, "viewRef"\)/);
+});

@@ -415,11 +415,19 @@ export const typesMethods = {
 			const init = d && ts.isVariableDeclaration(d) && d.initializer;
 			if (init && ts.isPropertyAccessExpression(init) && this.isJavaPackage(this.resolve(init.name))) return 'Any?';
 		}
+		const heldAs = this.thisTypes.get(n);
+		if (heldAs) return heldAs;
 		if (this.untypedThis.has(n) || this.holdsFunctionObject(n)) return 'Any?';
+		if (this.launderedRead(n)) return 'Any?';
 		if (!this.library && (ts.isIdentifier(n) || ts.isPropertyAccessExpression(n))) {
 			const named = ts.isPropertyAccessExpression(n) ? n.name : n;
 			const own = n.parent && (ts.isPropertyDeclaration(n.parent) || ts.isParameter(n.parent)) && n.parent.name === n ? n.parent : this.checker.getSymbolAtLocation(named)?.valueDeclaration;
 			if (own && this.overUntypedField(own)) return 'Any?';
+			// A constant holding a class's prototype (`const proto = KeyframeAnimation.prototype`): the prototype object, read by key.
+			if (own && ts.isVariableDeclaration(own) && own.parent.flags & ts.NodeFlags.Const && own.initializer && this.classPrototypeRef(own.initializer)) return 'Any?';
+			// A slot given an instance of another class through an unchecked assertion: held as every value it is given is.
+			const laundered = own ? this.launderedType(own) : null;
+			if (laundered) return laundered;
 			// Undeclared JS class fields (`this._matrix = ...`, `_this._matrix = ...`, `this._permissionHandler = ...`) are emitted as `Any? = null`.
 			if (own && (ts.isBinaryExpression(own) || ts.isPropertyAccessExpression(own)) && /\.m?js$/.test(own.getSourceFile().fileName) && !!ts.findAncestor(own, ts.isClassLike)) return 'Any?';
 			if (ts.isPropertyAccessExpression(n)) {
@@ -453,6 +461,11 @@ export const typesMethods = {
 		const own = ts.isPropertySignature(n) || ts.isPropertyDeclaration(n) ? n : (n.parent as ts.NamedDeclaration | undefined)?.name === n ? n.parent : undefined;
 		const t = this.isLenientDecl(own) ? this.lenientRef(declared) : this.states.looseDeclaration(own) ? optionalType(declared) : declared;
 		const explicitAsNever = ts.isExpression(n) && ts.isAsExpression(ts.skipOuterExpressions(n, ts.OuterExpressionKinds.Parentheses));
+		// `undefined as never` (`slots[i] = undefined as never`, clearing an array typed by its elements): still undefined.
+		if (t === 'Nothing' && explicitAsNever) {
+			const operand = ts.skipOuterExpressions((ts.skipOuterExpressions(n as ts.Expression, ts.OuterExpressionKinds.Parentheses) as ts.AsExpression).expression);
+			if (operand.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(operand) || (ts.isIdentifier(operand) && operand.text === 'undefined')) return 'Nothing?';
+		}
 		if (t === 'Nothing' && ((!explicitAsNever && (this.lenient || this.lenientApp)) || (ts.isIdentifier(n) && !!parameterDeclOf(n, this.checker)) || ((ts.isIdentifier(n) || ts.isVariableDeclaration(n)) && this.resolve(n)?.valueDeclaration && ts.isVariableDeclaration(this.resolve(n)!.valueDeclaration!)))) return 'Any?';
 		if (this.holdingNull(t, n)) return t.replace(/>$/, '?>');
 		if (

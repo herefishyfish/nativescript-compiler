@@ -312,7 +312,7 @@ export const operatorsMethods = {
 			case K.CommaToken:
 				return `kotlin.run { ${this.exprStatement(e.left)}; ${r()} }`;
 			case K.InKeyword:
-				return `${RT.jsHasKey}(${this.coerce(e.right, 'Any?')}, ${this.propertyKey(e.left)})`;
+				return this.keyed('has', this.coerce(e.right, 'Any?'), e.left);
 		}
 		throw this.error(e, `operator ${ts.tokenToString(op)}`);
 	},

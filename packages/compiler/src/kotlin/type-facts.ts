@@ -22,6 +22,7 @@ export const typeFactsMethods = {
 			}
 		}
 		if (this.holdsFunctionObject(e) || this.states.heldNullish(e)) return 'Any?';
+		if (this.launderedRead(e)) return 'Any?';
 		// A shorthand property (`{ positions }`) names the variable it reads.
 		let sym = ts.isIdentifier(e) && ts.isShorthandPropertyAssignment(e.parent) && e.parent.name === e ? this.checker.getShorthandAssignmentValueSymbol(e.parent) : this.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e);
 		// An imported variable is the module's.
@@ -36,6 +37,9 @@ export const typeFactsMethods = {
 		// A `.js` class property synthesized by `jsAssignedOwnFields` / `jsAssignedStaticFields` has no `PropertyDeclaration` and is emitted as `Any?`.
 		if (isJsSynthesizedField(e, decl, this.library)) return 'Any?';
 		if (!this.library && this.untypedDecls.has(sym)) return 'Any?';
+		if (ts.isVariableDeclaration(decl) && decl.parent.flags & ts.NodeFlags.Const && decl.initializer && this.classPrototypeRef(decl.initializer)) return 'Any?';
+		const laundered = this.launderedType(decl);
+		if (laundered) return laundered;
 		// A write into an erased generic member (`points: P[]`) gives it what it holds; reads convert at `property`.
 		const erased = isWriteTarget(e) ? this.erasedMemberType(decl) : null;
 		if (erased) return erased;

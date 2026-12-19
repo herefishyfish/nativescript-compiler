@@ -5,7 +5,7 @@ import type { ResultSlot } from '../semantics/placement.ts';
 import { assignsTo, branch, functionTypeParts, ident, isFunctionType, isNullable, isThisParameter, jsObjectCode, kotlinString, mentions, nullishType, numberLiteral, optionalElementsType, optionalType, refersTo, returnsNull, splitTopLevel, RT } from './syntax.ts';
 import type { Translator } from './translator.ts';
 import { boundNames, hasEnclosingTypeParameter, hasValueReturn, thisNodes, takesOwnThis, untypedArrayDestructuringParam, zeroCallbackArgs } from '../semantics/ast.ts';
-import { isAsync } from '../semantics/throws.ts';
+import { isAsync, isStatic } from '../semantics/throws.ts';
 import { methodValues, thisArgBound } from '../semantics/lang.ts';
 import { isUntyped, spelledType } from '../semantics/types.ts';
 import { literalCallback } from '../semantics/conversion.ts';
@@ -269,6 +269,9 @@ export const functionsMethods = {
 	},
 
 	returnTypeOf(this: Translator, fn: ts.SignatureDeclaration): string {
+		// A getter returning a laundered field (`get view(): View { return this.view_; }`) returns what it holds.
+		const laundered = ts.isGetAccessorDeclaration(fn) ? this.launderedType(fn) : null;
+		if (laundered) return laundered;
 		const context = this.states.widenedContext(fn);
 		if (context) return this.returnTypeOf(context);
 		if (this.states.nullish().held.has(fn) || this.states.fallbackResult(fn) || (methodValues(this, fn) && this.thisValues().returning.has(fn))) return 'Any?';
@@ -336,6 +339,18 @@ export const functionsMethods = {
 		return kept.length ? `<${kept.map((p) => (bound(p) && bound(p) !== 'Any' ? `${p.name.text} : ${bound(p)}` : p.name.text)).join(', ')}>` : '';
 	},
 
+	/** Library mode: the class bound of an explicit `this: T`, `T` a type parameter of the enclosing class bound to a core class. */
+	classBoundThis(this: Translator, self: ts.ParameterDeclaration): string | null {
+		if (!this.library || !self.type || !ts.isTypeReferenceNode(self.type)) return null;
+		const t = this.checker.getTypeAtLocation(self.type);
+		const decl = t.flags & ts.TypeFlags.TypeParameter ? t.symbol?.declarations?.[0] : undefined;
+		if (!decl || !ts.isTypeParameterDeclaration(decl) || !ts.isClassLike(decl.parent) || !this.classConstraint(decl)) return null;
+		const cls = this.checker.getTypeFromTypeNode(decl.constraint!).getSymbol()?.declarations?.[0];
+		if (!cls || !ts.isClassDeclaration(cls) || cls.getSourceFile().isDeclarationFile || cls.typeParameters?.length) return null;
+		const name = this.type(this.checker.getTypeFromTypeNode(decl.constraint!), self).replace(/\?$/, '');
+		return /^[A-Za-z_][\w.]*$/.test(name) && name !== 'Any' ? name : null;
+	},
+
 	classConstraint(this: Translator, p: ts.TypeParameterDeclaration): boolean {
 		const t = p.constraint && this.checker.getTypeFromTypeNode(p.constraint);
 		return !!t && !t.isUnion() && !t.isIntersection() && !!((t.getSymbol()?.flags ?? 0) & ts.SymbolFlags.Class);
@@ -355,7 +370,22 @@ export const functionsMethods = {
 	/** A function's body block (`{ … }`), lowered when the function is async. */
 	functionBody(this: Translator, fn: ts.FunctionLikeDeclaration, ret: string, base: string, lambdaLabel: string | null = null): string {
 		const self = !(ts.isMethodDeclaration(fn) && ts.isClassLike(fn.parent)) ? fn.parameters.find((p) => isThisParameter(p) && !this.voidThis(p)) : undefined;
-		if (self && !thisNodes(fn).every((n) => this.subst.has(n))) return this.withThis(fn, '__this', this.lenient || this.pluginFiles.has(fn.getSourceFile().fileName), () => this.functionBody(fn, ret, base, lambdaLabel));
+		if (self && !thisNodes(fn).every((n) => this.subst.has(n))) {
+			// Library mode: `this: T` where the class's `T extends Style` (a property's setters): the receiver is held as the bound,
+			// its members read directly. The setters run only on the prototype they are installed on, so another receiver is refused.
+			const bound = this.classBoundThis(self);
+			if (bound) {
+				const nodes = thisNodes(fn);
+				for (const n of nodes) this.thisTypes.set(n, bound);
+				try {
+					const code = this.withThis(fn, '__thisT', false, () => this.functionBody(fn, ret, base, lambdaLabel));
+					if (code.startsWith('{\n')) return `{\n${base}    val __thisT: ${bound} = ${RT.jsCastPresent}(__this, ${bound}::class.java)\n${code.slice(2)}`;
+				} finally {
+					for (const n of nodes) this.thisTypes.delete(n);
+				}
+			}
+			return this.withThis(fn, '__this', this.lenient || this.pluginFiles.has(fn.getSourceFile().fileName), () => this.functionBody(fn, ret, base, lambdaLabel));
+		}
 		if (this.implicitThis(fn) && !thisNodes(fn).every((n) => this.subst.has(n))) return this.withThis(fn, '__this', true, () => this.functionBody(fn, ret, base, lambdaLabel));
 		return this.inFunction(
 			ret,
@@ -437,7 +467,28 @@ export const functionsMethods = {
 					.map((p) => (/^[\w`$]+: \(/.test(p.trim()) ? `noinline ${p.trim()}` : p.trim()))
 					.join(', ')
 			: params;
+		const hook = reified?.size ? null : this.patchHook(fn, ret, kept);
+		if (hook && body.startsWith('{\n')) body = `{\n${this.indent}    ${hook}\n${body.slice(2)}`;
 		return `${modifiers}${reified?.size ? 'inline ' : ''}fun ${generics}${generics ? ' ' : ''}${name}(${kept})${ret === 'Unit' ? '' : `: ${ret}`} ${body}`;
+	},
+
+	/**
+	 * The kit's check, first in each instance method of a core class, for a replacement script put on the class's prototype
+	 * (masonkit's `KeyframeAnimation.prototype.play = function (view) { … }`): called in the method's place where there is one
+	 * (`JSPatches`). Null outside the kit, and for a method whose arguments are not one per parameter (a rest parameter, `arguments`).
+	 */
+	patchHook(this: Translator, fn: ts.FunctionDeclaration | ts.MethodDeclaration, ret: string, params: string): string | null {
+		if (!this.library || !ts.isMethodDeclaration(fn) || !fn.body || isStatic(fn) || !ts.isIdentifier(fn.name) || !ts.isClassDeclaration(fn.parent) || !fn.parent.name) return null;
+		const list = splitTopLevel(params)
+			.map((p) => p.trim())
+			.filter(Boolean);
+		if (list.some((p) => p.startsWith('vararg ') || p.startsWith('__arguments') || p.startsWith('__this'))) return null;
+		const args = list.map((p) => `, ${p.slice(0, p.indexOf(':')).trim()}`).join('');
+		// The kit's classes erase their type parameters: the class is named bare.
+		const cls = this.className(fn.parent).replace(/<.*$/, '').replace(/\?$/, '');
+		const call = `JSPatches.call(__patch, this${args})`;
+		const result = ret === 'Unit' ? `{ ${call}; return }` : `return ${this.fromAny(call, ret)}`;
+		return `if (JSPatches.any) { val __patch = JSPatches.replacement(this, ${RT.jsPatchClass}<${cls}>(), ${kotlinString(fn.name.text)}); if (__patch != null) ${result} }`;
 	},
 
 	/** A function read untyped as one of its type parameters (`T`): `jsCastTo<T>`, the function then reified. */

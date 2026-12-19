@@ -230,6 +230,8 @@ export const nativeCallsMethods = {
 		const chosen = this.overloadOrNull(candidates, [...e.arguments], e, owner, name);
 		if (!chosen) {
 			const recv = r.isStatic ? `${this.kotlinValueName(owner, e)}::class.java` : this.t.coerce(callee.expression, 'Any?');
+			const switched = r.isStatic || this.t.library ? null : this.overloadSwitch(e, recv, candidates, owner, name);
+			if (switched) return { code: switched, desc: '', script: true };
 			const callArgs = e.arguments.map((a) => (ts.isSpreadElement(a) ? `*${RT.jsArrayFrom}(${this.t.coerce(a.expression, 'Any?')}) { it }.storage.toTypedArray()` : this.t.coerce(a, 'Any?')));
 			return { code: `${RT.jsCallMethod}(${[recv, kotlinString(name), ...callArgs].join(', ')})`, desc: '', script: true };
 		}

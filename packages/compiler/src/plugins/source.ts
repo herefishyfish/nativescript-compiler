@@ -553,8 +553,10 @@ export function repositoryOf(pkg: any): string | null {
 	return null;
 }
 
+// The commit graph off: a blobless clone's graph can list a commit its object database lacks (git 2.50), so `log -p` over it fails
+// as corruption and the package falls back to its JavaScript.
 function git(cwd: string, args: string[]): string {
-	return execFileSync('git', ['-c', 'core.longpaths=true', '-c', 'advice.detachedHead=false', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false', ...args], {
+	return execFileSync('git', ['-c', 'core.commitGraph=false', '-c', 'core.longpaths=true', '-c', 'advice.detachedHead=false', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false', ...args], {
 		cwd,
 		encoding: 'utf8',
 		env: { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' },
@@ -585,6 +587,20 @@ function treeHasPackage(dir: string, ref: string, pkg: any): string | null {
 			}
 		}) ?? null
 	);
+}
+
+/**
+ * The remote's default branch. Git before 2.48 does not record `origin/HEAD` on fetch, so where it is missing the remote is
+ * asked (`remote set-head --auto`).
+ */
+function defaultBranch(dir: string): string {
+	const read = () => git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).replace(/^origin\//, '');
+	try {
+		return read() || 'HEAD';
+	} catch {
+		git(dir, ['remote', 'set-head', 'origin', '--auto']);
+		return read() || 'HEAD';
+	}
 }
 
 /** Clones (blobless) into `checkout/repo` at the package's revision, once; returns the repository and revision. */
@@ -652,7 +668,7 @@ function fetch(checkout: string, primaryRepo: string, pkg: any, pkgDir: string, 
 						/* not in fetched branches */
 					}
 				}
-				const branch = git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).replace(/^origin\//, '') || 'HEAD';
+				const branch = defaultBranch(dir);
 				const ref = `origin/${branch}`;
 				const own = treeHasPackage(dir, ref, pkg);
 				if (!rev && own) {

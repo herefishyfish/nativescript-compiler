@@ -76,6 +76,7 @@ object JSPrototypes {
             p.jsPrototype = if (sup != null && sup != Any::class.java) of(sup) else objectPrototype
             declared[cls]?.forEach { (key, d) -> try { p.defineProperty(key, d) } catch (_: JSException) {} }
             p.isPrototype = true
+            for (k in p.jsSymbolKeys) JSSymbol.of(k)?.onPrototype = true
             table[cls] = p
             prototypesMade.incrementAndGet()
             prototypeVersion.incrementAndGet()
@@ -124,25 +125,55 @@ object JSPrototypes {
         return builtin("Function")
     }
 
+    /** The class whose prototype `p` is, or null for another object. */
+    fun ownerOf(p: JSObject): Class<*>? = owners[p]
+
+    /** A function put on a class's prototype under one of its methods' names (`proto.play = …`): kit methods look for replacements from now on. */
+    internal fun onPrototypeWrite(p: JSObject, key: String) {
+        val cls = owners[p] ?: return
+        if (JSPatches.hasMethod(cls, key)) JSPatches.patched(key)
+    }
+
+    /** What a class's prototype reads for a key nothing on its chain has: the class's own method (`KeyframeAnimation.prototype.play`), or undefined. */
+    internal fun methodOf(p: JSObject, key: String): Any? = owners[p]?.let { JSPatches.original(it, key) }
+
     /** Invalidates flat per-class caches when any prototype `JSObject` gains, loses, or redefines a property. */
     internal fun onPrototypeMutated() {
         prototypeVersion.incrementAndGet()
     }
 
     /** Flat per-class lookup cache: maps key -> holding `JSObject` or `MISS`, with a fast `hasSymbols` flag for symbol-keyed lookups. */
-    private class FlatCache(val version: Int, val hasSymbols: Boolean) {
+    private class FlatCache(val cls: Class<*>, val version: Int, val hasSymbols: Boolean) {
         val entries = ConcurrentHashMap<String, Any>()
     }
     private val MISS = Any()
     private val flatCaches = ConcurrentHashMap<Class<*>, FlatCache>()
+    /** The caches of the classes read last, compared by identity: hashing a Class on ART takes its monitor's slow path. */
+    private val recentFlat = arrayOfNulls<FlatCache>(16)
+    private var recentNext = 0
 
     private fun flatCacheFor(cls: Class<*>): FlatCache {
         val v = prototypeVersion.get()
+        val recent = recentFlat
+        for (i in recent.indices) {
+            val c = recent[i] ?: break
+            if (c.cls === cls && c.version == v) return c
+        }
+        return flatCacheSlow(cls, v).also { made ->
+            for (i in recent.indices) {
+                val c = recent[i]
+                if (c == null || c.cls === cls) { recent[i] = made; return made }
+            }
+            recent[recentNext++ and 15] = made
+        }
+    }
+
+    private fun flatCacheSlow(cls: Class<*>, v: Int): FlatCache {
         flatCaches[cls]?.let { if (it.version == v) return it }
         val chain = chainOf(cls)
         var anySym = false
         for (p in chain) if (p.hasSymbols) { anySym = true; break }
-        val created = FlatCache(v, anySym)
+        val created = FlatCache(cls, v, anySym)
         if (prototypeVersion.get() == v) flatCaches[cls] = created
         return created
     }
@@ -207,6 +238,12 @@ object JSPrototypes {
     }
 }
 
+// `Class.getSimpleName` is a native call building the name each time; core reads a class's name per view (`getClass`).
+private val simpleNames = java.util.concurrent.ConcurrentHashMap<Class<*>, String>()
+private val classToString = java.util.concurrent.ConcurrentHashMap<Class<*>, JSMethod>()
+
+internal fun jsClassName(cls: Class<*>): String = simpleNames.computeIfAbsent(cls) { it.simpleName }
+
 /** `Cls.prototype` and `Cls.member` of a class held as a value; else the Java class's own statics. */
 internal fun jsClassGet(cls: Class<*>, key: String): Any? {
     if (key == "prototype") return jsTypedArrayClassPrototype(cls) ?: JSPrototypes.of(cls)
@@ -214,9 +251,12 @@ internal fun jsClassGet(cls: Class<*>, key: String): Any? {
     runCatching { cls.getDeclaredField("Companion").get(null) }
     JSPrototypes.staticMember(cls, key)?.let { return it.value }
     // A class's `name` is its own, as script declared it, before any static Java member.
-    if (key == "name") return cls.simpleName
+    if (key == "name") return jsClassName(cls)
     // Function.prototype.toString: a class of the runtime's (`JSWeakRef`) is built in, as the platform's are.
-    if (key == "toString") return JSMethod { _, _ -> if (cls.name.startsWith("org.nativescript.kit.JS")) "function ${cls.simpleName.removePrefix("JS")}() { [native code] }" else "class ${cls.simpleName} {}" }
+    if (key == "toString") return classToString.computeIfAbsent(cls) { c ->
+        val text = if (c.name.startsWith("org.nativescript.kit.JS")) "function ${jsClassName(c).removePrefix("JS")}() { [native code] }" else "class ${jsClassName(c)} {}"
+        JSMethod { _, _ -> text }
+    }
     // A nested class (`android.view.View.OnClickListener`).
     cls.classes.firstOrNull { it.simpleName == key }?.let { return it }
     return jsJavaGet(cls, key)
@@ -236,6 +276,10 @@ fun jsSetPrototypeOf(target: Any?, proto: Any?): Any? {
             v.jsPrototype = p
             v.jsNullPrototype = false
         }
+    }
+    if (v is JSExpando) {
+        JSSymbolData.prototypeSet(p)
+        (v.jsExpando ?: JSObject.expando().also { v.jsExpando = it }).instanceProto = if (p is JSObject) p else null
     }
     JSPrototypes.setPrototype(v, if (p == null || p === JSNull) jsNull else p)
     return target
@@ -368,6 +412,8 @@ fun jsExpandoGet(obj: JSExpando, key: String): Any? {
     }
     val own = obj.jsExpando
     if (own != null && own.has(key)) return own.get(key, obj)
+    // A prototype `Object.setPrototypeOf` gave the object (masonkit's style prototypes): its chain before the class's.
+    jsInstanceHolder(own, key)?.let { return it.get(key, obj) }
     val inherited = JSPrototypes.value(obj.javaClass, key, obj)
     if (inherited != null) return inherited
     if (!jsIsSymbolKey(key)) ViewMixinHooks.mixinMembers[key]?.let { return it(obj) }
@@ -381,8 +427,10 @@ fun jsExpandoSet(obj: JSExpando, key: String, value: Any?) {
         if (setter != null) setter(obj, value) else own.put(key, value)
         return
     }
-    JSPrototypes.holder(obj.javaClass, key)?.setter(key)?.let { return it(obj, value) }
-    (obj.jsExpando ?: JSObject().also { obj.jsExpando = it })[key] = value
+    val held = jsInstanceHolder(own, key)
+    if (held != null) held.setter(key)?.let { return it(obj, value) }
+    else JSPrototypes.holder(obj.javaClass, key)?.setter(key)?.let { return it(obj, value) }
+    (obj.jsExpando ?: JSObject.expando().also { obj.jsExpando = it })[key] = value
     // Without a noted order the new key is last already: the expando's keys follow the fields'.
     if (obj is JSKeyOrdered && obj.jsOrder != null && !jsIsSymbolKey(key)) obj.jsKeyMade(key)
     if (obj is JSKeysMade && obj.jsMade != null && !jsIsSymbolKey(key)) jsMadeAgain(obj, key)
@@ -390,7 +438,18 @@ fun jsExpandoSet(obj: JSExpando, key: String, value: Any?) {
 
 /** `key in object` for what the object does not declare as a field. */
 fun jsExpandoHas(obj: JSExpando, key: String): Boolean =
-    obj.jsExpando?.has(key) == true || (jsIsSymbolKey(key) && obj.jsSymbolMethod(key) != null) || JSPrototypes.holder(obj.javaClass, key) != null
+    obj.jsExpando?.has(key) == true || (jsIsSymbolKey(key) && obj.jsSymbolMethod(key) != null) || jsInstanceHolder(obj.jsExpando, key) != null || JSPrototypes.holder(obj.javaClass, key) != null
+
+/** The object of the chain of the prototype `Object.setPrototypeOf` gave a kit object (kept on its `own` expando) that has `key`. */
+internal fun jsInstanceHolder(own: JSObject?, key: String): JSObject? {
+    var p = jsBox(own?.instanceProto ?: return null)
+    var depth = 0
+    while (p is JSObject && depth++ < 64) {
+        if (p.storage.containsKey(key)) return p
+        p = jsBox(p.jsPrototype)
+    }
+    return null
+}
 
 /** A property an object was given at run time (`Object.defineProperty(this, key, …)`), which hides its class's member of that name. */
 fun jsOwnProperty(target: Any?, key: String): JSFound? {

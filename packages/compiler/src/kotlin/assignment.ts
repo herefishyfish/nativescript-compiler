@@ -221,13 +221,17 @@ export const assignmentMethods = {
 		// A typed array's element by a numeric index is its own operator, not a dynamic store through the index's string.
 		const typedElement = ts.isElementAccessExpression(left) && TYPED_ARRAYS.includes(this.typeOf(left.expression).replace(/\?$/, '').replace(/^JS/, '')) && this.typeOf(left.argumentExpression) === 'Double';
 		// A class's static field a symbol names is its companion's member, which has no keys by name.
-		const staticSymbol = ts.isElementAccessExpression(left) && ((d) => !!d && isStatic(d))(symbolField(this, left)?.valueDeclaration);
+		const symbolKeyed = ts.isElementAccessExpression(left) ? symbolField(this, left) : undefined;
+		const staticSymbol = ((d) => !!d && isStatic(d))(symbolKeyed?.valueDeclaration);
+		// `this[isMasonView_] = true` of a field a symbol names (`[isMasonView_] = false` in a base class): the field, as its read is,
+		// not a store by key through the object's members.
+		const symbolMember = !this.library && !!symbolKeyed && !staticSymbol && !this.isAny((left as ts.ElementAccessExpression).expression);
 		if (ts.isElementAccessExpression(left) && ts.isIdentifier(left.expression) && !ts.isStringLiteral(left.argumentExpression)) {
 			const heldArr = this.createdArrays.get(this.resolve(left.expression)!);
 			if (heldArr) return `${this.expr(left.expression)}[(${this.toNumber(left.argumentExpression)}).toInt()] = ${this.native!.toJava(right, heldArr.desc.slice(1))}`;
 		}
-		if (ts.isElementAccessExpression(left) && !typedElement && !staticSymbol && (this.isAny(left.expression) || isIndexableTypeParameter(left.expression, this.checker) || undeclared || (!ts.isStringLiteral(left.argumentExpression) && this.isObjectRef(left.expression) && !/^(JSArray|JSRecord|JSMatch|Pair|Triple)\b/.test(this.typeOf(left.expression).replace(/\?$/, ''))))) {
-			return `${RT.jsSet}(${this.coerce(left.expression, 'Any?')}, ${this.propertyKey(left.argumentExpression)}, ${this.stored(right, left, 'Any?', checks)})`;
+		if (ts.isElementAccessExpression(left) && !typedElement && !staticSymbol && !symbolMember && (this.isAny(left.expression) || isIndexableTypeParameter(left.expression, this.checker) || undeclared || (!ts.isStringLiteral(left.argumentExpression) && this.isObjectRef(left.expression) && !/^(JSArray|JSRecord|JSMatch|Pair|Triple)\b/.test(this.typeOf(left.expression).replace(/\?$/, ''))))) {
+			return this.keyed('set', this.coerce(left.expression, 'Any?'), left.argumentExpression, this.stored(right, left, 'Any?', checks));
 		}
 		const element = ts.isElementAccessExpression(left) && this.states.nullishElements(left.expression) ? this.elementTypeOf(left.expression) : null;
 		if (ts.isElementAccessExpression(left) && !element && !left.questionDotToken && !(left.flags & ts.NodeFlags.OptionalChain) && this.typeOf(left.expression) === 'JSArray<Double>' && !this.states.heldOptional(left.expression) && !unsafeReceiver(left.expression, this.checker)) {
@@ -235,7 +239,7 @@ export const assignmentMethods = {
 		}
 		const lv = this.lvalue(left);
 		if (ts.isElementAccessExpression(left) && lv.startsWith(`${RT.jsGet}(`)) {
-			return `${RT.jsSet}(${this.expr(left.expression)}, ${this.propertyKey(left.argumentExpression)}, ${this.stored(right, left, 'Any?', checks)})`;
+			return this.keyed('set', this.expr(left.expression), left.argumentExpression, this.stored(right, left, 'Any?', checks));
 		}
 		// A field held erased by its type parameter (`value: V | null`) holds any value, script's null as `jsNull`.
 		const erasedField = ts.isPropertyAccessExpression(left) && this.convertingMember(left, false) === 'erased' ? 'Any?' : undefined;

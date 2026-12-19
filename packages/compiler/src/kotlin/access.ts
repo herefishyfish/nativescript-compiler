@@ -30,6 +30,19 @@ export const accessMethods = {
 		return this.isAsserted(code) ? `(${this.unasserted(code)}?.key ?: "undefined")` : `${code}.key`;
 	},
 
+	/**
+	 * `jsGet`/`jsSet`/`jsHasKey`/`jsDelete` of a computed key; of a symbol (`this[sourceKey]`), the JSSymbol itself
+	 * (`jsGetSym`), whose key the runtime may know an object keeps as plain own data.
+	 */
+	keyed(this: Translator, op: 'get' | 'set' | 'has' | 'delete', target: string, key: ts.Expression, value?: string): string {
+		const code = this.propertyKey(key);
+		// A symbol type without undefined in it: its key reads `${symbol}.key`, the symbol a postfix-safe expression.
+		const sym = this.checker.getTypeAtLocation(key).flags & ts.TypeFlags.ESSymbolLike ? /^(.+)\.key$/s.exec(code) : null;
+		if (sym) return `${RT[({ get: 'jsGetSym', set: 'jsSetSym', has: 'jsHasSym', delete: 'jsDeleteSym' } as const)[op]]}(${target}, ${sym[1]}${op === 'set' ? `, ${value}` : ''})`;
+		if (op === 'delete') return `${RT.jsDelete}(${target}, ${code})`;
+		return op === 'set' ? `${RT.jsSet}(${target}, ${code}, ${value})` : `${op === 'get' ? RT.jsGet : RT.jsHasKey}(${target}, ${code})`;
+	},
+
 	/** `this.x` in a static method, of a static field the class declares: the companion's. */
 	staticOwnRead(this: Translator, e: ts.PropertyAccessExpression): boolean {
 		return e.expression.kind === ts.SyntaxKind.ThisKeyword && !!this.resolve(e.name)?.declarations?.some((d) => ts.isPropertyDeclaration(d) && isStatic(d));
@@ -200,6 +213,14 @@ export const accessMethods = {
 		}
 		const isCoreTarget = ts.isIdentifier(target) && isCoreDeclaration(this.resolve(target)?.declarations?.[0]);
 		const targetDeclaredUntyped = !this.library && !isCoreTarget && !this.narrowing(target) && (['Any?', 'Unit', 'Unit?'].includes(this.declaredTypeOf(target) ?? '') || (ts.isPropertyAccessExpression(target) && this.shapeOrInterfaceFieldType(target.expression, target.name.text) === 'Any?'));
+		// A package's JavaScript reading a member a declared-only class (core's `ViewBase`) lacks (`parent._children`, which
+		// masonkit's own views add): read by key, undefined where the object lacks it, as JavaScript reads it.
+		const declaredOnly = (t: ts.Type) => !!t.getSymbol()?.declarations?.length && t.getSymbol()!.declarations!.every((d) => d.getSourceFile().isDeclarationFile);
+		if (!this.library && !isWriteTarget(e) && /\.m?js$/.test(e.getSourceFile().fileName) && !this.checker.getSymbolAtLocation(e.name) && declaredOnly(this.checker.getNonNullableType(this.checker.getTypeAtLocation(target)))) {
+			const code = `${e.questionDotToken ? RT.jsGetIfPresent : RT.jsGet}(${this.expr(target)}, ${kotlinString(name)})`;
+			const t = this.typeOf(e);
+			return isUntyped(spelledType(t)) ? code : this.fromAnyCode(code, t, true);
+		}
 		const method = e.questionDotToken && !isWriteTarget(e) && !targetDeclaredUntyped ? this.native?.methodValue?.(e) : null;
 		if (method) return method;
 		const coreEarly = e.questionDotToken && !this.untypedThis.has(target) && !targetDeclaredUntyped ? this.core?.property(e) : null;
@@ -356,7 +377,7 @@ export const accessMethods = {
 		const describedClass = this.library && symbol?.valueDeclaration?.getSourceFile().isDeclarationFile && !isLibDeclaration(symbol.valueDeclaration) && !this.native?.isNativeDeclaration(symbol.valueDeclaration) ? this.compiledClasses().get(this.checker.getNonNullableType(this.checker.getTypeAtLocation(target)).getSymbol()?.name ?? '') : undefined;
 		// A member TypeScript does not find on the type (lenient/`@ts-ignore` code or `in`-narrowed synthetic symbol),
 		// or a property read via `this.prop` inside an object-literal method whose `this` was bound to `__self` (which only holds the literal's own keys): read by name.
-		const ownerFn = target.kind === ts.SyntaxKind.ThisKeyword && this.subst.has(target) ? ts.findAncestor(e, (n) => ts.isMethodDeclaration(n) || ts.isFunctionExpression(n)) : undefined;
+		const ownerFn = target.kind === ts.SyntaxKind.ThisKeyword && this.subst.has(target) && !this.thisTypes.has(target) ? ts.findAncestor(e, (n) => ts.isMethodDeclaration(n) || ts.isFunctionExpression(n)) : undefined;
 		const selfLiteral = ownerFn && ts.isObjectLiteralExpression(ownerFn.parent) ? ownerFn.parent : ownerFn && ts.isPropertyAssignment(ownerFn.parent) && ts.isObjectLiteralExpression(ownerFn.parent.parent) ? ownerFn.parent.parent : undefined;
 		const missingOnSelfLiteral = !!selfLiteral && !selfLiteral.properties.some((p) => p.name && (literalKey(p.name, this.checker) ?? p.name.getText()) === name);
 		const unknown = (!(symbol?.declarations?.length) || missingOnSelfLiteral) && !e.name.text.startsWith('#') && this.isObjectRef(target);
@@ -542,7 +563,7 @@ export const accessMethods = {
 		const t = raw ? 'Any?' : this.typeOf(e.expression).replace(/\?$/, '');
 		const q = e.questionDotToken ? '?' : '';
 		if (raw) {
-			const code = `${RT.jsGet}(${target}, ${this.propertyKey(key)})`;
+			const code = this.keyed('get', target, key);
 			const rt = this.typeOf(e);
 			if (!isWriteTarget(e)) return isUntyped(spelledType(rt)) ? code : this.fromAnyCode(code, rt, true);
 		}
@@ -601,7 +622,7 @@ export const accessMethods = {
 			return vt.endsWith('?') || optional ? read : z && z !== 'null' ? `(${read} ?: ${z})` : this.asserted(read);
 		}
 		if (this.isAny(e.expression)) {
-			const code = `${RT.jsGet}(${target}, ${this.propertyKey(key)})`;
+			const code = this.keyed('get', target, key);
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || isWriteTarget(e) ? code : this.fromAny(code, isCompared(e) ? optionalType(rt) : rt);
 		}
@@ -626,7 +647,9 @@ export const accessMethods = {
 		}
 		const keyed = symbolField(this, e);
 		if (keyed) {
-			const ref = `${target}${q}.${programSymbolKey(keyed, this.checker)?.member ?? `__symbol_${(key as ts.Identifier).text}`}`;
+			// A receiver Kotlin holds nullable that the script's flow knows present (`!!this.view_ && !this.view_[isMason_]`): checked, as JavaScript reads it.
+			const recv = !q && !isWriteTarget(e) && target === read && !this.library && this.declaredTypeOf(e.expression)?.endsWith('?') ? this.present(read, key, e.expression) : target;
+			const ref = `${recv}${q}.${programSymbolKey(keyed, this.checker)?.member ?? `__symbol_${(key as ts.Identifier).text}`}`;
 			const decl = keyed.valueDeclaration ?? keyed.declarations?.[0];
 			const declT = decl ? this.typeOf(decl) : null;
 			const readT = this.typeOf(e);
@@ -649,12 +672,12 @@ export const accessMethods = {
 		// A computed key on an object (`this[side + 'Drawer']`): its members by name.
 		if (this.isObjectRef(e.expression)) {
 			// Library mode: the object as it is, whatever shape its type gives it (a generic `owner: T`).
-			const code = `${RT.jsGet}(${this.library && !isWriteTarget(e) ? this.coerce(e.expression, 'Any?') : target}, ${this.propertyKey(key)})`;
+			const code = this.keyed('get', this.library && !isWriteTarget(e) ? this.coerce(e.expression, 'Any?') : target, key);
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || isWriteTarget(e) ? code : this.fromAnyCode(code, rt, true);
 		}
 		if (this.typeOf(e.expression) === 'Nothing' || isIndexableTypeParameter(e.expression, this.checker)) {
-			const code = `${RT.jsGet}(${this.coerce(e.expression, 'Any?')}, ${this.propertyKey(key)})`;
+			const code = this.keyed('get', this.coerce(e.expression, 'Any?'), key);
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || isWriteTarget(e) ? code : this.fromAnyCode(code, rt, true);
 		}

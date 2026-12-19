@@ -29,6 +29,12 @@ class JSRegExp(source: String, flags: String = "") : JSDynamic, JSStringConverti
     private val fullUnicode: Boolean get() = unicode || unicodeSets
 
     /**
+     * The literal text an expression anchored at the start must begin with (`/^--[^,\s]+?$/` → `--`), or null: a string
+     * not starting with it fails without running the program, as core's per-property `isCssVariable` mostly does.
+     */
+    private val anchoredPrefix: String? = anchoredLiteralPrefix(source, flags)
+
+    /**
      * RegExpBuiltinExec without the result array: the capture slots (start and end per group, -1 when unset) of a match
      * at or after `lastIndex` (exactly there when sticky), updating `lastIndex` for global and sticky expressions.
      */
@@ -36,6 +42,11 @@ class JSRegExp(source: String, flags: String = "") : JSDynamic, JSStringConverti
         val useLastIndex = global || sticky
         val start = if (useLastIndex) toLength(lastIndex) else 0L
         if (start > s.length) {
+            if (useLastIndex) lastIndex = 0.0
+            return null
+        }
+        val prefix = anchoredPrefix
+        if (prefix != null && !s.startsWith(prefix)) {
             if (useLastIndex) lastIndex = 0.0
             return null
         }
@@ -2245,4 +2256,14 @@ private class RegexVM {
          */
         const val MAX_STACK = 1 shl 24
     }
+}
+
+/** The literal characters after a leading `^` up to the first special one, when nothing else can make the match start elsewhere. */
+internal fun anchoredLiteralPrefix(source: String, flags: String): String? {
+    if (!source.startsWith("^") || 'm' in flags || 'i' in flags || '|' in source) return null
+    var end = 1
+    while (end < source.length && source[end] !in "\\^$.|?*+()[]{}/") end++
+    // A quantifier after the run applies to its last character, which is then not required.
+    if (end < source.length && source[end] in "?*{") end--
+    return if (end > 1) source.substring(1, end) else null
 }

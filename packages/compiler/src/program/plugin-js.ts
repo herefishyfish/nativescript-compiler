@@ -25,8 +25,31 @@ const PROPERTY_CTORS = new Set([
  *    do not narrow `target` to `ViewBase`.
  * 5. Appends JSDoc `@typedef` aliases for types/interfaces exported by sibling or package `.d.ts` files.
  */
+/**
+ * A build with emitDecoratorMetadata's `__metadata("design:type", Function)` entries, dropped from every `__decorate([...])`
+ * (a member's as well as a class's): only `reflect-metadata` reads them, and the `Function` they name is no value a release has.
+ */
+export function stripDecoratorMetadata(code: string, file: string): string {
+	if (!code.includes('__metadata(')) return code;
+	const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+	const named = (e: ts.Expression, name: string) => (ts.isIdentifier(e) && e.text === name) || (ts.isPropertyAccessExpression(e) && e.name.text === name);
+	const cuts: { start: number; end: number; text: string }[] = [];
+	const visit = (n: ts.Node): void => {
+		if (ts.isCallExpression(n) && named(n.expression, '__decorate') && n.arguments[0] && ts.isArrayLiteralExpression(n.arguments[0])) {
+			const els = n.arguments[0].elements;
+			const keep = els.filter((el) => !(ts.isCallExpression(el) && named(el.expression, '__metadata')));
+			if (keep.length !== els.length) cuts.push({ start: els.pos, end: els.end, text: keep.map((el) => el.getText(sf)).join(', ') });
+		}
+		ts.forEachChild(n, visit);
+	};
+	visit(sf);
+	let out = code;
+	for (const c of cuts.sort((x, y) => y.start - x.start)) out = out.slice(0, c.start) + c.text + out.slice(c.end);
+	return out;
+}
+
 export function preparePluginJs(raw: string, file: string, plugins?: PluginSources): string {
-	let out = unlowerPrivateFields(unlowerEs5Classes(raw, file), file);
+	let out = unlowerPrivateFields(unlowerEs5Classes(stripDecoratorMetadata(raw, file), file), file);
 	const sf = ts.createSourceFile(file, out, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 	const edits: { start: number; end: number; text: string }[] = [];
 
