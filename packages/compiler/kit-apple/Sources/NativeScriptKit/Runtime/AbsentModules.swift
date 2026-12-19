@@ -43,6 +43,9 @@ public func jsConstruct(_ f: Any?, spread arguments: [Any?]) throws -> Any? {
     if let c = flat as? JSConstructor { return try c.make(arguments) }
     if let c = flat as? JSConstructible { return try c.jsConstruct(arguments) }
     if let c = flat as? JSConstructibleType.Type { return try c.jsConstruct(arguments) }
+    #if canImport(UIKit)
+    if let s = jsConstructNativeStruct(flat, arguments) { return s }
+    #endif
     if let fn = flat as? JSFunctionObject, fn.constructible {
         let obj = JSObject()
         if let proto = try? jsGet(fn, "prototype"), !(proto is JSNull), jsIsObject(proto) || jsIsFunction(proto) { _ = try? jsSetPrototypeOf(obj, proto) }

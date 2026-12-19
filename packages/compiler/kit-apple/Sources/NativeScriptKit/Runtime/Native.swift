@@ -715,18 +715,79 @@ public func jsNativeStruct<T>(_ value: Any?, _: T.Type) -> T? {
         case is CGSize.Type: return nsValue.cgSizeValue as? T
         case is CGPoint.Type: return nsValue.cgPointValue as? T
         case is UIEdgeInsets.Type: return nsValue.uiEdgeInsetsValue as? T
+        case is CGAffineTransform.Type: return nsValue.cgAffineTransformValue as? T
+        case is CATransform3D.Type: return nsValue.caTransform3DValue as? T
+        case is NSDirectionalEdgeInsets.Type: return nsValue.directionalEdgeInsetsValue as? T
         default: return nil
         }
     }
     let n = { (o: Any?, k: String) -> CGFloat in CGFloat(jsToNumber((try? jsGet(o, k)) ?? nil)) }
+    let nz = { (o: Any?, k: String) -> CGFloat in
+        let raw = (try? jsGet(o, k)) ?? nil
+        let d = jsToNumber(raw)
+        return d.isNaN ? 0 : CGFloat(d)
+    }
     switch T.self {
     case is CGPoint.Type: return CGPoint(x: n(v, "x"), y: n(v, "y")) as? T
     case is CGSize.Type: return CGSize(width: n(v, "width"), height: n(v, "height")) as? T
     case is CGRect.Type:
         let origin = (try? jsGet(v, "origin")) ?? nil, size = (try? jsGet(v, "size")) ?? nil
         return CGRect(x: n(origin, "x"), y: n(origin, "y"), width: n(size, "width"), height: n(size, "height")) as? T
-    case is UIEdgeInsets.Type: return UIEdgeInsets(top: n(v, "top"), left: n(v, "left"), bottom: n(v, "bottom"), right: n(v, "right")) as? T
+    case is UIEdgeInsets.Type: return UIEdgeInsets(top: nz(v, "top"), left: nz(v, "left"), bottom: nz(v, "bottom"), right: nz(v, "right")) as? T
+    case is NSDirectionalEdgeInsets.Type:
+        return NSDirectionalEdgeInsets(top: nz(v, "top"), leading: nz(v, "leading"), bottom: nz(v, "bottom"), trailing: nz(v, "trailing")) as? T
+    case is CGAffineTransform.Type:
+        return CGAffineTransform(a: nz(v, "a"), b: nz(v, "b"), c: nz(v, "c"), d: nz(v, "d"), tx: nz(v, "tx"), ty: nz(v, "ty")) as? T
+    case is CATransform3D.Type:
+        return CATransform3D(
+            m11: nz(v, "m11"), m12: nz(v, "m12"), m13: nz(v, "m13"), m14: nz(v, "m14"),
+            m21: nz(v, "m21"), m22: nz(v, "m22"), m23: nz(v, "m23"), m24: nz(v, "m24"),
+            m31: nz(v, "m31"), m32: nz(v, "m32"), m33: nz(v, "m33"), m34: nz(v, "m34"),
+            m41: nz(v, "m41"), m42: nz(v, "m42"), m43: nz(v, "m43"), m44: nz(v, "m44")
+        ) as? T
     default: return nil
+    }
+}
+
+/// Constructs an Apple geometry/transform struct when `@nativescript/core` or app code calls `new UIEdgeInsets({...})`
+/// or `new CATransform3D(CATransform3DIdentity)` dynamically through `jsConstruct`.
+internal func jsConstructNativeStruct(_ type: Any?, _ arguments: [Any?]) -> Any? {
+    let first = arguments.first
+    let num = { (i: Int) -> CGFloat in
+        guard i < arguments.count else { return 0 }
+        let d = jsToNumber(arguments[i])
+        return d.isNaN ? 0 : CGFloat(d)
+    }
+    switch type {
+    case is UIEdgeInsets.Type:
+        if arguments.isEmpty { return UIEdgeInsets.zero }
+        if arguments.count >= 4 { return UIEdgeInsets(top: num(0), left: num(1), bottom: num(2), right: num(3)) }
+        return jsNativeStruct(first, UIEdgeInsets.self) ?? UIEdgeInsets.zero
+    case is NSDirectionalEdgeInsets.Type:
+        if arguments.isEmpty { return NSDirectionalEdgeInsets.zero }
+        if arguments.count >= 4 { return NSDirectionalEdgeInsets(top: num(0), leading: num(1), bottom: num(2), trailing: num(3)) }
+        return jsNativeStruct(first, NSDirectionalEdgeInsets.self) ?? NSDirectionalEdgeInsets.zero
+    case is CATransform3D.Type:
+        if arguments.isEmpty { return CATransform3D() }
+        return jsNativeStruct(first, CATransform3D.self) ?? CATransform3D()
+    case is CGAffineTransform.Type:
+        if arguments.isEmpty { return CGAffineTransform.identity }
+        if arguments.count >= 6 { return CGAffineTransform(a: num(0), b: num(1), c: num(2), d: num(3), tx: num(4), ty: num(5)) }
+        return jsNativeStruct(first, CGAffineTransform.self) ?? CGAffineTransform.identity
+    case is CGPoint.Type:
+        if arguments.isEmpty { return CGPoint.zero }
+        if arguments.count >= 2 { return CGPoint(x: num(0), y: num(1)) }
+        return jsNativeStruct(first, CGPoint.self) ?? CGPoint.zero
+    case is CGSize.Type:
+        if arguments.isEmpty { return CGSize.zero }
+        if arguments.count >= 2 { return CGSize(width: num(0), height: num(1)) }
+        return jsNativeStruct(first, CGSize.self) ?? CGSize.zero
+    case is CGRect.Type:
+        if arguments.isEmpty { return CGRect.zero }
+        if arguments.count >= 4 { return CGRect(x: num(0), y: num(1), width: num(2), height: num(3)) }
+        return jsNativeStruct(first, CGRect.self) ?? CGRect.zero
+    default:
+        return nil
     }
 }
 #endif
