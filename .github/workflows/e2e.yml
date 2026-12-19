@@ -120,8 +120,23 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          runtime=$(xcrun simctl list runtimes ios -j | node -e "const r=JSON.parse(require('fs').readFileSync(0,'utf8')).runtimes.filter(x=>x.isAvailable&&x.platform==='iOS');if(!r.length)process.exit(1);console.log(r[r.length-1].identifier)")
-          devtype=$(xcrun simctl list devicetypes -j | node -e "const all=JSON.parse(require('fs').readFileSync(0,'utf8')).devicetypes;const t=all.filter(x=>/^iPhone \d+ Pro$/.test(x.name));const pick=t.length?t:all.filter(x=>/^iPhone \d+/.test(x.name));if(!pick.length)process.exit(1);console.log(pick[pick.length-1].identifier)")
+          IFS=$'\t' read -r runtime devtype devname < <(xcrun simctl list runtimes ios -j | node -e '
+            const runtimes = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes
+              .filter((x) => x.isAvailable && x.platform === "iOS")
+              .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+            const byVer = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+            let chosen = null;
+            for (const rt of [...runtimes].reverse()) {
+              const devs = (rt.supportedDeviceTypes || []).filter((d) => d.productFamily === "iPhone");
+              const pro = byVer(devs.filter((d) => /^iPhone \d+ Pro$/.test(d.name)));
+              const num = byVer(devs.filter((d) => /^iPhone \d+/.test(d.name)));
+              const dev = (pro.length ? pro : num.length ? num : devs).at(-1);
+              if (dev) { chosen = [rt.identifier, dev.identifier, dev.name]; if (pro.length || num.length) break; }
+            }
+            if (!chosen) process.exit(1);
+            console.log(chosen.join("\t"));
+          ')
+          echo "Creating simulator: $devname ($devtype) on $runtime"
           udid=$(xcrun simctl create "e2e-${GITHUB_RUN_ID}-${{ matrix.template }}" "$devtype" "$runtime")
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid" || { sleep 5; xcrun simctl boot "$udid"; }
