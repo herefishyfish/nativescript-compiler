@@ -111,10 +111,13 @@ export const nativeCallsMethods = {
 		const tsType = this.t.typeOf(e);
 		if (tsType.endsWith('?') || isUntyped(spelledType(tsType))) return raw.code;
 		if (!this.t.lenient && !raw.optional && this.t.states.nilKept(e)) return raw.code;
+		// Discarded results (`context.registerReceiver(...)`, `view?.setAccessibilityHeading(...)`) or null-tolerant uses
+		// (`val dialog: Dialog? = frag?.getDialog()`, `intent.getParcelableExtra(...) as UsbDevice | null`) never dereference null.
+		if ((raw.optional || (raw.nullable && raw.desc.startsWith('L'))) && this.t.nullTolerant(e)) return raw.code;
+		// An optional chain (`?.`) returning void or a Java primitive is already handled by `fromJava` (`Unit?`, `?.toDouble() ?: Double.NaN`).
+		if (raw.optional && (raw.desc === 'V' || !raw.desc.startsWith('L'))) return raw.code;
 		// An optional chain (`?.`) TypeScript types as present: the value, as the code reads it.
 		if (raw.optional && !ts.isPropertyAccessExpression(e.parent) && !ts.isCallExpression(e.parent) && !ts.isElementAccessExpression(e.parent)) return this.t.asserted(raw.code);
-		// Discarded results (`context.registerReceiver(...)`) or null-tolerant uses (`intent.getParcelableExtra(...) as UsbDevice | null`) never dereference null.
-		if (raw.nullable && raw.desc.startsWith('L') && this.t.nullTolerant(e)) return raw.code;
 		// `@Nullable CharSequence` in non-library lenient/plugin code (`TextInputLayout.getHint()`): avoid crashing on null.
 		if (raw.nullable && !raw.optional && raw.desc === 'Ljava/lang/CharSequence;' && !this.t.library && (this.t.lenient || this.t.pluginFiles.has(e.getSourceFile().fileName))) return raw.code;
 		// `@RecentlyNullable` (android.jar): null passes on as Kotlin's platform types let it, except into a member read or an array's elements.

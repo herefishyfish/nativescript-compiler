@@ -101,3 +101,66 @@ test('untyped arguments between Java overloads: a value test picks the overload 
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test('optional-chain Java calls in lenient/library mode do not throw jsObjectRequired when discarded or stored nullable', { skip }, () => {
+	const dir = mkdtempSync(join(tmpdir(), 'ns-native-optional-chain-'));
+	try {
+		const javaFiles: Record<string, string> = {
+			'com/example/opt/Dialog.java': 'package com.example.opt;\npublic class Dialog { public String getTitle() { return ""; } }\n',
+			'com/example/opt/Fragment.java': 'package com.example.opt;\npublic class Fragment { public Dialog getDialog() { return null; } public void setHeading(boolean h) {} public int getCount() { return 1; } }\n',
+		};
+		for (const [file, text] of Object.entries(javaFiles)) {
+			mkdirSync(dirname(join(dir, 'java', file)), { recursive: true });
+			writeFileSync(join(dir, 'java', file), text);
+		}
+		const built = spawnSync('javac', ['-d', join(dir, 'classes'), ...Object.keys(javaFiles).map((f) => join(dir, 'java', f))], { encoding: 'utf8' });
+		assert.equal(built.status, 0, built.stderr);
+		assert.equal(spawnSync('jar', ['cf', join(dir, 'opt.jar'), '-C', join(dir, 'classes'), '.']).status, 0);
+
+		const plugin = join(dir, 'plugin');
+		mkdirSync(join(plugin, 'types'), { recursive: true });
+		writeFileSync(join(plugin, 'references.d.ts'), '/// <reference path="./types/android!Opt.d.ts" />\n');
+		writeFileSync(
+			join(plugin, 'types', 'android!Opt.d.ts'),
+			`declare module com {
+	export module example {
+		export module opt {
+			export class Dialog { public constructor(); public getTitle(): string; }
+			export class Fragment { public constructor(); public getDialog(): com.example.opt.Dialog; public setHeading(h: boolean): void; public getCount(): number; }
+		}
+	}
+}\n`,
+		);
+		const file = join(plugin, 'index.android.ts');
+		writeFileSync(
+			file,
+			`export function check(frag: com.example.opt.Fragment) {
+	const dialog = frag?.getDialog();
+	frag?.setHeading(true);
+	const n = frag?.getCount();
+	return dialog ? dialog.getTitle() : String(n);
+}\n`,
+		);
+
+		const typings = typingsNear([file], 'android', plugin);
+		const sources = { all: () => [{ root: plugin }] } as unknown as PluginSources;
+		const { checker, program, files } = createProgram([file, ...typings], new Map(), 'android', modulesDir, sources);
+		const translator = new Translator(checker, new Map(), files, {
+			pluginFiles: [file],
+			lenient: true,
+			library: { identities: new Set(), counterpart: () => null, moduleName: () => 'Core_opt' },
+			native: (t) => {
+				const api = new AndroidNativeAPI(t, androidClassPath(null, { archives: [join(dir, 'opt.jar')], dependencies: [] }));
+				for (const typing of typings) api.pluginTypings.add(typing);
+				return api;
+			},
+		});
+		const code = translator.module(program.getSourceFile(file)!).code;
+		assert.doesNotMatch(code, /jsObjectRequired/, `optional-chain Java calls must not throw jsObjectRequired:\n${code}`);
+		assert.match(code, /frag\?\.getDialog\(\)/);
+		assert.match(code, /frag\?\.setHeading\(true\)/);
+		assert.match(code, /frag\?\.getCount\(\)\?\.toDouble\(\) \?: Double\.NaN/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
