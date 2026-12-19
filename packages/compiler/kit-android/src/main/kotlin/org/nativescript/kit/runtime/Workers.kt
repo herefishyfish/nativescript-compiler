@@ -385,7 +385,7 @@ internal fun jsTransferred(transfer: Any?): java.util.IdentityHashMap<Any, Any?>
         if (seen.containsKey(b)) throw JSException(JSDOMException("ArrayBuffer at index ${buffers.indexOf(b)} is a duplicate of an earlier ArrayBuffer.", "DataCloneError"))
         seen[b] = null
     }
-    for (b in buffers) seen[b!!] = (b as JSArrayBuffer).transfer()
+    for (b in buffers) if (b is JSArrayBuffer) seen[b] = b.transfer()
     return seen
 }
 

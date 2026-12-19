@@ -56,9 +56,9 @@ private val punctuationRegex = Regex("\\p{P}+")
 class JSCollator(locales: Any? = null, options: Any? = null) : JSDynamic {
     private val requested: String = jsRequestedLocale(locales)
     private val locale: String = if (jsIsEnUS(requested)) (if (requested.lowercase() == "en") "en" else "en-US") else requested
-    private val usage: String = stringOption(options, "usage", listOf("sort", "search"), "sort")!!
-    private val sensitivity: String = stringOption(options, "sensitivity", listOf("base", "accent", "case", "variant"), "variant")!!
-    private val caseFirst: String = stringOption(options, "caseFirst", listOf("upper", "lower", "false"), "false")!!
+    private val usage: String = stringOptionRequired(options, "usage", listOf("sort", "search"), "sort")
+    private val sensitivity: String = stringOptionRequired(options, "sensitivity", listOf("base", "accent", "case", "variant"), "variant")
+    private val caseFirst: String = stringOptionRequired(options, "caseFirst", listOf("upper", "lower", "false"), "false")
     private val ignorePunctuation: Boolean = jsTruthy(option(options, "ignorePunctuation"))
     private val numeric: Boolean = jsTruthy(option(options, "numeric"))
     private val jLocale: Locale = if (jsBox(locales) == null) Locale.ENGLISH else Locale.forLanguageTag(requested)
@@ -122,12 +122,18 @@ private fun stringOption(options: Any?, key: String, allowed: List<String>, fall
     return s
 }
 
+private fun stringOptionRequired(options: Any?, key: String, allowed: List<String>, fallback: String): String =
+    stringOption(options, key, allowed, fallback) ?: fallback
+
 private fun numberOption(options: Any?, key: String, min: Int, max: Int, fallback: Int?): Int? {
     val v = option(options, key) ?: return fallback
     val n = jsToNumber(v)
     if (n.isNaN() || n < min || n > max) throw JSException(JSRangeError("$key value is out of range."))
     return Math.floor(n).toInt()
 }
+
+private fun numberOptionRequired(options: Any?, key: String, min: Int, max: Int, fallback: Int): Int =
+    numberOption(options, key, min, max, fallback) ?: fallback
 
 /** A non-negative decimal as digits d₁d₂… with value 0.d₁d₂… × 10^point. */
 internal class JSDecimalDigits(var digits: MutableList<Int>, var point: Int) {
@@ -200,19 +206,19 @@ private val currencies = mapOf(
 /** `Intl.NumberFormat`. */
 class JSNumberFormat(locales: Any? = null, options: Any? = null) : JSDynamic {
     private val locale: String = jsRequestedLocale(locales).let { if (jsIsEnUS(it)) "en-US" else it }
-    private val style: String = stringOption(options, "style", listOf("decimal", "percent", "currency", "unit"), "decimal")!!
+    private val style: String = stringOptionRequired(options, "style", listOf("decimal", "percent", "currency", "unit"), "decimal")
     private val currency: String? = stringOption(options, "currency", emptyList(), null)?.uppercase()
-    private val currencyDisplay = stringOption(options, "currencyDisplay", listOf("symbol", "narrowSymbol", "code", "name"), "symbol")!!
-    private val currencySign = stringOption(options, "currencySign", listOf("standard", "accounting"), "standard")!!
-    private val notation = stringOption(options, "notation", listOf("standard", "scientific", "engineering", "compact"), "standard")!!
-    private val compactDisplay = stringOption(options, "compactDisplay", listOf("short", "long"), "short")!!
-    private val signDisplay = stringOption(options, "signDisplay", listOf("auto", "never", "always", "exceptZero", "negative"), "auto")!!
+    private val currencyDisplay = stringOptionRequired(options, "currencyDisplay", listOf("symbol", "narrowSymbol", "code", "name"), "symbol")
+    private val currencySign = stringOptionRequired(options, "currencySign", listOf("standard", "accounting"), "standard")
+    private val notation = stringOptionRequired(options, "notation", listOf("standard", "scientific", "engineering", "compact"), "standard")
+    private val compactDisplay = stringOptionRequired(options, "compactDisplay", listOf("short", "long"), "short")
+    private val signDisplay = stringOptionRequired(options, "signDisplay", listOf("auto", "never", "always", "exceptZero", "negative"), "auto")
     private val useGrouping: String = when (val g = option(options, "useGrouping")) {
         null -> if (notation == "compact") "min2" else "auto"
         is Boolean -> if (g) "always" else "false"
         else -> jsToString(g).let { if (it == "false" || it.isEmpty()) "false" else it }
     }
-    private val minimumIntegerDigits = numberOption(options, "minimumIntegerDigits", 1, 21, 1)!!
+    private val minimumIntegerDigits = numberOptionRequired(options, "minimumIntegerDigits", 1, 21, 1)
     private val minimumFractionDigits: Int?
     private val maximumFractionDigits: Int?
     private val minimumSignificantDigits: Int?
@@ -739,7 +745,7 @@ class JSSegments(input: String, granularity: String, jLocale: Locale) : JSIterab
 class JSSegmenter(locales: Any? = null, options: Any? = null) : JSDynamic {
     private val requested: String = jsRequestedLocale(locales)
     private val locale: String = if (jsIsEnUS(requested)) (if (requested.lowercase() == "en") "en" else "en-US") else requested
-    private val granularity: String = stringOption(options, "granularity", listOf("grapheme", "word", "sentence"), "grapheme")!!
+    private val granularity: String = stringOptionRequired(options, "granularity", listOf("grapheme", "word", "sentence"), "grapheme")
     private val jLocale: Locale = if (jsBox(locales) == null) Locale.ENGLISH else Locale.forLanguageTag(requested)
 
     fun segment(input: String): JSSegments = JSSegments(input, granularity, jLocale)

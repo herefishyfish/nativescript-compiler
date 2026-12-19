@@ -18,8 +18,8 @@ private fun jsSameKey(a: Any?, b: Any?): Boolean {
 /** jsSameKey past strings and numbers, kept apart so the common keys' path stays small enough to inline. */
 private fun jsSameOtherKey(a: Any, b: Any): Boolean {
     if (a is JSNullish<*> || b is JSNullish<*>) return a is JSNullish<*> && b is JSNullish<*> && jsSameKey(a.jsAny, b.jsAny)
-    val x = jsIdentity(a)!!
-    val y = jsIdentity(b)!!
+    val x = jsIdentity(a) ?: return false
+    val y = jsIdentity(b) ?: return false
     if (x === y) return true
     if (x.isFunctionKey() || y.isFunctionKey()) return jsSameFunction(jsKeyFunction(x), jsKeyFunction(y))
     if (x is Boolean && y is Boolean) return x == y

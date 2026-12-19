@@ -611,7 +611,7 @@ fun jsSet(target: Any?, key: String, value: Any?) {
         // A function's own `length` and `name` are read-only.
         is Function<*>, is JSFunction -> if ((key == "length" || key == "name") && jsFunctionProperties(target, false)?.has(key) != true)
             throw JSException(JSTypeError("Cannot assign to read only property '$key' of function '${jsToString(target)}'"))
-        else jsFunctionProperties(target, true)!!.put(key, value)
+        else jsEnsureFunctionProperties(target).put(key, value)
         is Class<*> -> if ((key == "BYTES_PER_ELEMENT" || key == "prototype") && jsTypedArrayClassBytesPerElement(target) != null) throw JSException(JSTypeError("Cannot assign to read only property '$key'")) else JSPrototypes.declareStatics(target, listOf(key to { value }))
         is String, is Double, is Boolean, is JSSymbol, is JSBigInt, Unit -> {}
         else -> jsJavaSet(target, key, value)
@@ -814,8 +814,8 @@ fun jsStrictEquals(a: Any?, b: Any?): Boolean {
     val m = jsNumeric(p)
     val n = jsNumeric(q)
     if (m != null || n != null) return m != null && n != null && m == n
-    val x = jsIdentity(p)!!
-    val y = jsIdentity(q)!!
+    val x = jsIdentity(p) ?: return false
+    val y = jsIdentity(q) ?: return false
     if (x is JSAdapted || y is JSAdapted) return jsSameFunction(jsUnadapted(x), jsUnadapted(y))
     if (x is JSFunction || y is JSFunction || x is kotlin.reflect.KCallable<*>) return jsSameFunction(x, y)
     return x === y
@@ -853,10 +853,7 @@ private val Double.sign: Double get() = Math.signum(this)
 fun jsLooseEquals(a: Any?, b: Any?): Boolean {
     val x = jsBox(a)
     val y = jsBox(b)
-    val xNullish = x == null || x === JSNull
-    val yNullish = y == null || y === JSNull
-    if (xNullish || yNullish) return xNullish && yNullish
-    x!!; y!!
+    if (x == null || x === JSNull || y == null || y === JSNull) return (x == null || x === JSNull) && (y == null || y === JSNull)
     // ToPrimitive leaves a primitive as it is, and a symbol equals no primitive but itself.
     if (x is JSSymbol || y is JSSymbol) return jsStrictEquals(jsToPrimitive(x), jsToPrimitive(y))
     if (x is JSBigInt) return jsBigIntLooseEquals(x, y)
@@ -1064,7 +1061,7 @@ fun jsAssertedNumberOrUndefined(value: Any?): Double? = if (value == null || val
  * `element`, an empty state read as `jsArrayFrom` reads it, and any other value JavaScript's TypeError there.
  */
 fun <T> jsCheckedArray(value: Any?, element: (Any?) -> T): JSArray<T> {
-    if (jsIsNullish(value) || value is JSArray<*> || value!!.javaClass.isArray) return jsArrayFrom(value, element)
+    if (value == null || value === JSNull || value === Unit || value is JSArray<*> || value.javaClass.isArray) return jsArrayFrom(value, element)
     throw JSException(JSTypeError("${jsTypeof(value)} is not an array"))
 }
 
@@ -1075,7 +1072,7 @@ private val joinGuards = object : ThreadLocal<ArrayList<Any>>() {
 }
 
 /** The arrays the calling thread is turning into strings: one met again inside itself is "". */
-internal val jsJoinGuard: ArrayList<Any> get() = joinGuards.get()!!
+internal val jsJoinGuard: ArrayList<Any> get() = joinGuards.get() ?: ArrayList<Any>().also { joinGuards.set(it) }
 
 /** `String(value)`: arrays join with ",", plain objects are "[object Object]", errors "Name: message". */
 fun jsToString(value: Any?): String = when (val v = jsBox(value)) {
@@ -1282,17 +1279,17 @@ val jsDateBuiltin: JSObject = JSObject().also { it["now"] = jsFunction(0) { JSDa
 
 val jsStringConstructor: JSFunction by lazy {
     jsFunction(1) { a -> if (a.isEmpty()) "" else jsToString(a[0]) }.also {
-        jsFunctionProperties(it, true)!!.put("name", "String")
+        jsEnsureFunctionProperties(it).put("name", "String")
     }
 }
 val jsNumberConstructor: JSFunction by lazy {
     jsFunction(1) { a -> if (a.isEmpty()) 0.0 else jsToNumber(a[0]) }.also {
-        jsFunctionProperties(it, true)!!.put("name", "Number")
+        jsEnsureFunctionProperties(it).put("name", "Number")
     }
 }
 val jsBooleanConstructor: JSFunction by lazy {
     jsFunction(1) { a -> jsTruthy(a.getOrNull(0)) }.also {
-        jsFunctionProperties(it, true)!!.put("name", "Boolean")
+        jsEnsureFunctionProperties(it).put("name", "Boolean")
     }
 }
 
@@ -1359,11 +1356,17 @@ private fun jsSetMethod(target: JSSet<*>, key: String): Any? {
 private val referenceProperties = java.util.concurrent.ConcurrentHashMap<Any, JSObject>()
 private val functionProperties = JSWeakIdentityTable<JSObject>()
 
-internal fun jsFunctionProperties(function: Any, create: Boolean): JSObject? {
+internal fun jsEnsureFunctionProperties(function: Any): JSObject {
     val f = (function as? JSFunction)?.original ?: function
-    if (f is kotlin.reflect.KCallable<*>) return if (create) referenceProperties.getOrPut(f) { JSObject() } else referenceProperties[f]
-    if (!create) return if (functionProperties.isEmpty) null else functionProperties.get(f)
+    if (f is kotlin.reflect.KCallable<*>) return referenceProperties.getOrPut(f) { JSObject() }
     synchronized(functionProperties) { return functionProperties.get(f) ?: JSObject().also { functionProperties.set(f, it) } }
+}
+
+internal fun jsFunctionProperties(function: Any, create: Boolean): JSObject? {
+    if (create) return jsEnsureFunctionProperties(function)
+    val f = (function as? JSFunction)?.original ?: function
+    if (f is kotlin.reflect.KCallable<*>) return referenceProperties[f]
+    return if (functionProperties.isEmpty) null else functionProperties.get(f)
 }
 
 private fun jsArrayFromDynamic(args: List<Any?>): JSArray<Any?> {
@@ -1388,7 +1391,7 @@ private fun jsArrayFromDynamic(args: List<Any?>): JSArray<Any?> {
 // After the function-property table they write into: a file's top-level values initialize in order.
 /** `Array` held as a value: callable without `new` (`Array(3)`), as script's is. */
 val jsArrayBuiltin: JSFunction = jsFunction(1) { a -> jsArrayConstruct(a) }.also {
-    jsFunctionProperties(it, true)!!.apply {
+    jsEnsureFunctionProperties(it).apply {
         put("isArray", jsFunction(1) { a -> JSArray.isArray(jsArg(a, 0)) })
         put("from", jsFunction(1) { a -> jsArrayFromDynamic(a) })
         put("of", jsFunction(0) { a -> JSArray(ArrayList(a)) })
@@ -1400,7 +1403,7 @@ val jsFunctionConstructor: JSMethod = JSMethod(length = 1, name = "Function") { 
 
 /** `Object` held as a value (`const { keys } = Object`): its functions over objects, called as script calls them. */
 val jsObjectBuiltin: JSFunction = jsFunction(1) { a -> jsArg(a, 0).let { v -> if (jsIsNullish(v)) JSObject() else v } }.also {
-    jsFunctionProperties(it, true)!!.apply {
+    jsEnsureFunctionProperties(it).apply {
         put("name", "Object")
         put("keys", jsFunction(1) { a -> jsObjectKeys(jsArg(a, 0)) })
         put("values", jsFunction(1) { a -> jsObjectValues(jsArg(a, 0)) })

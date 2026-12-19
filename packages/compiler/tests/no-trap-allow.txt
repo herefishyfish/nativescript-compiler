@@ -162,53 +162,16 @@ runtime/Array.kt | !! | jsTracker!!.track() | readTracked is only called when js
 runtime/Array.kt | !! | return if (jsTracker == null) _storage!![i] else readTracked(i) | _storage is non-null whenever doubles is null
 runtime/Array.kt | !! | return i < _storage!!.size | _storage is non-null whenever doubles is null
 runtime/Array.kt | !! | stableSort(order, defined) { a, b -> texts[a as Int]!! < texts[b as Int]!! } | texts holds a string for every defined index being sorted
-runtime/Collections.kt | !! | val x = jsIdentity(a)!! | nullish values returned before reaching identity comparison
-runtime/Collections.kt | !! | val y = jsIdentity(b)!! | nullish values returned before reaching identity comparison
-runtime/Dynamic.kt | !! | "" -> Boolean::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Byte::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Char::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Short::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Int::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Long::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Float::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | "" -> Double::class.javaPrimitiveType!! | a primitive wrapper class has a primitive type
-runtime/Dynamic.kt | !! | type.isEnum && value >= 0 && value.toInt() < type.enumConstants!!.size -> 20 | type.isEnum checked before
-runtime/Dynamic.kt | !! | value is Double && type.isEnum -> type.enumConstants!![value.toInt()] | type.isEnum checked before
-runtime/Dynamic.kt | !! | val element = type.componentType!! | an array class has a component type
-runtime/Dynamic.kt | !! | JavaArray.set(target, index.toInt(), toJavaValue(value, target.javaClass.componentType!!)) | an array class has a component type
-runtime/Intl.kt | !! | private val usage: String = stringOption(options, "", listOf("", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val sensitivity: String = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val caseFirst: String = stringOption(options, "", listOf("", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val granularity: String = stringOption(options, "", listOf("", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val style: String = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val currencyDisplay = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val currencySign = stringOption(options, "", listOf("", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val notation = stringOption(options, "", listOf("", "", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val compactDisplay = stringOption(options, "", listOf("", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val signDisplay = stringOption(options, "", listOf("", "", "", "", ""), "")!! | an option read with a default is never null
-runtime/Intl.kt | !! | private val minimumIntegerDigits = numberOption(options, "", 1, 21, 1)!! | an option read with a default is never null
 runtime/Intl.kt | !! | var d = digits!!.copy() | set by the branch before
 runtime/Intl.kt | !! | return datePattern ?: timePattern!! | set by the branch before
 runtime/Iterators.kt | !! | open fun jsIterator(): JSIterator<T> = make!!() | set by the initializer that made this iterator kind
 runtime/Iterators.kt | !! | val b = body!! | set by the initializer that made this iterator kind
 runtime/Iterators.kt | !! | open fun jsAsyncIterator(): JSAsyncIterator<T> = make!!() | set by the initializer that made this iterator kind
-runtime/Language.kt | !! | return target!! | jsIsNullish(target) threw on the line above
-runtime/Language.kt | !! | is Function<*>, is JSFunction -> jsFunctionProperties(v, true)!!.defineProperty(key, d) | create = true always gives the properties
 runtime/Lowering.kt | !! | if (remaining == 0) resolvers.resolve(finish(values.map { it!! })) | Promise.all settles with every slot filled
 runtime/Promise.kt | !! | val read = viewRead!! | viewed and viewRead are always set together on a viewed promise
 runtime/Promise.kt | !! | if (remaining == 0) resolvers.resolve(JSArray(values.map { it!! })) | Promise.all settles with every slot filled
 runtime/Realm.kt | !! | return result!!.getOrThrow() | the realm sets the result before the latch it waits on opens
-runtime/RegExp.kt | !! | fun search(s: String, from: Int, sticky: Boolean): IntArray? = regexMachines.get()!!.search(this, s, | a ThreadLocal with an initial value
 runtime/RegExp.kt | !! | val p = program!! | compiled before any match
-runtime/Values.kt | !! | val x = jsIdentity(p)!! | nullish values returned before reaching identity comparison
-runtime/Values.kt | !! | val y = jsIdentity(q)!! | nullish values returned before reaching identity comparison
-runtime/Values.kt | !! | if (jsIsNullish(value) || value is JSArray<*> || value!!.javaClass.isArray) return jsArrayFrom(value, element) | jsIsNullish(value) short-circuits null before value!!
-runtime/Values.kt | !! | jsFunctionProperties(it, true)!!.put("", "") | create = true always gives the properties
-runtime/Values.kt | !! | jsFunctionProperties(it, true)!!.apply { | create = true always gives the properties
-runtime/Values.kt | !! | else jsFunctionProperties(target, true)!!.put(key, value) | create = true always gives the properties
-runtime/Values.kt | !! | x!!; y!! | nullish returned on the line above
-runtime/Values.kt | !! | internal val jsJoinGuard: ArrayList<Any> get() = joinGuards.get()!! | a ThreadLocal with an initial value
-runtime/Workers.kt | !! | for (b in buffers) seen[b!!] = (b as JSArrayBuffer).transfer() | each was checked to be a JSArrayBuffer in the loop above
 # Any app's generated code (`app:*`): emitter output, whatever the app.
 app:* | ! | ! | scheduled for removal: a native or optional value placed where Swift wants it present; the trust rule makes it a checked read
 app:* | IUO | ! | scheduled for removal: a field the constructor sets, typed T! so Swift lets it start unset; the trust rule holds it optional

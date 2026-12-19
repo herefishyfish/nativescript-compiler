@@ -862,14 +862,14 @@ class JSJavaPackage(val name: String) : JSDynamic {
 fun jsArrayCreate(type: Any?, length: Double): Any {
     val element = when (type) {
         is Class<*> -> type
-        "boolean" -> Boolean::class.javaPrimitiveType!!
-        "byte" -> Byte::class.javaPrimitiveType!!
-        "char" -> Char::class.javaPrimitiveType!!
-        "short" -> Short::class.javaPrimitiveType!!
-        "int" -> Int::class.javaPrimitiveType!!
-        "long" -> Long::class.javaPrimitiveType!!
-        "float" -> Float::class.javaPrimitiveType!!
-        "double" -> Double::class.javaPrimitiveType!!
+        "boolean" -> java.lang.Boolean.TYPE
+        "byte" -> java.lang.Byte.TYPE
+        "char" -> java.lang.Character.TYPE
+        "short" -> java.lang.Short.TYPE
+        "int" -> java.lang.Integer.TYPE
+        "long" -> java.lang.Long.TYPE
+        "float" -> java.lang.Float.TYPE
+        "double" -> java.lang.Double.TYPE
         is String -> Class.forName(type)
         else -> throw JSException(JSTypeError("Array.create: ${jsTypeof(type)} is no Java type"))
     }
@@ -980,7 +980,7 @@ private fun javaScore(value: Any?, type: Class<*>): Int? {
             type == java.lang.Double::class.java || type == java.lang.Number::class.java -> 9
             type == Any::class.java -> 30
             // A Java enum core's code types as a number (`getNativeRenderingMode(): number`): the kit holds it by its ordinal.
-            type.isEnum && value >= 0 && value.toInt() < type.enumConstants!!.size -> 20
+            type.isEnum && value >= 0 && value.toInt() < (type.enumConstants?.size ?: 0) -> 20
             else -> null
         }
         is String -> when {
@@ -1018,10 +1018,10 @@ fun toJavaValue(value: Any?, type: Class<*>): Any? = when {
         Char::class.javaPrimitiveType -> value.toLong().toInt().toChar()
         else -> value
     }
-    value is Double && type.isEnum -> type.enumConstants!![value.toInt()]
+    value is Double && type.isEnum -> type.enumConstants?.getOrNull(value.toInt())
     value is String && type == Char::class.javaPrimitiveType -> value[0]
     value is JSArray<*> && type.isArray -> {
-        val element = type.componentType!!
+        val element = type.componentType ?: Any::class.java
         val array = JavaArray.newInstance(element, value.storage.size)
         value.storage.forEachIndexed { i, v -> JavaArray.set(array, i, toJavaValue(v, element)) }
         array
@@ -1085,7 +1085,8 @@ fun jsJavaSet(target: Any, key: String, value: Any?) {
     if (target.javaClass.isArray) {
         val index = jsArrayIndex(key) ?: return
         if (index >= JavaArray.getLength(target)) throw JSException(JSRangeError("Index $index out of a Java array of ${JavaArray.getLength(target)}"))
-        JavaArray.set(target, index.toInt(), toJavaValue(value, target.javaClass.componentType!!))
+        val element = target.javaClass.componentType ?: Any::class.java
+        JavaArray.set(target, index.toInt(), toJavaValue(value, element))
         return
     }
     val static = target is Class<*>

@@ -159,8 +159,8 @@ fun <T : Any> jsWeakRefTarget(target: T?): T = target ?: throw JSException(JSTyp
 
 /** App code's `new WeakRef(value)` of an untyped value: only an object can be held weakly. */
 fun <T : Any> jsWeakTarget(target: T?): T {
-    if (jsIsNullish(target) || target is Double || target is String || target is Boolean || target is JSBigInt) throw JSException(JSTypeError("WeakRef: invalid target"))
-    return target!!
+    if (target == null || target === JSNull || target is Unit || target is Double || target is String || target is Boolean || target is JSBigInt) throw JSException(JSTypeError("WeakRef: invalid target"))
+    return target
 }
 
 /**
@@ -523,7 +523,7 @@ fun jsDefineProperty(target: Any?, key: String, descriptor: Any?): Any? {
             if (made && v is JSKeyOrdered && v.jsOrder != null && !jsIsSymbolKey(key)) v.jsKeyMade(key)
             if (made && v is JSKeysMade && v.jsMade != null && !jsIsSymbolKey(key)) jsMadeAgain(v, key)
         }
-        is Function<*>, is JSFunction -> jsFunctionProperties(v, true)!!.defineProperty(key, d)
+        is Function<*>, is JSFunction -> jsEnsureFunctionProperties(v).defineProperty(key, d)
         is JSError -> v.defineOwn(key, d)
         is JSArray<*> -> when {
             key == "length" -> {

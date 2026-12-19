@@ -1633,7 +1633,7 @@ private class RegexProgram(root: RNode, val groupCount: Int, val groupNames: Lis
     }
 
     /** The capture slots of the first match at or after `from` (exactly there when `sticky`), or null. */
-    fun search(s: String, from: Int, sticky: Boolean): IntArray? = regexMachines.get()!!.search(this, s, from, sticky)
+    fun search(s: String, from: Int, sticky: Boolean): IntArray? = (regexMachines.get() ?: RegexVM().also { regexMachines.set(it) }).search(this, s, from, sticky)
 }
 
 private val regexMachines = object : ThreadLocal<RegexVM>() {
