@@ -39,6 +39,7 @@ on:
         type: choice
         options:
           - latest
+          - beta
           - alpha
           - next
       scope:
@@ -428,10 +429,12 @@ jobs:
             if npm publish "$TGZ" --access public --tag "$TAG"; then
               echo "✓ Published ${PKG}@${VERSION} (tag: ${TAG})"
               PUBLISHED+=("$PKG")
-              # Keep alpha and latest in sync while packages are pre-release (best-effort; requires "Allow npm dist-tag" on npmjs.com OIDC settings).
+              # Keep alpha/beta and latest in sync while packages are pre-release (best-effort; requires "Allow npm dist-tag" on npmjs.com OIDC settings).
               SECONDARY_TAG=""
               if [[ "$TAG" == "latest" && "$VERSION" == *-alpha.* ]]; then
                 SECONDARY_TAG="alpha"
+              elif [[ "$TAG" == "latest" && "$VERSION" == *-beta.* ]]; then
+                SECONDARY_TAG="beta"
               elif [[ "$TAG" != "latest" ]]; then
                 CURRENT_LATEST="$(npm view "$PKG" dist-tags.latest 2>/dev/null || true)"
                 if [[ -z "$CURRENT_LATEST" || "$CURRENT_LATEST" == *-* ]]; then
