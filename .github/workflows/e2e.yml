@@ -159,7 +159,19 @@ jobs:
           E2E_IOS_DEVICE: ${{ steps.sim.outputs.udid }}
         run: |
           npm ci --no-audit --no-fund
+          set +e
           npx e2e run --target ios --tag "${{ matrix.template }}" --reporter list,junit
+          rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "iOS runner failed to start (exit 3); wiping derived runner cache, rebooting simulator, and retrying once..."
+            rm -rf ~/.agent-device/apple-runner/derived
+            xcrun simctl shutdown "$E2E_IOS_DEVICE" 2>/dev/null || true
+            xcrun simctl boot "$E2E_IOS_DEVICE"
+            xcrun simctl bootstatus "$E2E_IOS_DEVICE" -b
+            npx e2e run --target ios --tag "${{ matrix.template }}" --reporter list,junit
+            rc=$?
+          fi
+          exit "$rc"
 
       - name: Clean up simulator
         if: always() && steps.sim.outputs.udid != ''
