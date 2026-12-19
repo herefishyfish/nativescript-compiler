@@ -388,7 +388,7 @@ These are measured opportunities, not commitments.
 Other projects compile JavaScript or TypeScript ahead of time:
 
 - **Static Hermes** compiles typed JavaScript to native code inside the Hermes runtime.
-- **Bun's AOT compiler** generates machine code from whole-program analysis and keeps Bun's runtime services.
+- **[Bun's AOT compiler](https://bun.com/blog/bun-v1.5)** generates machine code from whole-program analysis and keeps Bun's runtime services.
 - **ScriptC** (Vercel Labs) compiles TypeScript through LLVM to executables, or to static libraries for iOS and
   Android called through a C ABI.
 
