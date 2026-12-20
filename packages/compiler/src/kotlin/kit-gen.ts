@@ -89,7 +89,7 @@ export function coreFilesAndroid(core: string, modules: string[]): string[] {
 			take(m);
 			continue;
 		}
-		for (const f of readdirSync(join(core, m), { recursive: true }).sort() as string[]) if (statSync(join(core, m, f)).isFile()) take(m + f);
+		for (const f of readdirSync(join(core, m), { recursive: true }).sort() as string[]) if (statSync(join(core, m, f)).isFile()) take(m + f.replace(/\\/g, '/'));
 	}
 	return [...out].sort();
 }
@@ -111,36 +111,40 @@ export function moduleObjectName(rel: string): string {
 }
 
 export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
-	const core = resolve(o.core);
+	const slash = (p: string) => p.replace(/\\/g, '/');
+	const pjoin = (...parts: string[]) => slash(join(...parts));
+	const prel = (from: string, to: string) => slash(relative(from, to));
+	const core = slash(resolve(o.core));
+	const declarations = slash(resolve(o.declarations));
 	const rels = coreFilesAndroid(core, o.modules);
 	const extraFiles = new Map<string, string>();
 	for (const [rel, disk] of Object.entries(o.extra ?? {})) {
-		const abs = join(core, rel);
+		const abs = pjoin(core, rel);
 		if (!existsSync(disk)) throw new Error(`${disk} is missing`);
 		extraFiles.set(abs, disk);
 		if (!rels.includes(rel)) rels.push(rel);
 	}
 	rels.sort();
-	const compiled = new Set(rels.map((r) => join(core, r)));
+	const compiled = new Set(rels.map((r) => pjoin(core, r)));
 	const read = o.read ?? ((f: string) => readFileSync(f, 'utf8'));
-	const modules = resolve(o.declarations, '../..');
-	const typesAndroid = resolve(o.typesAndroid ?? kitPackageDir('@nativescript/types-android', core, o.declarations, 'index.d.ts'));
+	const modules = slash(resolve(declarations, '../..'));
+	const typesAndroid = slash(resolve(o.typesAndroid ?? kitPackageDir('@nativescript/types-android', core, declarations, 'index.d.ts')));
 	if (!existsSync(join(typesAndroid, 'index.d.ts'))) throw new Error(`no @nativescript/types-android at ${typesAndroid}: install it beside the declarations, or pass typesAndroid`);
-	const widgets = o.widgets ?? join(o.declarations, 'platforms/android/widgets-release.aar');
+	const widgets = o.widgets ?? join(declarations, 'platforms/android/widgets-release.aar');
 	if (!existsSync(widgets)) throw new Error(`no widgets AAR at ${widgets}: build core, or pass widgets`);
 	const packageFiles = new Map<string, string>();
 	const packageEntries = new Map<string, string>();
 	for (const [pkg, list] of Object.entries(o.packages ?? {})) {
-		const dir = kitPackageDir(pkg, core, o.declarations, list[0]);
+		const dir = slash(kitPackageDir(pkg, core, declarations, list[0]));
 		list.forEach((f, k) => {
-			const abs = join(dir, f);
+			const abs = pjoin(dir, f);
 			if (!existsSync(abs)) throw new Error(`${abs} is missing: install ${pkg} as core's package.json has it`);
 			packageFiles.set(abs, `npm/${pkg}/${f}`);
 			compiled.add(abs);
 			if (k === 0) packageEntries.set(pkg, abs);
 		});
 	}
-	const relOf = (abs: string) => packageFiles.get(abs) ?? relative(core, abs);
+	const relOf = (abs: string) => packageFiles.get(abs) ?? prel(core, abs);
 
 	const options: ts.CompilerOptions = {
 		// Core's own compiler settings: ES2020 class fields (a redeclared field does not reset), legacy decorators, not strict.
@@ -162,7 +166,7 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 	host.fileExists = (name) => extraFiles.has(name) || baseFileExists(name);
 	const sources = new Map<string, string>();
 	const MOOT = '/__moot__/';
-	const isMoot = (abs: string) => (o.moot ?? []).some((d) => relative(core, abs).startsWith(d));
+	const isMoot = (abs: string) => (o.moot ?? []).some((d) => prel(core, abs).startsWith(d));
 	host.getSourceFile = (name, version, onError) => {
 		if (name.startsWith(MOOT)) return ts.createSourceFile(name, 'declare const moot: any;\nexport = moot;\n', version, true);
 		if (!compiled.has(name)) return readLib(name, version, onError);
@@ -171,8 +175,8 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 		return ts.createSourceFile(name, foldPlatform(withCoreDefines(sources.get(name)!), name, 'android'), version, true);
 	};
 	const declarationOf = (abs: string): string | undefined => {
-		const rel = relative(core, abs).replace(/\.(android\.)?ts$/, '');
-		for (const c of [`${rel}.d.ts`, `${rel}/index.d.ts`]) if (existsSync(join(o.declarations, c))) return join(o.declarations, c);
+		const rel = prel(core, abs).replace(/\.(android\.)?ts$/, '');
+		for (const c of [`${rel}.d.ts`, `${rel}/index.d.ts`]) if (existsSync(join(declarations, c))) return pjoin(declarations, c);
 		return undefined;
 	};
 	const resolutions = new Map<string, string>();
@@ -181,30 +185,30 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 			const m = lit.text;
 			let file: string | undefined;
 			if (m.startsWith('.') && containing.startsWith(core + '/')) {
-				const base = resolve(dirname(containing), m.replace(/\.js$/, ''));
+				const base = slash(resolve(dirname(containing), m.replace(/\.js$/, '')));
 				const source = [`${base}.android.ts`, `${base}.ts`, `${base}/index.android.ts`, `${base}/index.ts`].find((c) => existsSync(c));
 				const self = (m === '.' || m === './index') && source === containing;
-				file = source && isMoot(source) ? MOOT + relative(core, source).replace(/\.ts$/, '.d.ts') : source && compiled.has(source) && !self ? source : declarationOf(source ?? base);
+				file = source && isMoot(source) ? MOOT + prel(core, source).replace(/\.ts$/, '.d.ts') : source && compiled.has(source) && !self ? source : declarationOf(source ?? base);
 			}
-			if (m.startsWith('.') && packageFiles.has(containing)) file = [resolve(dirname(containing), m.replace(/\.js$/, '.ts')), resolve(dirname(containing), m) + '.ts'].find((c) => packageFiles.has(c));
+			if (m.startsWith('.') && packageFiles.has(containing)) file = [slash(resolve(dirname(containing), m.replace(/\.js$/, '.ts'))), slash(resolve(dirname(containing), m)) + '.ts'].find((c) => packageFiles.has(c));
 			if (!file && packageEntries.has(m) && (containing.startsWith(core + '/') || packageFiles.has(containing))) file = packageEntries.get(m);
 			if (!file && containing.startsWith(core + '/') && /^[@a-z]/i.test(m) && !m.startsWith('@nativescript/')) file = `${MOOT}npm/${m}.d.ts`;
 			if (file) {
 				resolutions.set(`${containing}\0${m}`, file);
 				return { resolvedModule: { resolvedFileName: file, extension: file.endsWith('.d.ts') ? ts.Extension.Dts : ts.Extension.Ts } };
 			}
-			const r = ts.resolveModuleName(m, containing.startsWith(core + '/') ? join(modules, '..', 'index.ts') : containing, options, host);
+			const r = ts.resolveModuleName(m, containing.startsWith(core + '/') ? pjoin(modules, '..', 'index.ts') : containing, options, host);
 			if (r.resolvedModule) resolutions.set(`${containing}\0${m}`, r.resolvedModule.resolvedFileName);
 			return r;
 		});
-	const roots = [...compiled, join(core, 'index.ts'), join(typesAndroid, 'index.d.ts'), join(o.declarations, 'global-types.d.ts')];
+	const roots = [...compiled, pjoin(core, 'index.ts'), pjoin(typesAndroid, 'index.d.ts'), pjoin(declarations, 'global-types.d.ts')];
 	const program = ts.createProgram(roots, options, host);
 	const checker = program.getTypeChecker();
 	const files = program.getSourceFiles().filter((f) => compiled.has(f.fileName));
 
-	const counterparts = new Map<string, Record<string, string>>(Object.entries(o.counterparts ?? {}).map(([f, m]) => [f.startsWith('npm:') ? `${MOOT}npm/${f.slice(4)}.d.ts` : f.startsWith('moot:') ? MOOT + f.slice(5).replace(/\.ts$/, '.d.ts') : f.startsWith('~/') ? f : join(core, f), m]));
+	const counterparts = new Map<string, Record<string, string>>(Object.entries(o.counterparts ?? {}).map(([f, m]) => [f.startsWith('npm:') ? `${MOOT}npm/${f.slice(4)}.d.ts` : f.startsWith('moot:') ? MOOT + f.slice(5).replace(/\.ts$/, '.d.ts') : f.startsWith('~/') ? f : pjoin(core, f), m]));
 	// Which of core's modules run on the main thread only; an `any` module importing a `ui` one stops the generation.
-	const threads = moduleThreads({ program, modules: rels.map((r) => join(core, r)), coreModuleOf: (f) => (f.startsWith(core + '/') ? relative(core, f) : null) });
+	const threads = moduleThreads({ program, modules: rels.map((r) => pjoin(core, r)), coreModuleOf: (f) => (f.startsWith(core + '/') ? prel(core, f) : null) });
 	const sourceLines = new SourceLines(new Map());
 	const classPath = androidClassPath(widgets);
 	const translator = new Translator(checker, new Map(), files, {
@@ -216,7 +220,7 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 			counterpart: (file, name) => counterparts.get(file)?.[name] ?? null,
 			moduleName: (file) => (compiled.has(file) ? moduleObjectName(relOf(file)) : null),
 			internalTypes: handWrittenTypes(),
-			resultShapes: resultShapesOf(files, checker, program.getSourceFile(join(core, 'index.ts'))!),
+			resultShapes: resultShapesOf(files, checker, program.getSourceFile(pjoin(core, 'index.ts'))!),
 		},
 		moduleThread: (file) => threads.get(file),
 		appModule: KIT_PACKAGE,
@@ -231,7 +235,7 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 	const native = translator.native as AndroidNativeAPI;
 
 	const errors: string[] = [];
-	const order = evaluationOrder(program, [...compiled], (c, s) => resolutions.get(`${c}\0${s}`), [join(core, 'index.ts')]);
+	const order = evaluationOrder(program, [...compiled], (c, s) => resolutions.get(`${c}\0${s}`), [pjoin(core, 'index.ts')]);
 	const out: KotlinKitFile[] = [];
 	const paths = new Map<KotlinKitFile, string>();
 	const inits: string[] = [];
@@ -277,11 +281,11 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 	}
 	// A declaration file of core's (`ui/dialogs/index.d.ts`) stands for the compiled file beside it.
 	const sourceOf = (dts: string): string | null => {
-		if (!dts.startsWith(resolve(o.declarations) + '/')) return null;
-		const rel = relative(o.declarations, dts).replace(/\.d\.ts$/, '');
-		return [`${rel}.android.ts`, `${rel}.ts`].map((c) => join(core, c)).find((c) => compiled.has(c)) ?? null;
+		if (!dts.startsWith(declarations + '/')) return null;
+		const rel = prel(declarations, dts).replace(/\.d\.ts$/, '');
+		return [`${rel}.android.ts`, `${rel}.ts`].map((c) => pjoin(core, c)).find((c) => compiled.has(c)) ?? null;
 	};
-	const exported = indexExports(program, checker, join(core, 'index.ts'), compiled, (f) => moduleObjectName(relOf(f)), sourceOf, out);
+	const exported = indexExports(program, checker, pjoin(core, 'index.ts'), compiled, (f) => moduleObjectName(relOf(f)), sourceOf, out);
 	// The statement markers, taken out before the imports are written, become the line table a stack trace's kit
 	// frames are read with (retrace.ts): `[first Kotlin line, core file, its line]` ranges.
 	const lines: Record<string, [number, string, number][]> = {};
@@ -297,7 +301,7 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 		const ranges: [number, string, number][] = [];
 		body.lines.forEach((at, i) => {
 			const last = ranges.at(-1);
-			if (at ? !last || last[1] !== relative(core, at.file) || last[2] !== at.line : last && last[2] !== 0) ranges.push([i + 1, at ? relative(core, at.file) : '', at?.line ?? 0]);
+			if (at ? !last || last[1] !== prel(core, at.file) || last[2] !== at.line : last && last[2] !== 0) ranges.push([i + 1, at ? prel(core, at.file) : '', at?.line ?? 0]);
 		});
 		if (ranges.length) lines[name] = ranges;
 		return body.code;
@@ -305,9 +309,9 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 	// Translated after the shared kit's shapes, so that none of them comes from the overlay.
 	const overlay: KotlinKitFile[] = [];
 	if (o.overlay) {
-		for (const [f, m] of Object.entries(xmlFreeCounterparts({ parse: 'xmlRunTimeNotLinked', expression: 'xmlRunTimeNotLinked' }))) counterparts.set(join(core, f), { ...counterparts.get(join(core, f)), ...m });
+		for (const [f, m] of Object.entries(xmlFreeCounterparts({ parse: 'xmlRunTimeNotLinked', expression: 'xmlRunTimeNotLinked' }))) counterparts.set(pjoin(core, f), { ...counterparts.get(pjoin(core, f)), ...m });
 		for (const rel of XML_FREE_FILES) {
-			const path = join(core, rel);
+			const path = pjoin(core, rel);
 			const sf = program.getSourceFile(path)!;
 			if (rel === 'ui/builder/index.ts') pruneXmlFree(sf);
 			const result = translator.module(sf);
@@ -340,7 +344,7 @@ export function generateKotlinKit(o: KotlinKitOptions): KotlinKitResult {
 		format(overlay.map((f) => f.code)).forEach((r, k) => {
 			overlay[k].code = sourceLines.kotlin(r.code, r.formatted).code;
 		});
-	const runTime = new Set(XML_RUN_TIME_FILES.map((r) => join(core, r)));
+	const runTime = new Set(XML_RUN_TIME_FILES.map((r) => pjoin(core, r)));
 	const unkept = out
 		.filter((f) => runTime.has(paths.get(f) ?? ''))
 		.flatMap((f) => [...f.code.matchAll(/^(?:(?:open|abstract|data|sealed|internal|private)\s+)*(?:class|object|interface)\s+(\w+)/gm)].map((m) => `${KIT_PACKAGE}.${m[1]}`))
