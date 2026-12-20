@@ -146,6 +146,9 @@ export const overridesMethods = {
 			})
 			.filter(Boolean);
 		const body = this.inFunction(tsRet, () => this.functionBody(m, tsRet, '        '));
+		if (ret !== 'Unit' && tsRet === ret) {
+			return [`    override fun ${name ?? ident(m.name.getText())}(${parsed.map((p, k) => `${sig[k]}: ${p.type}`).join(', ')}): ${ret} {`, ...binds, `        return kotlin.run ${body}`, '    }'].join('\n');
+		}
 		const call = `(fun(): ${tsRet} ${body})()`;
 		const result = ret === 'Unit' ? `        ${RT.jsReport} { ${call} }` : tsRet === 'Unit' ? `        ${call}\n        return ${this.returnedNothing(m, ret)}` : `        val __result: ${tsRet} = ${call}\n        return ${this.convert('__result', tsRet, ret)}`;
 		return [`    override fun ${name ?? ident(m.name.getText())}(${parsed.map((p, k) => `${sig[k]}: ${p.type}`).join(', ')})${ret === 'Unit' ? '' : `: ${ret}`} {`, ...binds, result, '    }'].join('\n');
@@ -412,10 +415,15 @@ export const overridesMethods = {
 			})
 			.filter(Boolean);
 		const head = `    override fun ${name}(${baseTypes.map((t, k) => `${sig[k] ?? `__o${k}`}: ${t}`).join(', ')})${baseRet === 'Unit' ? '' : `: ${baseRet}`} {`;
-		// A result the base's signature takes as it is: the body is the override's own.
-		if ((ret === baseRet || (ret !== 'Unit' && baseRet !== 'Unit' && this.convert('__r', ret, baseRet) === '__r')) && !(binds.length && this.paramPrelude(m).length)) {
-			const body = this.functionBody(m, ret, '    ');
-			return [head, ...binds, body.slice(2)].join('\n');
+		// A result the base's signature takes as it is: the body is the override's own (inline kotlin.run isolates paramPrelude from binds with zero closure allocation).
+		if (ret === baseRet || (ret !== 'Unit' && baseRet !== 'Unit' && this.convert('__r', ret, baseRet) === '__r')) {
+			if (!(binds.length && this.paramPrelude(m).length)) {
+				const body = this.functionBody(m, ret, '    ');
+				return [head, ...binds, body.slice(2)].join('\n');
+			}
+			const body = this.inFunction(ret, () => this.functionBody(m, ret, '        '));
+			const result = baseRet === 'Unit' ? `        kotlin.run ${body}` : `        return kotlin.run ${body}`;
+			return [head, ...binds, result, '    }'].join('\n');
 		}
 		const body = this.inFunction(ret, () => this.functionBody(m, ret, '        '));
 		const call = `(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`;

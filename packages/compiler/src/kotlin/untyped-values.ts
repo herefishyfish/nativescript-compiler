@@ -41,6 +41,12 @@ export const untypedValuesMethods = {
 		const methodName = this.library ? '' : inferredFunctionName(fn);
 		const fnLen = scriptLength(fn);
 		const fastArity = !this.readsArguments(fn) && !params.some((q) => q.dotDotDotToken) && params.length <= 2 && fnLen === params.length;
+		const wrapBody = (paramSig: string, bindList: string[]) => {
+			const retAnn = ret === 'Unit' ? '' : `: ${ret}`;
+			const prefix = bindList.length ? `${bindList.map((b) => b + '; ').join('')}` : '';
+			const runBody = ret === 'Unit' ? `kotlin.run ${body}` : `return kotlin.run ${body}`;
+			return `fun(${paramSig})${retAnn} { ${prefix}${runBody} }`;
+		};
 		if (fastArity) {
 			const rawArgNames = params.map((_, k) => `__a${k}`);
 			const fastBinds = params.map((q, k) => `val ${ident((q.name as ts.Identifier).text)}: ${bound(q)} = ${this.fromAnyCode(this.marks.pureCode(rawArgNames[k]), bound(q), true)}`);
@@ -50,11 +56,12 @@ export const untypedValuesMethods = {
 			} else fastBinds.unshift('val __this: Any? = __self');
 			if (heldAs) fastBinds.splice(1, 0, heldBind);
 			const factory = params.length === 0 ? 'JSMethod.nullary' : params.length === 1 ? 'JSMethod.unary' : 'JSMethod.binary';
-			const ctorCall = methodName ? `${factory}(${kotlinString(methodName)})` : factory;
-			return `${ctorCall} ${lambda(['__self', ...rawArgNames], `${fastBinds.map((b) => b + '; ').join('')}(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`)}`;
+			const paramSig = ['__self: Any?', ...rawArgNames.map((n) => `${n}: Any?`)].join(', ');
+			const fnLit = wrapBody(paramSig, fastBinds);
+			return methodName ? `${factory}(${kotlinString(methodName)}, ${fnLit})` : `${factory}(${fnLit})`;
 		}
-		const ctor = methodName || fnLen !== params.length ? `JSMethod(${kotlinString(methodName)}, ${fnLen})` : 'JSMethod';
-		return `${ctor} ${lambda(['__self', '__a'], `${binds.map((b) => b + '; ').join('')}(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`)}`;
+		const fnLit = wrapBody('__self: Any?, __a: Array<out Any?>', binds);
+		return methodName || fnLen !== params.length ? `JSMethod(${kotlinString(methodName)}, ${fnLen}, ${fnLit})` : `JSMethod(${fnLit})`;
 	},
 
 	/** Library mode: a function declared to return `string | null` (or a number or boolean): null kept, as callers test for it. */
@@ -324,7 +331,10 @@ export const untypedValuesMethods = {
 		} finally {
 			for (const n of held) this.thisTypes.delete(n);
 		}
-		return `JSMethod ${lambda(['__this', '__a'], `${binds.map((b) => b + '; ').join('')}(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`)}`;
+		const retAnn = ret === 'Unit' ? '' : `: ${ret}`;
+		const prefix = binds.length ? `${binds.map((b) => b + '; ').join('')}` : '';
+		const runBody = ret === 'Unit' ? `kotlin.run ${body}` : `return kotlin.run ${body}`;
+		return `JSMethod(fun(__this: Any?, __a: Array<out Any?>)${retAnn} { ${prefix}${runBody} })`;
 	},
 
 	/** A function of the program called with untyped arguments (`fn.length` its required parameters), each read as it types it. */
