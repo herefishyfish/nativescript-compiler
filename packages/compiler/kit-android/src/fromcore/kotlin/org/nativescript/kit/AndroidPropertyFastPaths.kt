@@ -1,10 +1,12 @@
 package org.nativescript.kit
 
 import android.graphics.Rect
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.annotation.UiThread
 import org.nativescript.widgets.CommonLayoutParams
 
@@ -18,11 +20,17 @@ import org.nativescript.widgets.CommonLayoutParams
 @UiThread
 object AndroidPropertyFastPaths {
     private val EMPTY_ARGS: Array<Any?> = emptyArray()
+    private val NULL_DEFAULT = Any()
 
     // Per-ViewBase-class default native padding Rect cache (replaces per-instance JSObject expando tag on Android View).
     private val defaultPaddingsByClass = HashMap<Class<*>, Rect>(32)
 
-    // Lazily resolved symbol keys for batched LayoutParams native dispatch (no widget subclass references so R8 stays lean).
+    // Per-(ViewBase class, getDefault symbol key) cache for class-constant Android native defaults
+    // (color ColorStateList, fontSize {nativeSize} JSObject, fontInternal Typeface).
+    private val classDefaultValues = HashMap<Class<*>, HashMap<String, Any>>(16)
+
+    // Lazily resolved symbol keys for batched LayoutParams & hot View/TextBase native dispatch
+    // (no concrete widget subclass references so R8 stays lean).
     private var keysInitialized = false
     private var widthKey: String? = null
     private var heightKey: String? = null
@@ -34,20 +42,135 @@ object AndroidPropertyFastPaths {
     private var marginLeftKey: String? = null
     private var hAlignKey: String? = null
     private var vAlignKey: String? = null
+    private var bgInternalKey: String? = null
+    private var paddingInternalKey: String? = null
+    private var colorKey: String? = null
+    private var fontSizeKey: String? = null
+    private var fontInternalKey: String? = null
 
     private fun ensureKeys() {
         if (keysInitialized) return
-        widthKey = Core_ui_styling_style_properties.widthProperty.key?.key
-        heightKey = Core_ui_styling_style_properties.heightProperty.key?.key
-        maxWidthKey = Core_ui_styling_style_properties.maxWidthProperty.key?.key
-        maxHeightKey = Core_ui_styling_style_properties.maxHeightProperty.key?.key
-        marginTopKey = Core_ui_styling_style_properties.marginTopProperty.key?.key
-        marginRightKey = Core_ui_styling_style_properties.marginRightProperty.key?.key
-        marginBottomKey = Core_ui_styling_style_properties.marginBottomProperty.key?.key
-        marginLeftKey = Core_ui_styling_style_properties.marginLeftProperty.key?.key
-        hAlignKey = Core_ui_styling_style_properties.horizontalAlignmentProperty.key?.key
-        vAlignKey = Core_ui_styling_style_properties.verticalAlignmentProperty.key?.key
+        val sp = Core_ui_styling_style_properties
+        widthKey = sp.widthProperty.key?.key
+        heightKey = sp.heightProperty.key?.key
+        maxWidthKey = sp.maxWidthProperty.key?.key
+        maxHeightKey = sp.maxHeightProperty.key?.key
+        marginTopKey = sp.marginTopProperty.key?.key
+        marginRightKey = sp.marginRightProperty.key?.key
+        marginBottomKey = sp.marginBottomProperty.key?.key
+        marginLeftKey = sp.marginLeftProperty.key?.key
+        hAlignKey = sp.horizontalAlignmentProperty.key?.key
+        vAlignKey = sp.verticalAlignmentProperty.key?.key
+        bgInternalKey = sp.backgroundInternalProperty.key?.key
+        paddingInternalKey = sp.paddingInternalProperty.key?.key
+        colorKey = sp.colorProperty.key?.key
+        fontSizeKey = sp.fontSizeProperty.key?.key
+        fontInternalKey = sp.fontInternalProperty.key?.key
         keysInitialized = true
+    }
+
+    private fun cachedClassDefault(view: ViewBase, getDefKey: String): Any? {
+        val cls = view.javaClass
+        val map = classDefaultValues[cls] ?: HashMap<String, Any>(8).also { classDefaultValues[cls] = it }
+        val existing = map[getDefKey]
+        if (existing != null) return if (existing === NULL_DEFAULT) null else existing
+        val computed = invokeSymbol0(view, getDefKey)
+        map[getDefKey] = computed ?: NULL_DEFAULT
+        return computed
+    }
+
+    private fun flushDeferredPadding(view: ViewBase, nativeAndroidView: android.view.View) {
+        val l = (view.effectivePaddingLeft + (view.effectiveBorderLeftWidth ?: 0.0)).toLong().toInt()
+        val t = (view.effectivePaddingTop + (view.effectiveBorderTopWidth ?: 0.0)).toLong().toInt()
+        val r = (view.effectivePaddingRight + (view.effectiveBorderRightWidth ?: 0.0)).toLong().toInt()
+        val b = (view.effectivePaddingBottom + (view.effectiveBorderBottomWidth ?: 0.0)).toLong().toInt()
+        if (nativeAndroidView.paddingLeft != l || nativeAndroidView.paddingTop != t ||
+            nativeAndroidView.paddingRight != r || nativeAndroidView.paddingBottom != b
+        ) {
+            nativeAndroidView.setPadding(l, t, r, b)
+        }
+    }
+
+    private fun tryFastDirectStyleSetter(
+        view: ViewBase,
+        style: Style,
+        nativeAndroidView: android.view.View,
+        symKey: String,
+        setNativeKey: String,
+        getDefault: JSSymbol?,
+        defaultValueKey: JSSymbol?,
+        value: Any?,
+        isBgOrText: Boolean,
+    ): Int {
+        // Returns: 0 = not handled, 1 = handled (normal), 2 = handled backgroundInternal (also applied padding), 3 = deferred paddingInternal
+        if (symKey == bgInternalKey && (view is LayoutBase || view is TextBase) && value is Background) {
+            if (defaultValueKey != null && !jsHasSym(style, defaultValueKey)) {
+                val defVal = if (nativeAndroidView.background == null) null
+                else if (getDefault != null && !hasInstanceSymbolOverride(view, getDefault.key)) cachedClassDefault(view, getDefault.key)
+                else if (getDefault != null && hasSymbolHandler(view, getDefault.key)) invokeSymbol0(view, getDefault.key)
+                else null
+                jsSetSym(style, defaultValueKey, defVal)
+            }
+            AndroidFastPaths.onBackgroundOrBorderPropertyChanged(view as View)
+            return 2
+        }
+        if (symKey == paddingInternalKey) {
+            if ((view is LayoutBase && nativeAndroidView is org.nativescript.widgets.LayoutBase) ||
+                (view is TextBase && nativeAndroidView is TextView && view.javaClass.simpleName != "Button")
+            ) {
+                return 3
+            }
+        }
+        if (isBgOrText && view is TextBase && nativeAndroidView is TextView) {
+            when (symKey) {
+                colorKey -> {
+                    if (value is Color && view.formattedText == null) {
+                        if (defaultValueKey != null && !jsHasSym(style, defaultValueKey) && getDefault != null) {
+                            val defVal = if (!hasInstanceSymbolOverride(view, getDefault.key)) {
+                                cachedClassDefault(view, getDefault.key)
+                            } else {
+                                invokeSymbol0(view, getDefault.key)
+                            }
+                            jsSetSym(style, defaultValueKey, defVal)
+                        }
+                        nativeAndroidView.setTextColor(value.android.toLong().toInt())
+                        return 1
+                    }
+                }
+                fontSizeKey -> {
+                    if (value is Double && !value.isNaN()) {
+                        if (defaultValueKey != null && !jsHasSym(style, defaultValueKey) && getDefault != null) {
+                            val defVal = if (!hasInstanceSymbolOverride(view, getDefault.key)) {
+                                cachedClassDefault(view, getDefault.key)
+                            } else {
+                                invokeSymbol0(view, getDefault.key)
+                            }
+                            jsSetSym(style, defaultValueKey, defVal)
+                        }
+                        nativeAndroidView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, value.toFloat())
+                        return 1
+                    }
+                }
+                fontInternalKey -> {
+                    if (value is Font__font_android && view.formattedText == null) {
+                        if (defaultValueKey != null && !jsHasSym(style, defaultValueKey) && getDefault != null) {
+                            val defVal = if (!hasInstanceSymbolOverride(view, getDefault.key)) {
+                                cachedClassDefault(view, getDefault.key)
+                            } else {
+                                invokeSymbol0(view, getDefault.key)
+                            }
+                            jsSetSym(style, defaultValueKey, defVal)
+                        }
+                        val tf = value.getAndroidTypeface() as? android.graphics.Typeface
+                        if (nativeAndroidView.typeface !== tf) {
+                            nativeAndroidView.typeface = tf
+                        }
+                        return 1
+                    }
+                }
+            }
+        }
+        return 0
     }
 
     private fun layoutRound(value: Double): Int {
@@ -413,15 +536,12 @@ object AndroidPropertyFastPaths {
 
                     val defaultKey = prop.defaultValueKey
                     if (defaultKey != null) {
-                        val defKeyStr = defaultKey.key
-                        if (!st.containsKey(defKeyStr)) {
-                            val getDef = prop.getDefault
-                            val defVal = if (getDef != null && hasSymbolHandler(view, getDef.key)) {
-                                invokeSymbol0(view, getDef.key)
-                            } else {
-                                prop.defaultValue
+                        val getDef = prop.getDefault
+                        if (getDef != null && hasSymbolHandler(view, getDef.key)) {
+                            val defKeyStr = defaultKey.key
+                            if (!st.containsKey(defKeyStr)) {
+                                jsSetSym(view, defaultKey, invokeSymbol0(view, getDef.key))
                             }
-                            jsSetSym(view, defaultKey, defVal)
                         }
                     }
                     invokeSymbol1(view, setNativeKey, st[symKey])
@@ -440,6 +560,8 @@ object AndroidPropertyFastPaths {
                 val initialCount = nk.size
                 var lp: ViewGroup.LayoutParams? = null
                 var lpDirty = false
+                var paddingDirty = false
+                var paddingAppliedByBg = false
 
                 for (i in 0 until initialCount) {
                     val symKey = nk[i]
@@ -477,16 +599,14 @@ object AndroidPropertyFastPaths {
                         if (plKind >= 0) {
                             val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
                             if (applyPercentLengthToLp(targetLp, plKind, st[symKey])) {
-                                if (defaultValueKey != null && !st.containsKey(defaultValueKey.key)) {
-                                    jsSetSym(style, defaultValueKey, defaultValue)
-                                }
                                 lpDirty = true
                                 continue
                             }
                         } else if (symKey == hAlignKey) {
                             val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
                             if (defaultValueKey != null && !st.containsKey(defaultValueKey.key)) {
-                                jsSetSym(style, defaultValueKey, getHorizontalAlignmentFromLp(lp ?: nativeAndroidView.layoutParams))
+                                val defAlign = getHorizontalAlignmentFromLp(lp ?: nativeAndroidView.layoutParams)
+                                if (defAlign != defaultValue) jsSetSym(style, defaultValueKey, defAlign)
                             }
                             if (applyHorizontalAlignmentToLp(view as View, targetLp, st[symKey] as? String)) {
                                 lpDirty = true
@@ -495,10 +615,24 @@ object AndroidPropertyFastPaths {
                         } else if (symKey == vAlignKey) {
                             val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
                             if (defaultValueKey != null && !st.containsKey(defaultValueKey.key)) {
-                                jsSetSym(style, defaultValueKey, getVerticalAlignmentFromLp(lp ?: nativeAndroidView.layoutParams))
+                                val defAlign = getVerticalAlignmentFromLp(lp ?: nativeAndroidView.layoutParams)
+                                if (defAlign != defaultValue) jsSetSym(style, defaultValueKey, defAlign)
                             }
                             if (applyVerticalAlignmentToLp(targetLp, st[symKey] as? String)) {
                                 lpDirty = true
+                                continue
+                            }
+                        } else {
+                            val direct = tryFastDirectStyleSetter(
+                                view, style, nativeAndroidView, symKey, setNativeKey, getDefault, defaultValueKey, st[symKey], true
+                            )
+                            if (direct == 1) continue
+                            if (direct == 2) {
+                                paddingAppliedByBg = true
+                                continue
+                            }
+                            if (direct == 3) {
+                                paddingDirty = true
                                 continue
                             }
                         }
@@ -511,17 +645,15 @@ object AndroidPropertyFastPaths {
 
                     if (!hasSymbolHandler(view, setNativeKey)) continue
 
-                    if (defaultValueKey != null && !st.containsKey(defaultValueKey.key)) {
-                        val defVal = if (getDefault != null && hasSymbolHandler(view, getDefault.key)) {
-                            invokeSymbol0(view, getDefault.key)
-                        } else {
-                            defaultValue
-                        }
-                        jsSetSym(style, defaultValueKey, defVal)
+                    if (defaultValueKey != null && getDefault != null && hasSymbolHandler(view, getDefault.key) && !st.containsKey(defaultValueKey.key)) {
+                        jsSetSym(style, defaultValueKey, invokeSymbol0(view, getDefault.key))
                     }
                     invokeSymbol1(view, setNativeKey, st[symKey])
                 }
 
+                if (paddingDirty && !paddingAppliedByBg && nativeAndroidView != null) {
+                    flushDeferredPadding(view, nativeAndroidView)
+                }
                 if (lpDirty && lp != null && nativeAndroidView != null) {
                     nativeAndroidView.layoutParams = lp
                 }
@@ -529,7 +661,7 @@ object AndroidPropertyFastPaths {
         }
     }
 
-    /** Zero-closure, batched-LayoutParams flush of incrementally suspended native property updates. */
+    /** Zero-closure, batched-LayoutParams/padding flush of incrementally suspended native property updates. */
     fun applyPendingNativeSetters(view: ViewBase?) {
         if (view == null) return
         val suspended = view._suspendedUpdates ?: return
@@ -544,6 +676,8 @@ object AndroidPropertyFastPaths {
         val nativeAndroidView = if (view is View && !JSPatches.any) view.nativeViewProtected as? android.view.View else null
         var lp: ViewGroup.LayoutParams? = null
         var lpDirty = false
+        var paddingDirty = false
+        var paddingAppliedByBg = false
 
         for (i in 0 until count) {
             val propertyName = nk[i]
@@ -561,14 +695,59 @@ object AndroidPropertyFastPaths {
                         val plKind = percentLengthKind(symKey)
                         if (plKind >= 0) {
                             val value = if (rawProp.isSet(s)) {
-                                if (defKey != null && !jsHasSym(s, defKey)) jsSetSym(s, defKey, rawProp.defaultValue)
                                 jsGetSym(s, propKey)
                             } else {
-                                if (defKey != null) jsGetSym(s, defKey) else rawProp.defaultValue
+                                if (defKey != null && jsHasSym(s, defKey)) jsGetSym(s, defKey) else rawProp.defaultValue
                             }
                             val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
                             if (applyPercentLengthToLp(targetLp, plKind, value)) {
                                 lpDirty = true
+                                continue
+                            }
+                        } else if (symKey == hAlignKey) {
+                            val isSetNow = rawProp.isSet(s)
+                            val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
+                            val value = if (isSetNow) {
+                                if (defKey != null && !jsHasSym(s, defKey)) {
+                                    val defAlign = getHorizontalAlignmentFromLp(lp ?: nativeAndroidView.layoutParams)
+                                    if (defAlign != rawProp.defaultValue) jsSetSym(s, defKey, defAlign)
+                                }
+                                jsGetSym(s, propKey)
+                            } else {
+                                if (defKey != null && jsHasSym(s, defKey)) jsGetSym(s, defKey) else rawProp.defaultValue
+                            }
+                            if (applyHorizontalAlignmentToLp(view as View, targetLp, value as? String)) {
+                                lpDirty = true
+                                continue
+                            }
+                        } else if (symKey == vAlignKey) {
+                            val isSetNow = rawProp.isSet(s)
+                            val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
+                            val value = if (isSetNow) {
+                                if (defKey != null && !jsHasSym(s, defKey)) {
+                                    val defAlign = getVerticalAlignmentFromLp(lp ?: nativeAndroidView.layoutParams)
+                                    if (defAlign != rawProp.defaultValue) jsSetSym(s, defKey, defAlign)
+                                }
+                                jsGetSym(s, propKey)
+                            } else {
+                                if (defKey != null && jsHasSym(s, defKey)) jsGetSym(s, defKey) else rawProp.defaultValue
+                            }
+                            if (applyVerticalAlignmentToLp(targetLp, value as? String)) {
+                                lpDirty = true
+                                continue
+                            }
+                        } else if (rawProp.isSet(s)) {
+                            val value = jsGetSym(s, propKey)
+                            val direct = tryFastDirectStyleSetter(
+                                view, s, nativeAndroidView, symKey, setNativeKey, rawProp.getDefault, defKey, value, true
+                            )
+                            if (direct == 1) continue
+                            if (direct == 2) {
+                                paddingAppliedByBg = true
+                                continue
+                            }
+                            if (direct == 3) {
+                                paddingDirty = true
                                 continue
                             }
                         }
@@ -581,18 +760,13 @@ object AndroidPropertyFastPaths {
                     if (!hasSymbolHandler(view, setNativeKey)) continue
                     val value: Any?
                     if (rawProp.isSet(s)) {
-                        if (defKey != null && !jsHasSym(s, defKey)) {
-                            val getDef = rawProp.getDefault
-                            val defVal = if (getDef != null && hasSymbolHandler(view, getDef.key)) {
-                                invokeSymbol0(view, getDef.key)
-                            } else {
-                                rawProp.defaultValue
-                            }
-                            jsSetSym(s, defKey, defVal)
+                        val getDef = rawProp.getDefault
+                        if (defKey != null && getDef != null && hasSymbolHandler(view, getDef.key) && !jsHasSym(s, defKey)) {
+                            jsSetSym(s, defKey, invokeSymbol0(view, getDef.key))
                         }
                         value = if (propKey != null) jsGetSym(s, propKey) else jsGet(s, propertyName)
                     } else {
-                        value = if (defKey != null) jsGetSym(s, defKey) else rawProp.defaultValue
+                        value = if (defKey != null && jsHasSym(s, defKey)) jsGetSym(s, defKey) else rawProp.defaultValue
                     }
                     invokeSymbol1(view, setNativeKey, value)
                 }
@@ -608,10 +782,9 @@ object AndroidPropertyFastPaths {
                         val plKind = percentLengthKind(symKey)
                         if (plKind >= 0) {
                             val value = if (rawProp.isSet(s)) {
-                                if (defKey != null && !jsHasSym(s, defKey)) jsSetSym(s, defKey, rawProp.defaultValue)
                                 jsGetSym(s, propKey)
                             } else {
-                                if (defKey != null) jsGetSym(s, defKey) else rawProp.defaultValue
+                                if (defKey != null && jsHasSym(s, defKey)) jsGetSym(s, defKey) else rawProp.defaultValue
                             }
                             val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
                             if (applyPercentLengthToLp(targetLp, plKind, value)) {
@@ -628,18 +801,13 @@ object AndroidPropertyFastPaths {
                     if (!hasSymbolHandler(view, setNativeKey)) continue
                     val value: Any?
                     if (rawProp.isSet(s)) {
-                        if (defKey != null && !jsHasSym(s, defKey)) {
-                            val getDef = rawProp.getDefault
-                            val defVal = if (getDef != null && hasSymbolHandler(view, getDef.key)) {
-                                invokeSymbol0(view, getDef.key)
-                            } else {
-                                rawProp.defaultValue
-                            }
-                            jsSetSym(s, defKey, defVal)
+                        val getDef = rawProp.getDefault
+                        if (defKey != null && getDef != null && hasSymbolHandler(view, getDef.key) && !jsHasSym(s, defKey)) {
+                            jsSetSym(s, defKey, invokeSymbol0(view, getDef.key))
                         }
                         value = if (propKey != null) jsGetSym(s, propKey) else jsGet(s, propertyName)
                     } else {
-                        value = if (defKey != null) jsGetSym(s, defKey) else rawProp.defaultValue
+                        value = if (defKey != null && jsHasSym(s, defKey)) jsGetSym(s, defKey) else rawProp.defaultValue
                     }
                     invokeSymbol1(view, setNativeKey, value)
                 }
@@ -655,18 +823,13 @@ object AndroidPropertyFastPaths {
                     val propKey = rawProp.key
                     val value: Any?
                     if (propKey != null && jsHasSym(view, propKey)) {
-                        if (defKey != null && !jsHasSym(view, defKey)) {
-                            val getDef = rawProp.getDefault
-                            val defVal = if (getDef != null && hasSymbolHandler(view, getDef.key)) {
-                                invokeSymbol0(view, getDef.key)
-                            } else {
-                                rawProp.defaultValue
-                            }
-                            jsSetSym(view, defKey, defVal)
+                        val getDef = rawProp.getDefault
+                        if (defKey != null && getDef != null && hasSymbolHandler(view, getDef.key) && !jsHasSym(view, defKey)) {
+                            jsSetSym(view, defKey, invokeSymbol0(view, getDef.key))
                         }
                         value = jsGetSym(view, propKey)
                     } else {
-                        value = if (defKey != null) jsGetSym(view, defKey) else rawProp.defaultValue
+                        value = if (defKey != null && jsHasSym(view, defKey)) jsGetSym(view, defKey) else rawProp.defaultValue
                     }
                     invokeSymbol1(view, setNativeKey, value)
                 }
@@ -684,23 +847,21 @@ object AndroidPropertyFastPaths {
                     val target: JSExpando? = if (isStyleProp) style else view
                     val value: Any?
                     if (jsConvertedBooleanOrFalse(jsCallMethod(rawProp, "isSet", target))) {
-                        if (target != null && defKey != null && !jsHasSym(target, defKey)) {
-                            val defVal = if (getDef != null && hasSymbolHandler(view, getDef.key)) {
-                                invokeSymbol0(view, getDef.key)
-                            } else {
-                                defaultVal
-                            }
-                            jsSetSym(target, defKey, defVal)
+                        if (target != null && defKey != null && getDef != null && hasSymbolHandler(view, getDef.key) && !jsHasSym(target, defKey)) {
+                            jsSetSym(target, defKey, invokeSymbol0(view, getDef.key))
                         }
                         value = jsGet(target, propertyName)
                     } else {
-                        value = if (target != null && defKey != null) jsGetSym(target, defKey) else defaultVal
+                        value = if (target != null && defKey != null && jsHasSym(target, defKey)) jsGetSym(target, defKey) else defaultVal
                     }
                     invokeSymbol1(view, setNative.key, value)
                 }
             }
         }
 
+        if (paddingDirty && !paddingAppliedByBg && nativeAndroidView != null) {
+            flushDeferredPadding(view, nativeAndroidView)
+        }
         if (lpDirty && lp != null && nativeAndroidView != null) {
             nativeAndroidView.layoutParams = lp
         }
