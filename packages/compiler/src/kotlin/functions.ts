@@ -369,6 +369,13 @@ export const functionsMethods = {
 
 	/** A function's body block (`{ … }`), lowered when the function is async. */
 	functionBody(this: Translator, fn: ts.FunctionLikeDeclaration, ret: string, base: string, lambdaLabel: string | null = null): string {
+		if (this.library?.counterpart && (ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isClassDeclaration(fn.parent) && fn.parent.name && !isStatic(fn)) {
+			const cp = this.library.counterpart(fn.getSourceFile().fileName, `${fn.parent.name.text}.${fn.name.getText()}`);
+			if (cp) {
+				const callArgs = ['this', ...fn.parameters.filter((p) => !isThisParameter(p)).map((p, k) => this.baseParamNames.get(p) ?? (ts.isIdentifier(p.name) ? ident(p.name.text) : `__p${k}`))];
+				return `{\n${base}    ${ret === 'Unit' ? `${cp}(${callArgs.join(', ')})` : `return ${cp}(${callArgs.join(', ')})`}\n${base}}`;
+			}
+		}
 		const self = !(ts.isMethodDeclaration(fn) && ts.isClassLike(fn.parent)) ? fn.parameters.find((p) => isThisParameter(p) && !this.voidThis(p)) : undefined;
 		if (self && !thisNodes(fn).every((n) => this.subst.has(n))) {
 			// Library mode: `this: T` where the class's `T extends Style` (a property's setters): the receiver is held as the bound,
