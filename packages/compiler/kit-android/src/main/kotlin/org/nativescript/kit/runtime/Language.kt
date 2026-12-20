@@ -133,12 +133,25 @@ internal fun jsUserPrimitive(value: JSToPrimitive, hint: String): Any? = jsBox(v
 
 /** `Object.getOwnPropertySymbols(value)`. */
 fun jsOwnPropertySymbols(value: Any?): JSArray<JSSymbol> {
-    val keyed = ((value as? JSRecord<*>)?.obj ?: value) as? JSSymbolKeyed ?: return JSArray()
+    val raw = (value as? JSRecord<*>)?.obj ?: value
+    if (raw is JSObject && !raw.hasSymbols) return JSArray()
+    if (raw is JSExpando) {
+        val exp = raw.jsExpando
+        if (exp == null || !exp.hasSymbols) {
+            val keys = ArrayList<String>(4)
+            raw.jsCollectDeclaredSymbolKeys(keys)
+            if (keys.isEmpty()) return JSArray()
+            val out = ArrayList<JSSymbol>(keys.size)
+            for (i in 0 until keys.size) JSSymbol.of(keys[i])?.let { out.add(it) }
+            return JSArray(out)
+        }
+    }
+    val keyed = raw as? JSSymbolKeyed ?: return JSArray()
     val keys = ArrayList<String>()
     keyed.jsCollectSymbolKeys(keys)
     if (keys.isEmpty()) return JSArray()
     val out = ArrayList<JSSymbol>(keys.size)
-    for (k in keys) JSSymbol.of(k)?.let { out.add(it) }
+    for (i in 0 until keys.size) JSSymbol.of(keys[i])?.let { out.add(it) }
     return JSArray(out)
 }
 
@@ -185,8 +198,15 @@ class JSWeakRef<T : Any>(target: T?) : JSDynamic {
     // Read untyped (`view.nsView?.get()` on a native view): by name, as release builds rename members reflection would find.
     override fun jsGet(key: String): Any? = when (key) {
         "get", "deref" -> jsFunction { ref?.get() }
+        "toString" -> jsFunction { "[object WeakRef]" }
         else -> null
     }
+    override fun jsInvoke(key: String, __a: Array<out Any?>): Any? = when (key) {
+        "get", "deref" -> ref?.get()
+        "toString" -> "[object WeakRef]"
+        else -> jsNoMethod
+    }
+    override fun toString(): String = "[object WeakRef]"
     override fun jsSet(key: String, value: Any?) {}
     override val jsKeys: List<String> get() = emptyList()
     override val jsClassName: String? get() = "WeakRef"
@@ -440,8 +460,21 @@ private fun jsInheritsObjectProto(target: Any?): Boolean {
     return true
 }
 
+/** Host fast-path dispatch hooks registered by the Android kit for hottest 0/1/2-arg dynamic calls. */
+internal var jsCallMethod0Host: ((Any?, String) -> Any?)? = null
+internal var jsCallMethod1Host: ((Any?, String, Any?) -> Any?)? = null
+internal var jsCallMethod2Host: ((Any?, String, Any?, Any?) -> Any?)? = null
+
 /** Zero-vararg exact-arity fast paths for `jsCallMethod` (0–3 arguments). */
 fun jsCallMethod(target: Any?, key: String): Any? {
+    if (key == "toString" && target is Class<*>) {
+        if (target === JSWeakRef::class.java) return "function WeakRef() { [native code] }"
+        return if (target.name.startsWith("org.nativescript.kit.JS")) "function ${jsClassName(target).removePrefix("JS")}() { [native code] }" else "class ${jsClassName(target)} {}"
+    }
+    jsCallMethod0Host?.let { host ->
+        val hit = host(target, key)
+        if (hit !== JS_HOST_UNHANDLED) return hit
+    }
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *JS_EMPTY_ARGS)
     if (target is JSDynamic) { val r = target.jsInvoke(key, JS_EMPTY_ARGS); if (r !== jsNoMethod) return jsBox(r) }
     var f = jsGet(target, key)
@@ -451,8 +484,13 @@ fun jsCallMethod(target: Any?, key: String): Any? {
 }
 
 fun jsCallMethod(target: Any?, key: String, a0: Any?): Any? {
+    if (key == "forEach" && target is JSMap<*, *> && target.size == 0.0) return null
+    jsCallMethod1Host?.let { host ->
+        val hit = host(target, key, a0)
+        if (hit !== JS_HOST_UNHANDLED) return hit
+    }
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *arrayOf(a0))
-    if (target is JSDynamic) { val r = target.jsInvoke(key, arrayOf(a0)); if (r !== jsNoMethod) return jsBox(r) }
+    if (target is JSDynamic) { val r = target.jsInvoke1(key, a0); if (r !== jsNoMethod) return jsBox(r) }
     var f = jsGet(target, key)
     if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.invoke1(target, a0))
@@ -460,6 +498,10 @@ fun jsCallMethod(target: Any?, key: String, a0: Any?): Any? {
 }
 
 fun jsCallMethod(target: Any?, key: String, a0: Any?, a1: Any?): Any? {
+    jsCallMethod2Host?.let { host ->
+        val hit = host(target, key, a0, a1)
+        if (hit !== JS_HOST_UNHANDLED) return hit
+    }
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *arrayOf(a0, a1))
     if (target is JSDynamic) { val r = target.jsInvoke(key, arrayOf(a0, a1)); if (r !== jsNoMethod) return jsBox(r) }
     var f = jsGet(target, key)

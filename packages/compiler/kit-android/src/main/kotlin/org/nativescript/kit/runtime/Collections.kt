@@ -77,13 +77,13 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     private var used = 0
     var live = 0
         private set
-    private val cursors = ArrayList<WeakReference<JSCollectionCursor>>()
+    private var cursors: ArrayList<WeakReference<JSCollectionCursor>>? = null
 
     private fun bucket(hash: Int): Int = (hash * -0x61c88647) ushr shift
 
     /** The entry holding `key`, or -1. */
     fun find(key: Any?): Int {
-        if (used == 0) return -1
+        if (live == 0) return -1
         val hash = jsKeyHash(key)
         var e = buckets[bucket(hash)]
         while (e >= 0) {
@@ -99,7 +99,9 @@ internal class JSOrderedTable(private val withValues: Boolean) {
 
     /** Adds `key`, which the table does not hold. */
     fun append(key: Any?, value: Any?) {
-        if (used == keys.size) rebuild()
+        if (used == keys.size) {
+            if (keys.isEmpty()) allocateInitial() else rebuild()
+        }
         val hash = jsKeyHash(key)
         val e = used++
         keys[e] = key
@@ -109,6 +111,15 @@ internal class JSOrderedTable(private val withValues: Boolean) {
         chain[e] = buckets[b]
         buckets[b] = e
         live++
+    }
+
+    private fun allocateInitial() {
+        keys = arrayOfNulls(INITIAL_CAPACITY)
+        if (withValues) values = arrayOfNulls(INITIAL_CAPACITY)
+        hashes = IntArray(INITIAL_CAPACITY)
+        chain = IntArray(INITIAL_CAPACITY)
+        buckets = IntArray(INITIAL_CAPACITY).also { it.fill(-1) }
+        shift = 32 - Integer.numberOfTrailingZeros(INITIAL_CAPACITY)
     }
 
     fun remove(key: Any?): Boolean {
@@ -122,21 +133,23 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     }
 
     fun removeAll() {
+        if (used == 0) return
         keys = NO_VALUES
-        values = NO_VALUES
+        if (withValues) values = NO_VALUES
         hashes = NO_INTS
         chain = NO_INTS
         buckets = NO_INTS
         shift = 32
         used = 0
         live = 0
-        for (weak in cursors) weak.get()?.position = 0
+        cursors?.let { for (weak in it) weak.get()?.position = 0 }
     }
 
     fun makeCursor(): JSCollectionCursor {
         val cursor = JSCollectionCursor()
-        if (cursors.size >= 8) cursors.removeAll { it.get() == null }
-        cursors.add(WeakReference(cursor))
+        val list = cursors ?: ArrayList<WeakReference<JSCollectionCursor>>(2).also { cursors = it }
+        if (list.size >= 8) list.removeAll { it.get() == null }
+        list.add(WeakReference(cursor))
         return cursor
     }
 
@@ -149,13 +162,15 @@ internal class JSOrderedTable(private val withValues: Boolean) {
         }
         cursor.done = true
         // A finished iteration needs no repositioning: dropped now, not at the next GC.
-        for (i in cursors.indices.reversed()) if (cursors[i].get().let { it == null || it === cursor }) cursors.removeAt(i)
+        cursors?.let { list ->
+            for (i in list.indices.reversed()) if (list[i].get().let { it == null || it === cursor }) list.removeAt(i)
+        }
         return -1
     }
 
     /** Full: twice the room, or the same room without tombstones when they are most of it. Cursors keep their place. */
     private fun rebuild() {
-        val capacity = if (keys.isEmpty()) INITIAL_CAPACITY else if (live * 2 <= keys.size && keys.size >= 16) keys.size else keys.size * 2
+        val capacity = if (live * 2 <= keys.size && keys.size >= 16) keys.size else keys.size * 2
         val newKeys = arrayOfNulls<Any?>(capacity)
         val newValues: Array<Any?> = if (withValues) arrayOfNulls(capacity) else NO_VALUES
         val newHashes = IntArray(capacity)
@@ -170,8 +185,10 @@ internal class JSOrderedTable(private val withValues: Boolean) {
             n++
         }
         remap[used] = n
-        cursors.removeAll { it.get() == null }
-        for (weak in cursors) weak.get()?.let { it.position = remap[minOf(it.position, used)] }
+        cursors?.let { list ->
+            list.removeAll { it.get() == null }
+            for (weak in list) weak.get()?.let { it.position = remap[minOf(it.position, used)] }
+        }
         keys = newKeys
         values = newValues
         hashes = newHashes
@@ -187,10 +204,58 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     }
 
     /** The live entries' indices, in order. */
-    val entries: List<Int> get() = (0 until used).filter { keys[it] !== DELETED }
+    val entries: List<Int> get() = if (live == 0) emptyList() else (0 until used).filter { keys[it] !== DELETED }
+
+    /** Zero-allocation string signature for string-keyed sets (fast path for 0 or 1 live entry). */
+    fun joinStringKeys(sep: Char, reusableSb: StringBuilder? = null): String {
+        if (live == 0) return ""
+        if (live == 1) {
+            for (i in 0 until used) {
+                val k = keys[i]
+                if (k !== DELETED) return (k as? String) ?: ""
+            }
+            return ""
+        }
+        val sb = if (reusableSb != null) {
+            reusableSb.setLength(0)
+            reusableSb
+        } else {
+            StringBuilder(live * 12)
+        }
+        var first = true
+        for (i in 0 until used) {
+            val k = keys[i]
+            if (k === DELETED) continue
+            if (!first) sb.append(sep) else first = false
+            sb.append(k as? String ?: "")
+        }
+        return sb.toString()
+    }
+
+    fun anyStringKeyIn(set: HashSet<String>): Boolean {
+        if (live == 0) return false
+        for (i in 0 until used) {
+            val k = keys[i]
+            if (k !== DELETED && k is String && set.contains(k)) return true
+        }
+        return false
+    }
+
+    fun stringKeyBitmask(bits: HashMap<String, Int>): Int {
+        if (live == 0) return 0
+        var mask = 0
+        for (i in 0 until used) {
+            val k = keys[i]
+            if (k !== DELETED && k is String) {
+                val b = bits[k]
+                if (b != null) mask = mask or b
+            }
+        }
+        return mask
+    }
 
     private companion object {
-        const val INITIAL_CAPACITY = 8
+        const val INITIAL_CAPACITY = 4
         val NO_VALUES = arrayOfNulls<Any?>(0)
         val NO_INTS = IntArray(0)
         /** A deleted entry's key: no key is it. */
@@ -209,8 +274,10 @@ private fun <K> jsNormalizedKey(key: K): K {
 /** A JavaScript `Map`: insertion-ordered, reference semantics, SameValueZero keys. */
 @Suppress("UNCHECKED_CAST")
 open class JSMap<K, V>() : Iterable<Pair<K, V>>, JSReactiveConvertible {
-    private val table = JSOrderedTable(withValues = true)
+    private var _table: JSOrderedTable? = null
     var jsTracker: JSTracker? = null
+
+    private fun ensureTable(): JSOrderedTable = _table ?: JSOrderedTable(withValues = true).also { _table = it }
 
     constructor(entries: Iterable<Pair<K, V>>) : this() {
         for ((k, v) in entries) set(k, v)
@@ -218,79 +285,103 @@ open class JSMap<K, V>() : Iterable<Pair<K, V>>, JSReactiveConvertible {
 
     open fun get(key: K): V? {
         val tracker = jsTracker
-        val e = table.find(key)
-        if (tracker == null) return if (e < 0) null else table.value(e) as V
+        val t = _table
+        if (t == null) {
+            tracker?.track()
+            return null
+        }
+        val e = t.find(key)
+        if (tracker == null) return if (e < 0) null else t.value(e) as V
         tracker.track()
-        val v = if (e < 0) null else table.value(e) as V
+        val v = if (e < 0) null else t.value(e) as V
         jsReactiveAny(v)
         return v
     }
 
     open fun set(key: K, value: V): JSMap<K, V> {
-        val e = table.find(key)
+        val t = ensureTable()
+        val e = t.find(key)
         if (e >= 0) {
-            if (jsSameValue(table.value(e), value)) return this
-            table.setValue(e, value)
-        } else table.append(jsNormalizedKey(key), value)
+            if (jsSameValue(t.value(e), value)) return this
+            t.setValue(e, value)
+        } else t.append(jsNormalizedKey(key), value)
         jsTracker?.trigger()
         return this
     }
 
     open fun has(key: K): Boolean {
         jsTracker?.track()
-        return table.find(key) >= 0
+        val t = _table ?: return false
+        return t.find(key) >= 0
     }
 
     open fun delete(key: K): Boolean {
-        val removed = table.remove(key)
+        val t = _table ?: return false
+        val removed = t.remove(key)
         if (removed) jsTracker?.trigger()
         return removed
     }
 
     open fun clear() {
-        if (table.live == 0) return
-        table.removeAll()
+        val t = _table ?: return
+        if (t.live == 0) return
+        t.removeAll()
         jsTracker?.trigger()
     }
 
-    val size: Double get() { jsTracker?.track(); return table.live.toDouble() }
+    val size: Double get() { jsTracker?.track(); return (_table?.live ?: 0).toDouble() }
+
+    /** Zero-allocation key signature for string sets (used by CSS selector plan caching). */
+    internal fun joinStringKeys(sep: Char): String = _table?.joinStringKeys(sep) ?: ""
 
     fun forEach(f: (V) -> Unit) {
-        val cursor = table.makeCursor()
-        while (true) { val e = table.next(cursor); if (e < 0) break; f(table.value(e) as V) }
+        val t = _table ?: return
+        if (t.live == 0) return
+        val cursor = t.makeCursor()
+        while (true) { val e = t.next(cursor); if (e < 0) break; f(t.value(e) as V) }
     }
 
     fun forEach(f: (V, K, JSMap<K, V>) -> Unit) {
-        val cursor = table.makeCursor()
-        while (true) { val e = table.next(cursor); if (e < 0) break; f(table.value(e) as V, table.key(e) as K, this) }
+        val t = _table ?: return
+        if (t.live == 0) return
+        val cursor = t.makeCursor()
+        while (true) { val e = t.next(cursor); if (e < 0) break; f(t.value(e) as V, t.key(e) as K, this) }
     }
 
     fun forEach(f: (V, K) -> Unit) {
-        val cursor = table.makeCursor()
-        while (true) { val e = table.next(cursor); if (e < 0) break; f(table.value(e) as V, table.key(e) as K) }
+        val t = _table ?: return
+        if (t.live == 0) return
+        val cursor = t.makeCursor()
+        while (true) { val e = t.next(cursor); if (e < 0) break; f(t.value(e) as V, t.key(e) as K) }
     }
 
     fun keys(): JSIterator<K> {
         jsTracker?.track()
-        val cursor = table.makeCursor()
-        return JSIterator { val e = table.next(cursor); if (e < 0) JSIterator.END else table.key(e) }
+        val t = ensureTable()
+        val cursor = t.makeCursor()
+        return JSIterator { val e = t.next(cursor); if (e < 0) JSIterator.END else t.key(e) }
     }
 
     fun values(): JSIterator<V> {
         jsTracker?.track()
-        val cursor = table.makeCursor()
-        return JSIterator { val e = table.next(cursor); if (e < 0) JSIterator.END else table.value(e) }
+        val t = ensureTable()
+        val cursor = t.makeCursor()
+        return JSIterator { val e = t.next(cursor); if (e < 0) JSIterator.END else t.value(e) }
     }
 
     fun entries(): JSIterator<Pair<K, V>> {
         jsTracker?.track()
-        val cursor = table.makeCursor()
-        return JSIterator { val e = table.next(cursor); if (e < 0) JSIterator.END else Pair(table.key(e) as K, table.value(e) as V) }
+        val t = ensureTable()
+        val cursor = t.makeCursor()
+        return JSIterator { val e = t.next(cursor); if (e < 0) JSIterator.END else Pair(t.key(e) as K, t.value(e) as V) }
     }
 
     override fun iterator(): Iterator<Pair<K, V>> = entries()
 
-    val jsEntries: List<Pair<Any?, Any?>> get() = table.entries.map { Pair(table.key(it), table.value(it)) }
+    val jsEntries: List<Pair<Any?, Any?>> get() {
+        val t = _table ?: return emptyList()
+        return t.entries.map { Pair(t.key(it), t.value(it)) }
+    }
 
     override fun jsMakeReactive() {
         if (jsTracker == null) jsTracker = JSTracker()
@@ -302,71 +393,159 @@ open class JSMap<K, V>() : Iterable<Pair<K, V>>, JSReactiveConvertible {
 /** A JavaScript `Set`: insertion-ordered, reference semantics, SameValueZero values. */
 @Suppress("UNCHECKED_CAST")
 open class JSSet<T>() : Iterable<T>, JSReactiveConvertible {
-    private val table = JSOrderedTable(withValues = false)
+    // Lazy table + 1-element inline slot: 0- and 1-element sets (e.g. cssPseudoClasses={"normal"},
+    // single-class cssClasses) allocate zero backing tables, arrays, or hash maps.
+    private var _table: JSOrderedTable? = null
+    private var hasSingle = false
+    private var singleElem: Any? = null
     var jsTracker: JSTracker? = null
+
+    private fun ensureTable(): JSOrderedTable {
+        _table?.let { return it }
+        val t = JSOrderedTable(withValues = false)
+        if (hasSingle) {
+            t.append(singleElem, null)
+            hasSingle = false
+            singleElem = null
+        }
+        _table = t
+        return t
+    }
 
     constructor(values: Iterable<T>) : this() {
         for (v in values) add(v)
     }
 
     open fun add(value: T): JSSet<T> {
-        if (table.find(value) >= 0) return this
-        table.append(jsNormalizedKey(value), null)
+        val t = _table
+        if (t == null) {
+            if (!hasSingle) {
+                hasSingle = true
+                singleElem = jsNormalizedKey(value)
+                jsTracker?.trigger()
+                return this
+            }
+            if (jsSameValueZero(singleElem, value)) return this
+            ensureTable().append(jsNormalizedKey(value), null)
+            jsTracker?.trigger()
+            return this
+        }
+        if (t.find(value) >= 0) return this
+        t.append(jsNormalizedKey(value), null)
         jsTracker?.trigger()
         return this
     }
 
     open fun has(value: T): Boolean {
         jsTracker?.track()
-        return table.find(value) >= 0
+        val t = _table
+        if (t == null) return hasSingle && jsSameValueZero(singleElem, value)
+        return t.find(value) >= 0
     }
 
     open fun delete(value: T): Boolean {
-        val removed = table.remove(value)
+        val t = _table
+        if (t == null) {
+            if (!hasSingle || !jsSameValueZero(singleElem, value)) return false
+            hasSingle = false
+            singleElem = null
+            jsTracker?.trigger()
+            return true
+        }
+        val removed = t.remove(value)
         if (removed) jsTracker?.trigger()
         return removed
     }
 
     open fun clear() {
-        if (table.live == 0) return
-        table.removeAll()
+        val t = _table
+        if (t == null) {
+            if (!hasSingle) return
+            hasSingle = false
+            singleElem = null
+            jsTracker?.trigger()
+            return
+        }
+        if (t.live == 0) return
+        t.removeAll()
         jsTracker?.trigger()
     }
 
-    val size: Double get() { jsTracker?.track(); return table.live.toDouble() }
+    val size: Double get() {
+        jsTracker?.track()
+        val t = _table
+        return if (t == null) (if (hasSingle) 1.0 else 0.0) else t.live.toDouble()
+    }
+
+    /** Zero-allocation key signature for string sets (used by CSS selector plan caching). */
+    internal fun joinStringKeys(sep: Char, reusableSb: StringBuilder? = null): String {
+        val t = _table
+        if (t == null) return if (hasSingle) (singleElem as? String) ?: "" else ""
+        return t.joinStringKeys(sep, reusableSb)
+    }
+
+    internal fun anyStringIn(set: HashSet<String>): Boolean {
+        val t = _table
+        if (t == null) return hasSingle && singleElem is String && set.contains(singleElem as String)
+        return t.anyStringKeyIn(set)
+    }
+
+    internal fun stringBitmask(bits: HashMap<String, Int>): Int {
+        val t = _table
+        if (t == null) {
+            if (!hasSingle || singleElem !is String) return 0
+            return bits[singleElem as String] ?: 0
+        }
+        return t.stringKeyBitmask(bits)
+    }
 
     fun forEach(f: (T) -> Unit) {
-        val cursor = table.makeCursor()
-        while (true) { val e = table.next(cursor); if (e < 0) break; f(table.key(e) as T) }
+        if (_table == null && !hasSingle) return
+        val t = ensureTable()
+        if (t.live == 0) return
+        val cursor = t.makeCursor()
+        while (true) { val e = t.next(cursor); if (e < 0) break; f(t.key(e) as T) }
     }
 
     fun forEach(f: (T, T, JSSet<T>) -> Unit) {
-        val cursor = table.makeCursor()
-        while (true) { val e = table.next(cursor); if (e < 0) break; val v = table.key(e) as T; f(v, v, this) }
+        if (_table == null && !hasSingle) return
+        val t = ensureTable()
+        if (t.live == 0) return
+        val cursor = t.makeCursor()
+        while (true) { val e = t.next(cursor); if (e < 0) break; val v = t.key(e) as T; f(v, v, this) }
     }
 
     fun forEach(f: (T, T) -> Unit) {
-        val cursor = table.makeCursor()
-        while (true) { val e = table.next(cursor); if (e < 0) break; val v = table.key(e) as T; f(v, v) }
+        if (_table == null && !hasSingle) return
+        val t = ensureTable()
+        if (t.live == 0) return
+        val cursor = t.makeCursor()
+        while (true) { val e = t.next(cursor); if (e < 0) break; val v = t.key(e) as T; f(v, v) }
     }
 
     fun values(): JSIterator<T> {
         jsTracker?.track()
-        val cursor = table.makeCursor()
-        return JSIterator { val e = table.next(cursor); if (e < 0) JSIterator.END else table.key(e) }
+        val t = ensureTable()
+        val cursor = t.makeCursor()
+        return JSIterator { val e = t.next(cursor); if (e < 0) JSIterator.END else t.key(e) }
     }
 
     fun keys(): JSIterator<T> = values()
 
     fun entries(): JSIterator<Pair<T, T>> {
         jsTracker?.track()
-        val cursor = table.makeCursor()
-        return JSIterator { val e = table.next(cursor); if (e < 0) JSIterator.END else (table.key(e) as T).let { Pair(it, it) } }
+        val t = ensureTable()
+        val cursor = t.makeCursor()
+        return JSIterator { val e = t.next(cursor); if (e < 0) JSIterator.END else (t.key(e) as T).let { Pair(it, it) } }
     }
 
     override fun iterator(): Iterator<T> = values()
 
-    val jsValues: List<Any?> get() = table.entries.map { table.key(it) }
+    val jsValues: List<Any?> get() {
+        val t = _table
+        if (t == null) return if (hasSingle) listOf(singleElem) else emptyList()
+        return t.entries.map { t.key(it) }
+    }
 
     override fun jsMakeReactive() {
         if (jsTracker == null) jsTracker = JSTracker()
@@ -379,43 +558,80 @@ open class JSSet<T>() : Iterable<T>, JSReactiveConvertible {
  * An object used as a dictionary (`Record<string, V>`, `{ [key: string]: V }`): JavaScript's
  * key order (integer-like keys ascending, then insertion order) and reference semantics.
  */
-class JSRecord<V>(val obj: JSObject) : JSDynamic, JSReactiveConvertible {
+class JSRecord<V>(internal var _obj: JSObject? = null) : JSDynamic, JSReactiveConvertible {
     internal var backing: JSDynamic? = null
 
-    constructor() : this(JSObject())
+    val obj: JSObject get() = _obj ?: JSObject().also { _obj = it }
 
-    constructor(entries: List<Pair<String, V>>) : this() {
-        for ((k, v) in entries) obj[k] = v
+    constructor(entries: List<Pair<String, V>>) : this(if (entries.isEmpty()) null else JSObject.ofSized((entries.size * 4) / 3 + 2)) {
+        if (entries.isNotEmpty()) {
+            val o = obj
+            for (i in 0 until entries.size) {
+                val e = entries[i]
+                o.defineParsed(e.first, e.second)
+            }
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
-    operator fun get(key: String): V? = if (obj.has(key) || backing == null) obj.jsGet(key) as V? else backing?.jsGet(key) as V?
+    operator fun get(key: String): V? {
+        val o = _obj
+        if (o != null && (o.has(key) || backing == null)) return o.jsGet(key) as V?
+        return backing?.jsGet(key) as V?
+    }
 
     operator fun set(key: String, value: V?) {
         obj[key] = value
         backing?.jsSet(key, value)
     }
 
-    fun delete(key: String): Boolean = obj.delete(key)
-    fun has(key: String): Boolean = obj.has(key)
+    fun delete(key: String): Boolean = _obj?.delete(key) ?: true
+    fun has(key: String): Boolean = _obj?.has(key) ?: false
 
-    val keys: JSArray<String> get() = JSArray(obj.jsKeys)
+    val keys: JSArray<String> get() {
+        val o = _obj ?: return JSArray(ArrayList(0))
+        return JSArray(o.jsKeys)
+    }
     @Suppress("UNCHECKED_CAST")
-    val values: JSArray<V> get() = JSArray(obj.jsKeys.map { obj[it] as V })
+    val values: JSArray<V> get() {
+        val o = _obj ?: return JSArray(ArrayList(0))
+        return JSArray(o.jsKeys.map { o[it] as V })
+    }
     @Suppress("UNCHECKED_CAST")
-    val entries: JSArray<Pair<String, V>> get() = JSArray(obj.jsKeys.map { Pair(it, obj[it] as V) })
+    val entries: JSArray<Pair<String, V>> get() {
+        val o = _obj ?: return JSArray(ArrayList(0))
+        return JSArray(o.jsKeys.map { Pair(it, o[it] as V) })
+    }
 
-    override fun jsGet(key: String): Any? = if (obj.has(key) || backing == null) obj.jsGet(key) else backing?.jsGet(key)
+    override fun jsGet(key: String): Any? {
+        val o = _obj
+        if (o != null && (o.has(key) || backing == null)) return o.jsGet(key)
+        return backing?.jsGet(key)
+    }
     override fun jsSet(key: String, value: Any?) {
         obj.jsSet(key, value)
         backing?.jsSet(key, value)
     }
-    override val jsKeys: List<String> get() = obj.jsKeys
+    override val jsKeys: List<String> get() = _obj?.jsKeys ?: emptyList()
     override val jsClassName: String? get() = null
 
     override fun jsMakeReactive() = obj.jsMakeReactive()
 
     override fun toString(): String = jsInspect(this)
+
+    companion object {
+        fun <V> of(k0: String, v0: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(4).apply { defineParsed(k0, v0) })
+
+        fun <V> of(k0: String, v0: V, k1: String, v1: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(4).apply { defineParsed(k0, v0); defineParsed(k1, v1) })
+
+        fun <V> of(k0: String, v0: V, k1: String, v1: V, k2: String, v2: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(8).apply { defineParsed(k0, v0); defineParsed(k1, v1); defineParsed(k2, v2) })
+
+        fun <V> of(k0: String, v0: V, k1: String, v1: V, k2: String, v2: V, k3: String, v3: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(8).apply { defineParsed(k0, v0); defineParsed(k1, v1); defineParsed(k2, v2); defineParsed(k3, v3) })
+    }
 }
 
 /**

@@ -155,34 +155,68 @@ fun JSKeyOrdered.jsKeyMade(key: String, early: Boolean = false) {
  * constructor level's keys, a key script adds).
  */
 interface JSKeysMade {
-    var jsMade: MutableList<String>?
+    var jsMade: MutableList<Any>?
     /** Its declared fields' keys present, in the order its constructor makes them. */
     val jsDeclaredKeys: List<String>
 }
 
+/** Marker for a key moved to the end after deletion/re-addition (`jsMadeAgain`). */
+private class JSRemadeKey(val key: String)
+
 /** A key made now, last in the record (the class's `jsMadeNote<k>` tells a field's first write). */
 fun jsMadeNote(o: JSKeysMade, key: String) {
     val made = o.jsMade
-    if (made == null) o.jsMade = ArrayList<String>(4).also { it.add(key) } else made.add(key)
+    if (made == null) o.jsMade = ArrayList<Any>(8).also { it.add(key) } else made.add(key)
 }
 
 /** A key made anew once the record began (a key script adds, maybe again after a delete): last. */
 fun jsMadeAgain(o: JSKeysMade, key: String) {
     val made = o.jsMade ?: return
-    made.remove(key)
-    made.add(key)
+    made.add(JSRemadeKey(key))
 }
 
-/** A constructor level's keys, made as it starts: last, where a base level began the record; a key made already keeps its place. */
+/** A constructor level's keys, made as it starts: O(1) reference append, flattened lazily only if `Object.keys` is read. */
+fun jsMadeLevel(o: JSKeysMade, keys: Array<String>) {
+    val made = o.jsMade ?: return
+    made.add(keys)
+}
+
 fun jsMadeLevel(o: JSKeysMade, keys: List<String>) {
     val made = o.jsMade ?: return
-    for (k in keys) if (k !in made) made.add(k)
+    made.add(keys)
 }
 
 /** An object's present keys `keys` (in their static order) with those its record `made` notes last, in the record's order. */
-fun jsMadeKeys(made: List<String>?, keys: List<String>): List<String> {
+fun jsMadeKeys(made: List<Any>?, keys: List<String>): List<String> {
     if (made == null) return keys
-    return keys.filter { it !in made } + made.filter { it in keys }
+    val ordered = LinkedHashSet<String>(made.size * 2)
+    for (i in 0 until made.size) {
+        when (val entry = made[i]) {
+            is String -> ordered.add(entry)
+            is Array<*> -> for (j in 0 until entry.size) {
+                val k = entry[j] as? String ?: continue
+                ordered.add(k)
+            }
+            is List<*> -> for (j in 0 until entry.size) {
+                val k = entry[j] as? String ?: continue
+                ordered.add(k)
+            }
+            is JSRemadeKey -> {
+                ordered.remove(entry.key)
+                ordered.add(entry.key)
+            }
+        }
+    }
+    val present = HashSet(keys)
+    val out = ArrayList<String>(keys.size)
+    for (i in 0 until keys.size) {
+        val k = keys[i]
+        if (k !in ordered) out.add(k)
+    }
+    for (k in ordered) {
+        if (k in present) out.add(k)
+    }
+    return out
 }
 
 /** An object's present field keys `keys` in the order `order` notes, any it lacks after. */
@@ -205,11 +239,15 @@ interface JSDynamic {
     fun jsHasMember(key: String): Boolean = false
     /** A symbol-keyed field or method the class itself declares (backed by `JSKeyIndex` where present), without allocating lists or closures. */
     fun jsHasDeclaredSymbol(key: String): Boolean = false
+    /** A symbol-keyed method the class itself declares (always a truthy function), without allocating a bound closure. */
+    fun jsHasSymbolMethod(key: String): Boolean = false
     /**
      * `obj[key](…args)` of a method the class declares, called without making a function to hold it; [jsNoMethod] where
      * the class has no method of that name (or holds the key otherwise), and the call reads `jsGet` as it would.
      */
     fun jsInvoke(key: String, __a: Array<out Any?>): Any? = jsNoMethod
+    /** Zero-vararg specialization of [jsInvoke] for single-argument calls (avoids `arrayOf(__a0)` allocation). */
+    fun jsInvoke1(key: String, __a0: Any?): Any? = jsInvoke(key, arrayOf(__a0))
 }
 
 /** [JSDynamic.jsInvoke]'s answer for a key it does not call: read the member and call what it holds. */
@@ -264,16 +302,23 @@ fun jsArrayIndex(key: String): Long? {
 /** An object literal `{ k: v, … }`: its keys defined in the order given. */
 fun jsObjectOf(vararg entries: Pair<String, Any?>): JSObject = JSObject(*entries)
 
+/** Zero-boxing object literal helpers for 1..4 entries (avoids Pair and vararg Array allocations). */
+fun jsObjectOf(k1: String, v1: Any?): JSObject = JSObject.ofSized(2).also { it.plainPut(k1, v1) }
+fun jsObjectOf(k1: String, v1: Any?, k2: String, v2: Any?): JSObject = JSObject.ofSized(4).also { it.plainPut(k1, v1); it.plainPut(k2, v2) }
+fun jsObjectOf(k1: String, v1: Any?, k2: String, v2: Any?, k3: String, v3: Any?): JSObject = JSObject.ofSized(4).also { it.plainPut(k1, v1); it.plainPut(k2, v2); it.plainPut(k3, v3) }
+fun jsObjectOf(k1: String, v1: Any?, k2: String, v2: Any?, k3: String, v3: Any?, k4: String, v4: Any?): JSObject = JSObject.ofSized(8).also { it.plainPut(k1, v1); it.plainPut(k2, v2); it.plainPut(k3, v3); it.plainPut(k4, v4) }
+
 /**
  * A plain JavaScript object. Own keys enumerate in JavaScript order: array-index keys
  * ascending, then the other keys in insertion order.
  */
 class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JSAccessorKeyed, JSReactiveConvertible {
-    constructor() : this(8)
-    internal val storage = HashMap<String, Any?>(capacity)
+    constructor() : this(0)
+    internal var _storage: HashMap<String, Any?>? = if (capacity > 0) HashMap(capacity) else null
     private var indexKeys: ArrayList<Long>? = null
-    // Default capacity: an object with no named keys shares the empty array instead of allocating eight slots.
-    internal val namedKeys = ArrayList<String>()
+    private var _namedKeys: ArrayList<String>? = null
+    internal val storage: Map<String, Any?> get() = _storage ?: emptyMap()
+    internal val namedKeys: List<String> get() = _namedKeys ?: emptyList()
     /** Properties that are accessors or not plain writable, enumerable, configurable data. */
     private var slots: HashMap<String, JSPropertySlot>? = null
     internal var hasSymbols = false
@@ -310,16 +355,17 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     operator fun get(key: String): Any? {
         val s = slots
         if (s != null && s.isNotEmpty()) s[key]?.get?.let { return it(this) }
+        val st = _storage
         jsPrototype?.let { proto ->
-            if (!storage.containsKey(key)) {
+            if (st == null || !st.containsKey(key)) {
                 val found = jsBox(proto).let { p -> if (p is JSObject) p.get(key, this) else jsGet(p, key) }
                 // A class's prototype reads the class's own method where nothing on its chain has the key (`JSPatches`).
                 return if (found == null && isPrototype) JSPrototypes.methodOf(this, key) else found
             }
         }
-        val tracker = jsTracker ?: return storage[key]
+        val tracker = jsTracker ?: return st?.get(key)
         tracker.track()
-        return jsReactiveAny(storage[key])
+        return jsReactiveAny(st?.get(key))
     }
 
     /** Own storage is all there is to the object: no tracker, accessor, prototype or restriction to consult (`jsGetSym`). */
@@ -331,7 +377,7 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
         val s = slots
         if (s != null && s.isNotEmpty()) s[key]?.let { if (it.isAccessor) return it.get?.invoke(receiver) }
         val proto = jsBox(jsPrototype)
-        if (proto is JSObject && !storage.containsKey(key)) return proto.get(key, receiver)
+        if (proto is JSObject && (_storage?.containsKey(key) != true)) return proto.get(key, receiver)
         return this[key]
     }
 
@@ -339,24 +385,29 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     private fun inheritedHolder(key: String): JSObject? {
         var p = jsBox(jsPrototype)
         while (p is JSObject) {
-            if (p.storage.containsKey(key)) return p
+            if (p._storage?.containsKey(key) == true) return p
             p = jsBox(p.jsPrototype)
         }
         return null
     }
+
+    /** The getter of an accessor property; it takes the receiver as `this`. */
+    fun getter(key: String): ((Any?) -> Any?)? = slots?.get(key)?.takeIf { it.isAccessor }?.get
 
     /** The setter of an accessor property; it takes the receiver as `this`. */
     fun setter(key: String): ((Any?, Any?) -> Unit)? = slots?.get(key)?.takeIf { it.isAccessor }?.set
 
     operator fun set(key: String, value: Any?) = put(key, value)
 
-    /** Fast property insertion for `JSON.parse` on a freshly created object. */
+    /** Fast property insertion for `JSON.parse` / `JSRecord` on a freshly created object. */
     internal fun defineParsed(key: String, value: Any?) {
         if (key.isEmpty() || key[0] !in '0'..'9') {
-            val existed = storage.containsKey(key)
-            storage[key] = value
+            val st = _storage ?: HashMap<String, Any?>(4).also { _storage = it }
+            val existed = st.containsKey(key)
+            st[key] = value
             if (!existed) {
-                namedKeys.add(key)
+                val nk = _namedKeys ?: ArrayList<String>(4).also { _namedKeys = it }
+                nk.add(key)
                 if (jsIsSymbolKey(key)) hasSymbols = true
             }
         } else {
@@ -376,14 +427,16 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
                 return setter(this, value)
             }
             if (!slot.writable) throw JSException(JSTypeError("Cannot assign to read only property '$key' of object '#<Object>'"))
-        } else if (!storage.containsKey(key)) {
+        } else if (_storage?.containsKey(key) != true) {
             // OrdinarySet: an inherited accessor runs with this object as `this`; an inherited read-only value refuses.
-            inheritedHolder(key)?.slots?.get(key)?.let { inherited ->
-                if (inherited.isAccessor) {
-                    val setter = inherited.set ?: throw JSException(JSTypeError("Cannot set property $key of #<Object> which has only a getter"))
-                    return setter(this, value)
+            if (jsPrototype != null) {
+                inheritedHolder(key)?.slots?.get(key)?.let { inherited ->
+                    if (inherited.isAccessor) {
+                        val setter = inherited.set ?: throw JSException(JSTypeError("Cannot set property $key of #<Object> which has only a getter"))
+                        return setter(this, value)
+                    }
+                    if (!inherited.writable) throw JSException(JSTypeError("Cannot assign to read only property '$key' of object '#<Object>'"))
                 }
-                if (!inherited.writable) throw JSException(JSTypeError("Cannot assign to read only property '$key' of object '#<Object>'"))
             }
             if (!extensible) throw JSException(JSTypeError("Cannot add property $key, object is not extensible"))
         }
@@ -391,8 +444,9 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
         if (isPrototype && value != null) JSPrototypes.onPrototypeWrite(this, key)
         val tracker = jsTracker
         if (tracker == null) { define(key, value); return }
-        val had = storage.containsKey(key)
-        val old = storage[key]
+        val st = _storage
+        val had = st?.containsKey(key) == true
+        val old = st?.get(key)
         define(key, value)
         if (had && jsSameValue(old, value)) return
         tracker.trigger()
@@ -400,12 +454,13 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
 
     /** `Object.defineProperty(object, key, descriptor)`; attributes the descriptor leaves out are false for a new property. */
     fun defineProperty(key: String, d: JSPropertyDescriptor) {
-        val exists = storage.containsKey(key)
+        val st = _storage
+        val exists = st != null && st.containsKey(key)
         val slot = slots?.get(key) ?: JSPropertySlot(enumerable = exists, writable = exists, configurable = exists)
         if (!exists && !extensible) throw JSException(JSTypeError("Cannot define property $key, object is not extensible"))
         if (exists && !slot.configurable) {
             val changes = d.get != null || d.set != null || d.configurable == true || (d.enumerable != null && d.enumerable != slot.enumerable) ||
-                (!slot.writable && (d.writable == true || (d.hasValue && !jsSameValue(d.value, storage[key]))))
+                (!slot.writable && (d.writable == true || (d.hasValue && !jsSameValue(d.value, st?.get(key)))))
             if (changes) throw JSException(JSTypeError("Cannot redefine property: $key"))
         }
         if (d.get != null || d.set != null) {
@@ -416,7 +471,7 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
         d.enumerable?.let { slot.enumerable = it }
         d.writable?.let { slot.writable = it }
         d.configurable?.let { slot.configurable = it }
-        define(key, if (slot.isAccessor) null else if (d.hasValue) d.value else storage[key])
+        define(key, if (slot.isAccessor) null else if (d.hasValue) d.value else st?.get(key))
         if (slot.isPlain) slots?.remove(key) else (slots ?: HashMap<String, JSPropertySlot>(4).also { slots = it })[key] = slot
         if (isPrototype) JSPrototypes.onPrototypeMutated()
         jsTracker?.trigger()
@@ -424,7 +479,8 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
 
     /** `Object.getOwnPropertyDescriptor(object, key)`. */
     fun descriptor(key: String): JSObject? {
-        if (!storage.containsKey(key)) return null
+        val st = _storage ?: return null
+        if (!st.containsKey(key)) return null
         val slot = slots?.get(key) ?: JSPropertySlot()
         if (slot.isAccessor) {
             val g = slot.get
@@ -434,14 +490,15 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
                 Pair("set", slot.rawSet ?: s?.let { JSMethod(1) { self, args -> it(self, args.getOrNull(0)); null } }),
                 Pair("enumerable", slot.enumerable), Pair("configurable", slot.configurable)))
         }
-        return JSObject(listOf(Pair("value", storage[key]), Pair("writable", slot.writable), Pair("enumerable", slot.enumerable), Pair("configurable", slot.configurable)))
+        return JSObject(listOf(Pair("value", st[key]), Pair("writable", slot.writable), Pair("enumerable", slot.enumerable), Pair("configurable", slot.configurable)))
     }
 
     /** `Object.freeze`, `Object.seal`, `Object.preventExtensions`. */
     fun restrict(sealed: Boolean, frozen: Boolean) {
         extensible = false
         if (!sealed && !frozen) return
-        val s = slots ?: HashMap<String, JSPropertySlot>(storage.size).also { slots = it }
+        val st = _storage ?: return
+        val s = slots ?: HashMap<String, JSPropertySlot>(st.size).also { slots = it }
         val idx = indexKeys
         if (idx != null) {
             for (n in idx) {
@@ -452,16 +509,19 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
                 s[key] = slot
             }
         }
-        for (key in namedKeys) {
-            val slot = s[key] ?: JSPropertySlot()
-            slot.configurable = false
-            if (frozen && !slot.isAccessor) slot.writable = false
-            s[key] = slot
+        val nk = _namedKeys
+        if (nk != null) {
+            for (key in nk) {
+                val slot = s[key] ?: JSPropertySlot()
+                slot.configurable = false
+                if (frozen && !slot.isAccessor) slot.writable = false
+                s[key] = slot
+            }
         }
     }
 
-    val isSealed: Boolean get() = !extensible && storage.keys.all { !(slots?.get(it) ?: JSPropertySlot()).configurable }
-    val isFrozen: Boolean get() = !extensible && storage.keys.all { val s = slots?.get(it) ?: JSPropertySlot(); !s.configurable && (s.isAccessor || !s.writable) }
+    val isSealed: Boolean get() = !extensible && (_storage?.keys?.all { !(slots?.get(it) ?: JSPropertySlot()).configurable } ?: true)
+    val isFrozen: Boolean get() = !extensible && (_storage?.keys?.all { val s = slots?.get(it) ?: JSPropertySlot(); !s.configurable && (s.isAccessor || !s.writable) } ?: true)
 
     override fun jsAccessorKind(key: String): String? {
         val slot = slots?.get(key) ?: return null
@@ -473,15 +533,17 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     val ownPropertyNames: List<String>
         get() {
             val idx = indexKeys
-            if (idx == null && !hasSymbols) return namedKeys
-            val names = if (hasSymbols) namedKeys.filter { !jsIsSymbolKey(it) } else namedKeys
+            val nk = _namedKeys ?: emptyList()
+            if (idx == null && !hasSymbols) return nk
+            val names = if (hasSymbols) nk.filter { !jsIsSymbolKey(it) } else nk
             return if (idx == null || idx.isEmpty()) names else idx.map { it.toString() } + names
         }
 
     private fun define(key: String, value: Any?) {
-        val size = storage.size
-        storage[key] = value
-        if (storage.size == size) return
+        val st = _storage ?: HashMap<String, Any?>(4).also { _storage = it }
+        val size = st.size
+        st[key] = value
+        if (st.size == size) return
         if ((isPrototype || heldAsPrototype) && jsIsSymbolKey(key)) JSSymbol.of(key)?.onPrototype = true
         val index = if (key.isNotEmpty() && key[0] in '0'..'9') jsArrayIndex(key) else null
         if (index != null) {
@@ -495,7 +557,8 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
             idx.add(low, index)
         } else {
             if (jsIsSymbolKey(key)) hasSymbols = true
-            namedKeys.add(key)
+            val nk = _namedKeys ?: ArrayList<String>(4).also { _namedKeys = it }
+            nk.add(key)
         }
         if (isPrototype) JSPrototypes.onPrototypeMutated()
     }
@@ -503,17 +566,18 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     /** `key in object` for own keys. */
     fun has(key: String): Boolean {
         jsTracker?.track()
-        return storage.containsKey(key)
+        return _storage?.containsKey(key) == true
     }
 
     /** `delete object[key]`. */
     fun delete(key: String): Boolean {
         slots?.get(key)?.let { if (!it.configurable) return false }
         slots?.remove(key)
-        if (!storage.containsKey(key)) return true
-        storage.remove(key)
+        val st = _storage ?: return true
+        if (!st.containsKey(key)) return true
+        st.remove(key)
         val index = if (key.isNotEmpty() && key[0] in '0'..'9') jsArrayIndex(key) else null
-        if (index != null) indexKeys?.remove(index) else namedKeys.remove(key)
+        if (index != null) indexKeys?.remove(index) else _namedKeys?.remove(key)
         if (isPrototype) JSPrototypes.onPrototypeMutated()
         jsTracker?.trigger()
         return true
@@ -522,10 +586,13 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     val keys: List<String>
         get() {
             jsTracker?.track()
+            val nk = _namedKeys
             val idx = indexKeys
             val s = slots
-            if ((idx == null || idx.isEmpty()) && !hasSymbols && (s == null || s.isEmpty())) return namedKeys.toList()
-            val names = if (hasSymbols) namedKeys.filter { !jsIsSymbolKey(it) } else namedKeys
+            if ((idx == null || idx.isEmpty()) && !hasSymbols && (s == null || s.isEmpty())) {
+                return if (nk == null || nk.isEmpty()) emptyList() else nk.toList()
+            }
+            val names = if (nk == null) emptyList() else if (hasSymbols) nk.filter { !jsIsSymbolKey(it) } else nk
             val all = if (idx == null || idx.isEmpty()) names else idx.map { it.toString() } + names
             return if (s == null || s.isEmpty()) all else all.filter { s[it]?.enumerable ?: true }
         }
@@ -533,13 +600,18 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     override val jsSymbolKeys: List<String>
         get() {
             jsTracker?.track()
-            return if (!hasSymbols) emptyList() else namedKeys.filter { jsIsSymbolKey(it) }
+            val nk = _namedKeys
+            return if (!hasSymbols || nk == null) emptyList() else nk.filter { jsIsSymbolKey(it) }
         }
 
     override fun jsCollectSymbolKeys(out: MutableList<String>) {
         jsTracker?.track()
         if (!hasSymbols) return
-        for (k in namedKeys) if (jsIsSymbolKey(k)) out.add(k)
+        val nk = _namedKeys ?: return
+        for (i in 0 until nk.size) {
+            val k = nk[i]
+            if (jsIsSymbolKey(k)) out.add(k)
+        }
     }
 
     override fun jsHasDeclaredSymbol(key: String): Boolean = has(key)
@@ -556,8 +628,38 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     override fun toString(): String = jsInspect(this)
 
     companion object {
-        /** The storage of the properties a kit object gathers beyond its fields: sized for the dozens a style or view takes. */
-        fun expando(): JSObject = JSObject(32)
+        internal fun ofSized(capacity: Int): JSObject = JSObject(capacity)
+        /** Bulk-creates a symbol-keyed expando from pre-captured (key, value) arrays with exact capacity (zero resizes). */
+        internal fun fromSymbolSnapshot(keys: Array<String>, vals: Array<Any?>): JSObject {
+            val n = keys.size
+            val cap = (n * 4) / 3 + 2
+            val obj = JSObject(cap)
+            val map = obj._storage ?: HashMap<String, Any?>(cap).also { obj._storage = it }
+            val nk = ArrayList<String>(n)
+            for (i in 0 until n) {
+                val k = keys[i]
+                map[k] = vals[i]
+                nk.add(k)
+            }
+            obj._namedKeys = nk
+            obj.hasSymbols = true
+            return obj
+        }
+
+        /** Bulk-merges pre-captured symbol (key, value) pairs into an existing expando (e.g. preserving inherited style symbols). */
+        internal fun mergeSymbolSnapshot(target: JSObject, keys: Array<String>, vals: Array<Any?>) {
+            val n = keys.size
+            val map = target._storage ?: HashMap<String, Any?>((n * 4) / 3 + 2).also { target._storage = it }
+            val nk = target._namedKeys ?: ArrayList<String>(n).also { target._namedKeys = it }
+            for (i in 0 until n) {
+                val k = keys[i]
+                if (!map.containsKey(k)) nk.add(k)
+                map[k] = vals[i]
+            }
+            target.hasSymbols = true
+        }
+        /** The storage of the properties a kit object gathers beyond its fields: compact initial capacity avoids 384B HashMap bloat on views/styles with only a few properties. */
+        fun expando(): JSObject = JSObject(8)
     }
 }
 
@@ -741,10 +843,12 @@ fun jsCallOptional(function: Any?, vararg args: Any?): Any? = if (jsIsNullish(fu
 
 /** `Object.keys` for what translated code holds: a typed object, an untyped one, an array. */
 fun jsKeysOf(value: Any?): List<String> = when (value) {
+    is JSRecord<*> -> value.obj.keys
+    is JSObject -> value.keys
     is String -> value.indices.map { it.toString() }
     is JSDynamic -> value.jsKeys.toList()
-    is Function<*>, is JSFunction -> jsFunctionProperties(value, false)?.jsKeys?.toList() ?: emptyList()
-    is JSArray<*> -> (0 until value.size).filter { value.jsHoles?.get(it) != true }.map { it.toString() } + (value.jsProperties?.jsKeys?.toList() ?: emptyList())
+    is Function<*>, is JSFunction -> jsFunctionProperties(value, false)?.jsKeys ?: emptyList()
+    is JSArray<*> -> (0 until value.size).filter { value.jsHoles?.get(it) != true }.map { it.toString() } + (value.jsProperties?.jsKeys ?: emptyList())
     else -> emptyList()
 }
 
@@ -781,12 +885,10 @@ private fun jsHasKeyOf(target: Any?, key: String): Boolean = if (target is JSErr
         JSNull -> false
         else -> jsHasKeyOf(jsIdentity(p), key)
     }
-    is JSRecord<*> -> jsHasKeyOf(target.obj, key)
+    is JSRecord<*> -> jsHasKeyOf(target._obj ?: JSPrototypes.objectPrototype, key)
     // A symbol is no key a class declares: check expando storage, class-declared symbol keys/methods (via JSKeyIndex), and prototypes without allocating key lists or function closures.
     // The declared members before the key list, which `jsKeys` builds on each read.
     is JSExpando -> if (jsIsSymbolKey(key)) target.jsExpando?.has(key) == true || target.jsHasDeclaredSymbol(key) || target.jsSymbolMethod(key) != null || ViewMixinHooks.nativeSetterMethod(key) != null || JSPrototypes.hasSymbol(target.javaClass, key) || jsInstanceHolder(target.jsExpando, key) != null else jsExpandoHas(target, key) || target.jsHasMember(key) || key in target.jsKeys || JSPrototypes.objectPrototype.has(key)
-    // A record's keys are its object's (`key in colors`): one map lookup, not a scan of the key list.
-    is JSRecord<*> -> if (jsIsSymbolKey(key)) target.jsHasDeclaredSymbol(key) || JSPrototypes.hasSymbol(target.javaClass, key) else target.obj.has(key) || target.jsHasMember(key) || JSPrototypes.objectPrototype.has(key)
     is JSDynamic -> if (jsIsSymbolKey(key)) target.jsHasDeclaredSymbol(key) || JSPrototypes.hasSymbol(target.javaClass, key) else target.jsHasMember(key) || key in target.jsKeys || JSPrototypes.objectPrototype.has(key)
     is JSArray<*> -> key == "length" || (jsArrayIndex(key)?.let { it < target.size && target.jsHoles?.get(it.toInt()) != true } ?: (target.jsProperties?.has(key) == true))
     is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && target is JSMethod && target.constructible) || jsFunctionProperties(target, false)?.has(key) == true || JSPrototypes.customPrototypeOf(target).let { p -> p != null && p !== JSNull && jsHasKeyOf(jsIdentity(p), key) }
@@ -838,9 +940,32 @@ internal object JSSymbolData {
 fun jsGetSym(target: Any?, symbol: JSSymbol): Any? {
     if (target is JSExpando && JSSymbolData.holds(target, symbol)) {
         val own = target.jsExpando ?: return null
-        if (own.plainOnly) return own.storage[symbol.key]
-    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) return target.storage[symbol.key]
+        if (own.plainOnly) return own._storage?.get(symbol.key)
+    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) return target._storage?.get(symbol.key)
     return jsGet(target, symbol.key)
+}
+
+/** `Boolean(target[symbol])`: avoids allocating a bound `JSFunction` closure when testing whether a symbol method exists. */
+fun jsTruthySym(target: Any?, symbol: JSSymbol): Boolean {
+    if (target == null || target === JSNull) return false
+    if (target is JSExpando) {
+        val key = symbol.key
+        if (JSSymbolData.holds(target, symbol)) {
+            val own = target.jsExpando ?: return false
+            if (own.plainOnly) return jsTruthy(own._storage?.get(key))
+        } else {
+            val own = target.jsExpando
+            if (own == null || (own.instanceProto == null && (!own.hasSymbols || !own.has(key)))) {
+                if (target.jsHasSymbolMethod(key) || target.jsSymbolMethod(key) != null || ViewMixinHooks.nativeSetterMethod(key) != null) return true
+                val proto = JSPrototypes.holder(target.javaClass, key)
+                if (proto != null) return jsTruthy(proto.get(key, target))
+                if (!target.jsHasDeclaredSymbol(key)) return false
+            }
+        }
+    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) {
+        return jsTruthy(target._storage?.get(symbol.key))
+    }
+    return jsTruthy(jsGet(target, symbol.key))
 }
 
 /** `symbol in target ? target[symbol] : fallback()`: single lookup for `Property`/`CssProperty` reads. */
@@ -848,12 +973,14 @@ fun jsGetSymOr(target: Any?, symbol: JSSymbol, fallback: () -> Any?): Any? {
     if (target is JSExpando && JSSymbolData.holds(target, symbol)) {
         val own = target.jsExpando ?: return fallback()
         if (own.plainOnly) {
-            val found = own.storage[symbol.key]
-            return if (found != null || own.storage.containsKey(symbol.key)) found else fallback()
+            val st = own._storage ?: return fallback()
+            val found = st[symbol.key]
+            return if (found != null || st.containsKey(symbol.key)) found else fallback()
         }
     } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) {
-        val found = target.storage[symbol.key]
-        return if (found != null || target.storage.containsKey(symbol.key)) found else fallback()
+        val st = target._storage ?: return fallback()
+        val found = st[symbol.key]
+        return if (found != null || st.containsKey(symbol.key)) found else fallback()
     }
     return if (jsHasKey(target, symbol.key)) jsGet(target, symbol.key) else fallback()
 }
@@ -862,8 +989,8 @@ fun jsGetSymOr(target: Any?, symbol: JSSymbol, fallback: () -> Any?): Any? {
 fun jsHasSym(target: Any?, symbol: JSSymbol): Boolean {
     if (target is JSExpando && JSSymbolData.holds(target, symbol)) {
         val own = target.jsExpando ?: return false
-        if (own.plainOnly) return own.storage.containsKey(symbol.key)
-    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) return target.storage.containsKey(symbol.key)
+        if (own.plainOnly) return own._storage?.containsKey(symbol.key) == true
+    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) return target._storage?.containsKey(symbol.key) == true
     return jsHasKey(target, symbol.key)
 }
 

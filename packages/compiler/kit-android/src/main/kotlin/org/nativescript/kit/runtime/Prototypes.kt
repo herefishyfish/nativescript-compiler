@@ -70,6 +70,26 @@ object JSPrototypes {
     private fun arg0(a: Array<out Any?>): Any? = if (a.isEmpty()) null else a[0]
 
     private val writeLock = Any()
+    private var batchDepth = 0
+    private var batchDirty = false
+
+    fun beginBatch() {
+        synchronized(writeLock) { batchDepth++ }
+    }
+
+    fun endBatch() {
+        synchronized(writeLock) {
+            if (batchDepth > 0) batchDepth--
+            if (batchDepth == 0 && batchDirty) {
+                batchDirty = false
+                prototypeVersion.incrementAndGet()
+            }
+        }
+    }
+
+    private fun bumpPrototypeVersion() {
+        if (batchDepth > 0) batchDirty = true else prototypeVersion.incrementAndGet()
+    }
 
     fun of(cls: Class<*>): JSObject = table[cls] ?: synchronized(writeLock) {
         table[cls] ?: JSObject().also { p ->
@@ -83,7 +103,7 @@ object JSPrototypes {
             for (k in p.jsSymbolKeys) JSSymbol.of(k)?.onPrototype = true
             table[cls] = p
             prototypesMade.incrementAndGet()
-            prototypeVersion.incrementAndGet()
+            bumpPrototypeVersion()
         }
     }
 
@@ -97,7 +117,7 @@ object JSPrototypes {
             if (at >= 0) list[at] = Pair(key, d) else list.add(Pair(key, d))
             table[cls]?.let { try { it.defineProperty(key, d) } catch (_: JSException) {} }
             if (existing == null) prototypesMade.incrementAndGet()
-            prototypeVersion.incrementAndGet()
+            bumpPrototypeVersion()
         }
     }
 
@@ -146,12 +166,26 @@ object JSPrototypes {
         prototypeVersion.incrementAndGet()
     }
 
-    /** Flat per-class lookup cache: maps key -> holding `JSObject` or `MISS`, with a fast `hasSymbols` flag for symbol-keyed lookups. */
+    /** Flat per-class lookup cache: maps key -> holding `JSObject` or `MISS`, with cached getters/setters and `hasSymbols`. */
     private class FlatCache(val cls: Class<*>, val version: Int, val hasSymbols: Boolean) {
         val entries = ConcurrentHashMap<String, Any>()
+        val setters = ConcurrentHashMap<String, Any>()
+        val getters = ConcurrentHashMap<String, Any>()
     }
     private val MISS = Any()
     private val flatCaches = ConcurrentHashMap<Class<*>, FlatCache>()
+    private val companionInitCache = ConcurrentHashMap<Class<*>, Boolean>()
+
+    internal fun ensureCompanionInit(cls: Class<*>) {
+        if (companionInitCache.containsKey(cls)) return
+        val has = try {
+            cls.getDeclaredField("Companion").get(null)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        companionInitCache[cls] = has
+    }
     /** The caches of the classes read last, compared by identity: hashing a Class on ART takes its monitor's slow path. */
     private val recentFlat = arrayOfNulls<FlatCache>(16)
     private var recentNext = 0
@@ -228,9 +262,20 @@ object JSPrototypes {
     }
 
     /** The setter an accessor on a class's prototype chain has for a key; null where the chain holds no accessor for it. */
-    fun setter(cls: Class<*>, key: String): ((Any?, Any?) -> Unit)? = holder(cls, key)?.setter(key)
+    @Suppress("UNCHECKED_CAST")
+    fun setter(cls: Class<*>, key: String): ((Any?, Any?) -> Unit)? {
+        if (table.isEmpty() && declared.isEmpty()) return null
+        val cache = flatCacheFor(cls)
+        if (jsIsSymbolKey(key) && !cache.hasSymbols) return null
+        val hit = cache.setters[key]
+        if (hit != null) return if (hit === MISS) null else hit as ((Any?, Any?) -> Unit)
+        val fn = holderIn(cls, key, cache)?.setter(key)
+        cache.setters[key] = fn ?: MISS
+        return fn
+    }
 
     /** What an instance without a value of its own reads for a key: its prototype chain's. */
+    @Suppress("UNCHECKED_CAST")
     fun value(cls: Class<*>, key: String, receiver: Any?): Any? {
         // Every class's prototype owns `constructor = cls` in JS; when `cls` has no materialized prototype
         // yet, walking `chainOf(cls)` would otherwise skip `cls` and return a superclass's `constructor`
@@ -238,7 +283,29 @@ object JSPrototypes {
         if (key == "constructor" && !table.containsKey(cls) && !declared.containsKey(cls)) {
             return if (receiver is JSDynamic && receiver.jsClassName == null) jsObjectBuiltin else cls
         }
-        return holder(cls, key)?.get(key, receiver)
+        if (table.isEmpty() && declared.isEmpty()) return null
+        val cache = flatCacheFor(cls)
+        if (jsIsSymbolKey(key) && !cache.hasSymbols) return null
+        val gHit = cache.getters[key]
+        if (gHit != null) {
+            return when {
+                gHit === MISS -> null
+                gHit is Function1<*, *> -> (gHit as (Any?) -> Any?)(receiver)
+                else -> (gHit as JSObject).get(key, receiver)
+            }
+        }
+        val h = holderIn(cls, key, cache)
+        if (h == null) {
+            cache.getters[key] = MISS
+            return null
+        }
+        val getter = h.getter(key)
+        if (getter != null) {
+            cache.getters[key] = getter
+            return getter(receiver)
+        }
+        cache.getters[key] = h
+        return h.get(key, receiver)
     }
 }
 
@@ -270,7 +337,7 @@ internal fun jsClassGet(cls: Class<*>, key: String): Any? {
     if (key == "prototype") return jsTypedArrayClassPrototype(cls) ?: JSPrototypes.of(cls)
     if (key == "name" && !JSPrototypes.hasStaticName) return jsClassName(cls)
     JSPrototypes.staticMember(cls, key)?.let { return it.value }
-    runCatching { cls.getDeclaredField("Companion").get(null) }
+    JSPrototypes.ensureCompanionInit(cls)
     JSPrototypes.staticMember(cls, key)?.let { return it.value }
     // A class's `name` is its own, as script declared it, before any static Java member.
     if (key == "name") return jsClassName(cls)
@@ -451,7 +518,7 @@ fun jsExpandoSet(obj: JSExpando, key: String, value: Any?) {
     }
     val held = jsInstanceHolder(own, key)
     if (held != null) held.setter(key)?.let { return it(obj, value) }
-    else JSPrototypes.holder(obj.javaClass, key)?.setter(key)?.let { return it(obj, value) }
+    else JSPrototypes.setter(obj.javaClass, key)?.let { return it(obj, value) }
     (obj.jsExpando ?: JSObject.expando().also { obj.jsExpando = it })[key] = value
     // Without a noted order the new key is last already: the expando's keys follow the fields'.
     if (obj is JSKeyOrdered && obj.jsOrder != null && !jsIsSymbolKey(key)) obj.jsKeyMade(key)
