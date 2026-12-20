@@ -16,6 +16,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { android } from './modules.mts';
 import { omissionProblems } from './omissions.mts';
 
@@ -40,8 +41,8 @@ const typesAndroid = option('--types-android', option('--declarations') ? undefi
 if (!existsSync(join(compiler, 'src/kotlin/kit-gen.ts'))) throw new Error(`${compiler}: not the NativeScript compiler (--compiler or NS_COMPILED_COMPILER)`);
 if (!existsSync(join(declarations, 'index.d.ts'))) throw new Error(`${declarations}: no core declarations (build core, or --declarations)`);
 
-const { generateKotlinKit, groupByCause } = await import(join(compiler, 'src/kotlin/kit-gen.ts'));
-const { formatKotlin } = await import(join(compiler, 'src/kotlin/ktfmt.ts'));
+const { generateKotlinKit, groupByCause } = await import(pathToFileURL(join(compiler, 'src/kotlin/kit-gen.ts')).href);
+const { formatKotlin } = await import(pathToFileURL(join(compiler, 'src/kotlin/ktfmt.ts')).href);
 const started = Date.now();
 const result = generateKotlinKit({ format: report ? undefined : (codes: string[]) => formatKotlin(codes, true), core, declarations, typesAndroid, modules: android.compile, counterparts: android.counterparts, moot: android.moot, identities: android.identities, packages: android.packages, extra: android.extra, report: report || partial, overlay: !report });
 const groups = groupByCause(result.errors) as { cause: string; count: number; examples: string[] }[];
@@ -70,7 +71,7 @@ writeFileSync(join(out, '..', '..', '..', '..', 'manifest.json'), JSON.stringify
 writeFileSync(join(out, '..', '..', '..', '..', 'source-lines.json'), JSON.stringify({ package: 'org.nativescript.kit', core: version, files: result.lines }) + '\n');
 console.log(`${files.size} files in ${out}`);
 // The XML-free overlay (kit-overlay.ts), outside the generated sources: only an app that qualifies compiles it.
-const { XML_FREE_OVERLAY, OVERLAY_FILE } = await import(join(compiler, 'src/kit/overlay.ts'));
+const { XML_FREE_OVERLAY, OVERLAY_FILE } = await import(pathToFileURL(join(compiler, 'src/kit/overlay.ts')).href);
 const overlayDir = join(compiler, 'kit-android/overlays', XML_FREE_OVERLAY);
 rmSync(overlayDir, { recursive: true, force: true });
 mkdirSync(join(overlayDir, 'kotlin/org/nativescript/kit'), { recursive: true });
@@ -87,7 +88,10 @@ if (gradle) {
 	writeFileSync(join(project, 'build.gradle.kts'), `plugins {\n    id("com.android.library") version "8.12.1" apply false\n    id("org.jetbrains.kotlin.android") version "2.2.20" apply false\n}\n`);
 	writeFileSync(join(project, 'gradle.properties'), `org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx6g\nandroid.useAndroidX=true\nnativescriptWidgetsAar=${join(declarations, 'platforms/android/widgets-release.aar').replace(/\\/g, '/')}\n`);
 	const started = Date.now();
-	const r = spawnSync(join(kit, 'gradlew'), ['-p', project, ':kit:compileReleaseKotlin', '--console=plain'], { encoding: 'utf8', maxBuffer: 1 << 30 });
+	const gradleArgs = ['-p', project, ':kit:compileReleaseKotlin', '--console=plain'];
+	const r = process.platform === 'win32'
+		? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', join(kit, 'gradlew.bat'), ...gradleArgs], { encoding: 'utf8', maxBuffer: 1 << 30 })
+		: spawnSync(join(kit, 'gradlew'), gradleArgs, { encoding: 'utf8', maxBuffer: 1 << 30 });
 	const lines = (r.stdout + r.stderr).split('\n').filter((l) => /^e: /.test(l));
 	const kinds = new Map<string, string[]>();
 	for (const l of lines) {
