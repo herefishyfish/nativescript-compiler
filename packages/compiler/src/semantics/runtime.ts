@@ -499,6 +499,7 @@ const KOTLIN_ONLY = [
 	'jsThrow',
 	'jsToPrimitive',
 	'jsTrunc',
+	'jsTruthySym',
 	'jsTupleList',
 	'jsUnchecked',
 	'jsUncheckedNull',

@@ -90,8 +90,12 @@ export function infixOperand(code: string): string {
 	return postfixable(code.replace(/\?\./g, '.').replace(/!!(?=\.|$)/g, '')) || grouped(code) ? code : `(${code})`;
 }
 
-/** `jsObjectOf("k" to v, …)` of key and value code; a value whose top level has an operator `to` binds tighter than is parenthesised. */
+/** `jsObjectOf(k1, v1, …)` for 1..4 entries (zero-boxing), `JSObject()` for 0, or `jsObjectOf("k" to v, …)` for 5+. */
 export function jsObjectCode(entries: [string, string][]): string {
+	if (entries.length === 0) return 'JSObject()';
+	if (entries.length <= 4) {
+		return `${RT.jsObjectOf}(${entries.map(([k, v]) => `${k}, ${v}`).join(', ')})`;
+	}
 	const operand = (code: string) => {
 		let depth = 0,
 			quoted = false,

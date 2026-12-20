@@ -15,6 +15,8 @@ export interface Properties {
 	onClass(decl: ts.ClassLikeDeclaration): Set<string>;
 	/** Whether `name` is registered on this class or a class it extends. */
 	isRegistered(decl: ts.ClassLikeDeclaration, name: string): boolean;
+	/** Whether `name` is registered on this class, an ancestor, or a subclass (same inheritance hierarchy). */
+	isRegisteredInHierarchy(decl: ts.ClassLikeDeclaration, name: string): boolean;
 	/** Whether `name` is registered on any class (a subclass's prototype may hold its accessor). */
 	isRegisteredAnywhere(name: string): boolean;
 }
@@ -65,6 +67,22 @@ export function collectProperties(checker: ts.TypeChecker, files: readonly ts.So
 		const h = decl.heritageClauses?.find((x) => x.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
 		return classOf(h && checker.getTypeAtLocation(h.expression).getSymbol()?.valueDeclaration);
 	};
+	const byName = new Map<string, ts.ClassLikeDeclaration[]>();
+	for (const [cls, set] of byClass) {
+		for (const name of set) {
+			const list = byName.get(name);
+			if (list) list.push(cls as ts.ClassLikeDeclaration);
+			else byName.set(name, [cls as ts.ClassLikeDeclaration]);
+		}
+	}
+	const isAncestor = (ancestor: ts.ClassLikeDeclaration, sub: ts.ClassLikeDeclaration): boolean => {
+		const ancSym = ancestor.name ? checker.getSymbolAtLocation(ancestor.name) : undefined;
+		for (let c: ts.ClassLikeDeclaration | undefined = sub; c; c = base(c)) {
+			if (c === ancestor) return true;
+			if (ancSym && c.name && checker.getSymbolAtLocation(c.name) === ancSym) return true;
+		}
+		return false;
+	};
 	return {
 		name: propertyName,
 		onClass: (decl) => byClass.get(decl) ?? new Set(),
@@ -72,6 +90,12 @@ export function collectProperties(checker: ts.TypeChecker, files: readonly ts.So
 			for (let c: ts.ClassLikeDeclaration | undefined = decl; c; c = base(c)) if (byClass.get(c)?.has(name)) return true;
 			return false;
 		},
-		isRegisteredAnywhere: (name) => [...byClass.values()].some((set) => set.has(name)),
+		isRegisteredInHierarchy: (decl, name) => {
+			const holders = byName.get(name);
+			if (!holders) return false;
+			for (const h of holders) if (isAncestor(h, decl) || isAncestor(decl, h)) return true;
+			return false;
+		},
+		isRegisteredAnywhere: (name) => byName.has(name),
 	};
 }

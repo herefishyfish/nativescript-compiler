@@ -210,7 +210,7 @@ export const declarationsMethods = {
 			// Library mode: a registered property's string, number or boolean (`const title = this.title`), compared with undefined:
 			// undefined while unset, which its accessor reads as the type's zero.
 			const registered = read && ts.isPropertyAccessExpression(read) ? this.resolve(read.name)?.valueDeclaration : undefined;
-			if (this.library && read && ts.isPropertyAccessExpression(read) && !lowered && ['String', 'Double', 'Boolean'].includes(t) && registered && ts.isPropertyDeclaration(registered) && ts.isClassLike(registered.parent) && (this.properties?.isRegistered(registered.parent, read.name.text) || this.properties?.isRegisteredAnywhere(read.name.text)) && this.testedForUndefined(d)) {
+			if (this.library && read && ts.isPropertyAccessExpression(read) && !lowered && ['String', 'Double', 'Boolean'].includes(t) && registered && ts.isPropertyDeclaration(registered) && ts.isClassLike(registered.parent) && this.properties?.isRegisteredInHierarchy(registered.parent, read.name.text) && this.testedForUndefined(d)) {
 				const sym = this.checker.getSymbolAtLocation(d.name);
 				if (sym) this.nullableDecls.add(sym);
 				const value = `${RT.jsExpandoGet}(${this.expr(read.expression)}, ${kotlinString(read.name.text)})`;

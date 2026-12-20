@@ -146,6 +146,9 @@ export const overridesMethods = {
 			})
 			.filter(Boolean);
 		const body = this.inFunction(tsRet, () => this.functionBody(m, tsRet, '        '));
+		if (ret !== 'Unit' && tsRet === ret) {
+			return [`    override fun ${name ?? ident(m.name.getText())}(${parsed.map((p, k) => `${sig[k]}: ${p.type}`).join(', ')}): ${ret} {`, ...binds, `        return kotlin.run ${body}`, '    }'].join('\n');
+		}
 		const call = `(fun(): ${tsRet} ${body})()`;
 		const result = ret === 'Unit' ? `        ${RT.jsReport} { ${call} }` : tsRet === 'Unit' ? `        ${call}\n        return ${this.returnedNothing(m, ret)}` : `        val __result: ${tsRet} = ${call}\n        return ${this.convert('__result', tsRet, ret)}`;
 		return [`    override fun ${name ?? ident(m.name.getText())}(${parsed.map((p, k) => `${sig[k]}: ${p.type}`).join(', ')})${ret === 'Unit' ? '' : `: ${ret}`} {`, ...binds, result, '    }'].join('\n');
@@ -412,10 +415,15 @@ export const overridesMethods = {
 			})
 			.filter(Boolean);
 		const head = `    override fun ${name}(${baseTypes.map((t, k) => `${sig[k] ?? `__o${k}`}: ${t}`).join(', ')})${baseRet === 'Unit' ? '' : `: ${baseRet}`} {`;
-		// A result the base's signature takes as it is: the body is the override's own.
-		if ((ret === baseRet || (ret !== 'Unit' && baseRet !== 'Unit' && this.convert('__r', ret, baseRet) === '__r')) && !(binds.length && this.paramPrelude(m).length)) {
-			const body = this.functionBody(m, ret, '    ');
-			return [head, ...binds, body.slice(2)].join('\n');
+		// A result the base's signature takes as it is: the body is the override's own (inline kotlin.run isolates paramPrelude from binds with zero closure allocation).
+		if (ret === baseRet || (ret !== 'Unit' && baseRet !== 'Unit' && this.convert('__r', ret, baseRet) === '__r')) {
+			if (!(binds.length && this.paramPrelude(m).length)) {
+				const body = this.functionBody(m, ret, '    ');
+				return [head, ...binds, body.slice(2)].join('\n');
+			}
+			const body = this.inFunction(ret, () => this.functionBody(m, ret, '        '));
+			const result = baseRet === 'Unit' ? `        kotlin.run ${body}` : `        return kotlin.run ${body}`;
+			return [head, ...binds, result, '    }'].join('\n');
 		}
 		const body = this.inFunction(ret, () => this.functionBody(m, ret, '        '));
 		const call = `(fun()${ret === 'Unit' ? '' : `: ${ret}`} ${body})()`;
@@ -621,8 +629,8 @@ export const overridesMethods = {
 		if (decl && ts.isClassDeclaration(decl.parent) && decl.parent.name && tokenClassBase(this.checker.getTypeAtLocation(decl.parent.name), this.checker, this.pluginFiles)) return true;
 		// A property script adds to a function it declares (`fn.tag = …`), which TypeScript declares by that assignment.
 		if (decl && (ts.isPropertyAccessExpression(decl) || ts.isBinaryExpression(decl)) && this.checker.getTypeAtLocation(e.expression).getCallSignatures().length) return true;
-		// A field an interface of the program adds to a native class (`interface ExpandedAnimator extends android.animation.Animator { entry }`).
-		if (decl && ts.isPropertySignature(decl) && ts.isInterfaceDeclaration(decl.parent) && !decl.getSourceFile().isDeclarationFile) {
+		// A field an interface adds to a native class (`interface ExpandedAnimator extends android.animation.Animator { entry }`, `NativeScriptAndroidView`).
+		if (decl && ts.isPropertySignature(decl) && ts.isInterfaceDeclaration(decl.parent) && !isLibDeclaration(decl) && !this.native?.isNativeDeclaration(decl)) {
 			return (decl.parent.heritageClauses ?? []).some((h) => h.types.some((x) => !!this.native?.type(this.checker.getTypeAtLocation(x))));
 		}
 		if (!decl || !ts.isPropertySignature(decl) || !(ts.isTypeLiteralNode(decl.parent) || ts.isInterfaceDeclaration(decl.parent))) return false;

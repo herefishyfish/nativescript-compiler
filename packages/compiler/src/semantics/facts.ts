@@ -46,7 +46,7 @@ export class ProgramFacts {
 	private argumentsFamilySet: Set<string> | null = null;
 	private overrideMap: Map<ts.MethodDeclaration, ts.MethodDeclaration[]> | null = null;
 	private familyMap: Map<ts.MethodDeclaration, ts.MethodDeclaration[]> | null = null;
-	private protoKeys: { data: Set<string>; accessors: Set<string> } | null = null;
+	private protoKeys: { data: Set<string>; accessors: Set<string>; accessorsByName: Map<string, ts.ClassLikeDeclaration[]>; unscopedAccessors: Set<string> } | null = null;
 	private protoClasses: Set<ts.ClassDeclaration> | null = null;
 	private describedKeys: ReadonlySet<string> | 'any' | null = null;
 	private tdzSet: ReadonlySet<ts.VariableDeclaration> | null = null;
@@ -443,13 +443,54 @@ export class ProgramFacts {
 	 * the file spells as a string value (`setter: '_setMinWidthNative'`), any of which the key may be.
 	 */
 	prototypeKeys(): { data: Set<string>; accessors: Set<string> } {
+		return this.prototypeKeyInfo();
+	}
+
+	/** Whether `name` is defined as an accessor on `cls`'s prototype, an ancestor's, a subclass's, or an unknown prototype. */
+	hasPrototypeAccessor(cls: ts.ClassLikeDeclaration, name: string): boolean {
+		const info = this.prototypeKeyInfo();
+		if (info.unscopedAccessors.has(name)) return true;
+		const holders = info.accessorsByName.get(name);
+		if (!holders) return false;
+		const sameOrAncestor = (ancestor: ts.ClassLikeDeclaration, sub: ts.ClassLikeDeclaration): boolean => {
+			const ancSym = ancestor.name ? this.checker.getSymbolAtLocation(ancestor.name) : undefined;
+			for (let c: ts.ClassLikeDeclaration | undefined = sub; c; c = programBase(c, this.checker)) {
+				if (c === ancestor) return true;
+				if (ancSym && c.name && this.checker.getSymbolAtLocation(c.name) === ancSym) return true;
+			}
+			return false;
+		};
+		return holders.some((h) => sameOrAncestor(h, cls) || sameOrAncestor(cls, h));
+	}
+
+	private prototypeKeyInfo(): { data: Set<string>; accessors: Set<string>; accessorsByName: Map<string, ts.ClassLikeDeclaration[]>; unscopedAccessors: Set<string> } {
 		if (this.protoKeys) return this.protoKeys;
 		const data = new Set<string>(),
-			accessors = new Set<string>();
-		const isPrototype = (x: ts.Node) => ts.isPropertyAccessExpression(x) && x.name.text === 'prototype';
+			accessors = new Set<string>(),
+			accessorsByName = new Map<string, ts.ClassLikeDeclaration[]>(),
+			unscopedAccessors = new Set<string>();
+		const isPrototype = (x: ts.Node): x is ts.PropertyAccessExpression => ts.isPropertyAccessExpression(x) && x.name.text === 'prototype';
+		const classOf = (x: ts.Expression): ts.ClassLikeDeclaration | undefined => {
+			const decl = resolveSymbol(x, this.checker)?.valueDeclaration;
+			if (!decl) return undefined;
+			if (ts.isClassLike(decl)) return decl;
+			if (ts.isVariableDeclaration(decl) && decl.initializer && ts.isClassLike(decl.initializer)) return decl.initializer;
+			return undefined;
+		};
 		const visit = (n: ts.Node) => {
 			if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && isPrototype(n.left.expression)) data.add(n.left.name.text);
-			if (ts.isCallExpression(n) && n.expression.getText() === 'Object.defineProperty' && n.arguments.length >= 2 && isPrototype(n.arguments[0]) && ts.isStringLiteralLike(n.arguments[1])) accessors.add(n.arguments[1].text);
+			if (ts.isCallExpression(n) && n.expression.getText() === 'Object.defineProperty' && n.arguments.length >= 2 && isPrototype(n.arguments[0]) && ts.isStringLiteralLike(n.arguments[1])) {
+				const key = n.arguments[1].text;
+				accessors.add(key);
+				const owner = classOf(n.arguments[0].expression);
+				if (owner) {
+					const list = accessorsByName.get(key);
+					if (list) list.push(owner);
+					else accessorsByName.set(key, [owner]);
+				} else {
+					unscopedAccessors.add(key);
+				}
+			}
 			ts.forEachChild(n, visit);
 		};
 		for (const sf of this.files) if (!sf.isDeclarationFile) visit(sf);
@@ -468,7 +509,7 @@ export class ProgramFacts {
 			};
 			strings(sf);
 		}
-		return (this.protoKeys = { data, accessors });
+		return (this.protoKeys = { data, accessors, accessorsByName, unscopedAccessors });
 	}
 
 	/** Program classes whose `.prototype` object is read or observed via `Object.getPrototypeOf` in app mode. */
