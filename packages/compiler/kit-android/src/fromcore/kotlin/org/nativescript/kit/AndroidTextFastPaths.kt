@@ -20,28 +20,52 @@ import org.nativescript.widgets.StyleableTextView
 class FastTextView(context: Context) : TextView(context) {
     private var mTextStrokeWidth = 0
     private var mTextStrokeColor = 0
-    private var mTextColor = 0
 
     fun setTextStroke(width: Int, color: Int, textColor: Int) {
+        if (textColor != 0 && textColor != currentTextColor) {
+            setTextColor(textColor)
+        }
+        if (mTextStrokeWidth == width && mTextStrokeColor == color) return
         mTextStrokeWidth = width
         mTextStrokeColor = color
-        mTextColor = textColor
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (mTextStrokeWidth > 0) {
-            val p = paint
-            p.style = Paint.Style.FILL
-            super.onDraw(canvas)
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = mTextStrokeWidth.toFloat()
-            setTextColor(mTextStrokeColor)
-            super.onDraw(canvas)
-            p.style = Paint.Style.FILL
-            setTextColor(if (mTextColor != 0) mTextColor else -1)
+        super.onDraw(canvas)
+        if (mTextStrokeWidth <= 0) return
+        val textLayout = layout ?: return
+        val p = paint
+        val savedStyle = p.style
+        val savedStrokeWidth = p.strokeWidth
+        val savedColor = p.color
+        val boxHeight = height - extendedPaddingTop - extendedPaddingBottom
+        val textHeight = textLayout.height
+        val vOffset = if (textHeight < boxHeight) {
+            when (gravity and Gravity.VERTICAL_GRAVITY_MASK) {
+                Gravity.BOTTOM -> boxHeight - textHeight
+                Gravity.CENTER_VERTICAL -> (boxHeight - textHeight) / 2
+                else -> 0
+            }
         } else {
-            super.onDraw(canvas)
+            0
         }
+        canvas.save()
+        canvas.clipRect(
+            compoundPaddingLeft + scrollX,
+            extendedPaddingTop + scrollY,
+            width - compoundPaddingRight + scrollX,
+            height - extendedPaddingBottom + scrollY,
+        )
+        canvas.translate(compoundPaddingLeft.toFloat(), (extendedPaddingTop + vOffset).toFloat())
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = mTextStrokeWidth.toFloat()
+        p.color = mTextStrokeColor
+        textLayout.draw(canvas)
+        canvas.restore()
+        p.style = savedStyle
+        p.strokeWidth = savedStrokeWidth
+        p.color = savedColor
     }
 }
 
