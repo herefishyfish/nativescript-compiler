@@ -162,6 +162,13 @@ export const android = {
 	counterparts: {
 		'color/color-utils.ts': { argbFromColorMix: 'ColorMix.argbFromColorMix' },
 		'ui/core/view/index.android.ts': { 'View.onBackgroundOrBorderPropertyChanged': 'AndroidFastPaths.onBackgroundOrBorderPropertyChanged' },
+		'ui/core/view-base/index.ts': { 'ViewBase._inheritStyleScope': 'AndroidPropertyFastPaths.inheritStyleScope' },
+		'ui/core/properties/index.ts': {
+			applyAllNativeSetters: 'AndroidPropertyFastPaths.applyAllNativeSetters',
+			applyPendingNativeSetters: 'AndroidPropertyFastPaths.applyPendingNativeSetters',
+			propagateInheritableProperties: 'AndroidPropertyFastPaths.propagateInheritableProperties',
+			propagateInheritableCssProperties: 'AndroidPropertyFastPaths.propagateInheritableCssProperties',
+		},
 		'ui/styling/style-scope.ts': {
 			'CssState.onLoaded': 'AndroidCssFastPaths.onLoaded',
 			'CssState.onChange': 'AndroidCssFastPaths.onChange',
