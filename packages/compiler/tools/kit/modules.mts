@@ -161,6 +161,22 @@ export const android = {
 	/** As `ios.counterparts`, to the kit's Kotlin. */
 	counterparts: {
 		'color/color-utils.ts': { argbFromColorMix: 'ColorMix.argbFromColorMix' },
+		'ui/core/view/index.android.ts': {
+			'View.onBackgroundOrBorderPropertyChanged': 'AndroidFastPaths.onBackgroundOrBorderPropertyChanged',
+		},
+		'ui/layouts/flexbox-layout/index.android.ts': {
+			'FlexboxLayout.createNativeView': 'AndroidFastPaths.flexboxCreateNativeView',
+			'FlexboxLayout._updateNativeLayoutParams': 'AndroidFastPaths.flexboxUpdateNativeLayoutParams',
+		},
+		'ui/text-base/index.android.ts': {
+			'TextBase._setNativeText': 'AndroidTextFastPaths.textBaseSetNativeText',
+			'TextBase.[fontSizeProperty.setNative]': 'AndroidTextFastPaths.textBaseSetFontSize',
+		},
+		'ui/label/index.android.ts': {
+			'Label.createNativeView': 'AndroidTextFastPaths.labelCreateNativeView',
+			'Label.initNativeView': 'AndroidTextFastPaths.labelInitNativeView',
+		},
+		'ui/styling/font.android.ts': { createTypeface: 'AndroidTextFastPaths.fontCreateTypeface' },
 		'ui/styling/style-scope.ts': { 'CssState.onUnloaded': 'CoreLifetimes.cssStateUnloaded' },
 		'ui/core/bindable/bindable-expressions.ts': { parseExpression: 'Core_ui_core_bindable_expression_parser.parseExpressionNode' },
 		'npm:@csstools/css-calc': { calc: 'CorePackages.calc' },

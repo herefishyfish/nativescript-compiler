@@ -212,6 +212,112 @@ object NativeScriptApplication {
             if (target !is _root_ide_package_.android.view.View) null
             else target.getTag(EXPANDO_TAG) as? JSObject ?: if (create) JSObject().also { target.setTag(EXPANDO_TAG, it) } else null
         }
+        // Zero-reflection fast paths for core NativeScript views, CommonLayoutParams fields, and hottest dynamic calls.
+        jsNewZeroArgHost = { c ->
+            when (c) {
+                StackLayout::class.java -> StackLayout()
+                Label::class.java -> Label()
+                GridLayout::class.java -> GridLayout()
+                FlexboxLayout::class.java -> FlexboxLayout()
+                ScrollView::class.java -> ScrollView()
+                AbsoluteLayout::class.java -> AbsoluteLayout()
+                DockLayout::class.java -> DockLayout()
+                WrapLayout::class.java -> WrapLayout()
+                ContentView::class.java -> ContentView()
+                Button::class.java -> Button()
+                Image::class.java -> Image()
+                ListView::class.java -> ListView()
+                Page::class.java -> Page()
+                Frame::class.java -> Frame()
+                TextField::class.java -> TextField()
+                TextView::class.java -> TextView()
+                Switch::class.java -> Switch()
+                ActivityIndicator::class.java -> ActivityIndicator()
+                Progress::class.java -> Progress()
+                Slider::class.java -> Slider()
+                Span::class.java -> Span()
+                FormattedString::class.java -> FormattedString()
+                Observable::class.java -> Observable()
+                else -> null
+            }
+        }
+        jsJavaGetHost = { target, key ->
+            if (target is org.nativescript.widgets.CommonLayoutParams) {
+                when (key) {
+                    "gravity" -> target.gravity.toDouble()
+                    "width" -> target.width.toDouble()
+                    "height" -> target.height.toDouble()
+                    "leftMargin" -> target.leftMargin.toDouble()
+                    "topMargin" -> target.topMargin.toDouble()
+                    "rightMargin" -> target.rightMargin.toDouble()
+                    "bottomMargin" -> target.bottomMargin.toDouble()
+                    "widthPercent" -> target.widthPercent.toDouble()
+                    "heightPercent" -> target.heightPercent.toDouble()
+                    "widthOriginal" -> target.widthOriginal.toDouble()
+                    "heightOriginal" -> target.heightOriginal.toDouble()
+                    "topMarginPercent" -> target.topMarginPercent.toDouble()
+                    "leftMarginPercent" -> target.leftMarginPercent.toDouble()
+                    "bottomMarginPercent" -> target.bottomMarginPercent.toDouble()
+                    "rightMarginPercent" -> target.rightMarginPercent.toDouble()
+                    "row" -> target.row.toDouble()
+                    "column" -> target.column.toDouble()
+                    "rowSpan" -> target.rowSpan.toDouble()
+                    "columnSpan" -> target.columnSpan.toDouble()
+                    "left" -> target.left.toDouble()
+                    "top" -> target.top.toDouble()
+                    else -> JS_HOST_UNHANDLED
+                }
+            } else JS_HOST_UNHANDLED
+        }
+        jsJavaSetHost = { target, key, value ->
+            if (target is org.nativescript.widgets.CommonLayoutParams) {
+                when (key) {
+                    "gravity" -> { target.gravity = jsToNumber(value).toLong().toInt(); true }
+                    "width" -> { target.width = jsToNumber(value).toLong().toInt(); true }
+                    "height" -> { target.height = jsToNumber(value).toLong().toInt(); true }
+                    "leftMargin" -> { target.leftMargin = jsToNumber(value).toLong().toInt(); true }
+                    "topMargin" -> { target.topMargin = jsToNumber(value).toLong().toInt(); true }
+                    "rightMargin" -> { target.rightMargin = jsToNumber(value).toLong().toInt(); true }
+                    "bottomMargin" -> { target.bottomMargin = jsToNumber(value).toLong().toInt(); true }
+                    "widthPercent" -> { target.widthPercent = jsToNumber(value).toFloat(); true }
+                    "heightPercent" -> { target.heightPercent = jsToNumber(value).toFloat(); true }
+                    "widthOriginal" -> { target.widthOriginal = jsToNumber(value).toLong().toInt(); true }
+                    "heightOriginal" -> { target.heightOriginal = jsToNumber(value).toLong().toInt(); true }
+                    "topMarginPercent" -> { target.topMarginPercent = jsToNumber(value).toFloat(); true }
+                    "leftMarginPercent" -> { target.leftMarginPercent = jsToNumber(value).toFloat(); true }
+                    "bottomMarginPercent" -> { target.bottomMarginPercent = jsToNumber(value).toFloat(); true }
+                    "rightMarginPercent" -> { target.rightMarginPercent = jsToNumber(value).toFloat(); true }
+                    "row" -> { target.row = jsToNumber(value).toLong().toInt(); true }
+                    "column" -> { target.column = jsToNumber(value).toLong().toInt(); true }
+                    "rowSpan" -> { target.rowSpan = jsToNumber(value).toLong().toInt(); true }
+                    "columnSpan" -> { target.columnSpan = jsToNumber(value).toLong().toInt(); true }
+                    "left" -> { target.left = jsToNumber(value).toLong().toInt(); true }
+                    "top" -> { target.top = jsToNumber(value).toLong().toInt(); true }
+                    else -> false
+                }
+            } else false
+        }
+        jsCallMethod0Host = { target, key ->
+            when (key) {
+                "requestLayout" -> if (target is ViewBase) { target.requestLayout(); null } else JS_HOST_UNHANDLED
+                "isPaddingRelative" -> if (target is _root_ide_package_.android.view.View) target.isPaddingRelative else JS_HOST_UNHANDLED
+                "getWindowToken" -> if (target is _root_ide_package_.android.view.View) (target.windowToken ?: JSNull) else JS_HOST_UNHANDLED
+                else -> JS_HOST_UNHANDLED
+            }
+        }
+        jsCallMethod1Host = { target, key, a0 ->
+            when (key) {
+                "addChild" -> if (target is LayoutBaseCommon && a0 is View) { target.addChild(a0); null } else JS_HOST_UNHANDLED
+                "removeChild" -> if (target is LayoutBaseCommon && a0 is View) { target.removeChild(a0); null } else JS_HOST_UNHANDLED
+                "hasListeners" -> if (target is Observable && a0 is String) target.hasListeners(a0) else JS_HOST_UNHANDLED
+                else -> JS_HOST_UNHANDLED
+            }
+        }
+        jsCallMethod2Host = { target, key, a0, a1 ->
+            if (key == "insertChild" && target is LayoutBaseCommon && a0 is View && a1 is Double) {
+                target.insertChild(a0, a1)
+            } else JS_HOST_UNHANDLED
+        }
         JSEventLoop.host = { delay ->
             handler.removeCallbacks(tick)
             if (delay != null) handler.postDelayed(tick, Math.ceil(delay).toLong())
