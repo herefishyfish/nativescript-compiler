@@ -351,8 +351,8 @@ test('object literals typed `{ value }` without eventName are kept as plain JSOb
 	const coreObj = new Proxy({ has: (name: string) => name === 'EventData', kitExtends: () => false, viewable: () => false } as Record<string, unknown>, { get: (o, k) => (typeof k === 'string' && k in o ? o[k] : () => null) });
 	const translator = new KotlinTranslator(program.getTypeChecker(), new Map(), compiled, { core: () => coreObj as never });
 	const kotlin = compiled.map((f) => translator.module(f).code).join('\n');
-	assert.match(kotlin, /send\(jsObjectOf\("value" to text\)\)/);
-	assert.match(kotlin, /notify\(EventData\.fromJS\(jsObjectOf\("eventName" to "tap", "object" to target\)\)\)/);
+	assert.match(kotlin, /send\(jsObjectOf\("value", text\)\)/);
+	assert.match(kotlin, /notify\(EventData\.fromJS\(jsObjectOf\("eventName", "tap", "object", target\)\)\)/);
 });
 
 test('optional function members read off untyped options objects in library mode wrap jsFunctionN in jsUnlessNullish', () => {

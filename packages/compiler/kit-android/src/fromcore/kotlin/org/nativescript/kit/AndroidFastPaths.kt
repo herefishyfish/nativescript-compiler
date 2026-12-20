@@ -205,7 +205,9 @@ object AndroidFastPaths {
     }
 
     private fun orientationForAngle(angleDeg: Double): GradientDrawable.Orientation? {
-        val norm = ((Math.round(angleDeg).toInt() % 360) + 360) % 360
+        val rounded = Math.round(angleDeg)
+        if (Math.abs(angleDeg - rounded) > 1e-3) return null
+        val norm = ((rounded.toInt() % 360) + 360) % 360
         return when (norm) {
             0 -> GradientDrawable.Orientation.BOTTOM_TOP
             45 -> GradientDrawable.Orientation.BL_TR
@@ -224,7 +226,7 @@ object AndroidFastPaths {
         val lg = img as? LinearGradient ?: return null
         val stops = lg.colorStops?.storage ?: return null
         if (stops.size != 2) return null
-        val orientation = orientationForAngle(lg.angle ?: 180.0) ?: return null
+        val orientation = orientationForAngle(Math.toDegrees(lg.angle ?: Math.PI)) ?: return null
         val s0 = stops[0] ?: return null
         val s1 = stops[1] ?: return null
         if (jsGet(s0, "offset") != null || jsGet(s1, "offset") != null) return null

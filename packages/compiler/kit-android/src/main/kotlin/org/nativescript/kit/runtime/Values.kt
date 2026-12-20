@@ -885,12 +885,10 @@ private fun jsHasKeyOf(target: Any?, key: String): Boolean = if (target is JSErr
         JSNull -> false
         else -> jsHasKeyOf(jsIdentity(p), key)
     }
-    is JSRecord<*> -> jsHasKeyOf(target.obj, key)
+    is JSRecord<*> -> jsHasKeyOf(target._obj ?: JSPrototypes.objectPrototype, key)
     // A symbol is no key a class declares: check expando storage, class-declared symbol keys/methods (via JSKeyIndex), and prototypes without allocating key lists or function closures.
     // The declared members before the key list, which `jsKeys` builds on each read.
     is JSExpando -> if (jsIsSymbolKey(key)) target.jsExpando?.has(key) == true || target.jsHasDeclaredSymbol(key) || target.jsSymbolMethod(key) != null || ViewMixinHooks.nativeSetterMethod(key) != null || JSPrototypes.hasSymbol(target.javaClass, key) || jsInstanceHolder(target.jsExpando, key) != null else jsExpandoHas(target, key) || target.jsHasMember(key) || key in target.jsKeys || JSPrototypes.objectPrototype.has(key)
-    // A record's keys are its object's (`key in colors`): one map lookup, not a scan of the key list.
-    is JSRecord<*> -> if (jsIsSymbolKey(key)) target.jsHasDeclaredSymbol(key) || JSPrototypes.hasSymbol(target.javaClass, key) else target.obj.has(key) || target.jsHasMember(key) || JSPrototypes.objectPrototype.has(key)
     is JSDynamic -> if (jsIsSymbolKey(key)) target.jsHasDeclaredSymbol(key) || JSPrototypes.hasSymbol(target.javaClass, key) else target.jsHasMember(key) || key in target.jsKeys || JSPrototypes.objectPrototype.has(key)
     is JSArray<*> -> key == "length" || (jsArrayIndex(key)?.let { it < target.size && target.jsHoles?.get(it.toInt()) != true } ?: (target.jsProperties?.has(key) == true))
     is Function<*>, is JSFunction -> key == "length" || key == "name" || (key == "prototype" && target is JSMethod && target.constructible) || jsFunctionProperties(target, false)?.has(key) == true || JSPrototypes.customPrototypeOf(target).let { p -> p != null && p !== JSNull && jsHasKeyOf(jsIdentity(p), key) }

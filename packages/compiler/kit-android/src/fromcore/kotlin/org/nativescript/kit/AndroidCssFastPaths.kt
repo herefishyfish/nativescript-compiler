@@ -288,17 +288,17 @@ object AndroidCssFastPaths {
         }
 
         private fun indexBucketMap(rec: JSRecord<JSArray<SelectorCore>>?) {
-            val st = rec?.obj?._storage ?: return
+            val st = rec?._obj?._storage ?: return
             for (v in st.values) {
-                val list = v as? JSArray<SelectorCore> ?: continue
+                val list = v as? JSArray<*> ?: continue
                 indexSelectorList(list)
             }
         }
 
-        private fun indexSelectorList(list: JSArray<SelectorCore>?) {
+        private fun indexSelectorList(list: JSArray<*>?) {
             val st = list?.storage ?: return
             for (i in 0 until st.size) {
-                val sel = st[i] ?: continue
+                val sel = st[i] as? SelectorCore ?: continue
                 when (sel) {
                     is ComplexSelector -> indexComplex(sel)
                     is FunctionalPseudoClassSelector -> {
@@ -1098,7 +1098,7 @@ object AndroidCssFastPaths {
         val finalAnims = animations
         val hasAnims = finalAnims != null && finalAnims.isNotEmpty()
         cssState._playsKeyframeAnimations = hasAnims
-        if (hasAnims && finalAnims != null) {
+        if (finalAnims != null && finalAnims.isNotEmpty()) {
             val view = cssState.viewRef?.get()
             if (view == null) {
                 Trace.write(

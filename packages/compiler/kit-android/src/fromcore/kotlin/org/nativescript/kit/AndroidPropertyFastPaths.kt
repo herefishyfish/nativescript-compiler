@@ -47,6 +47,10 @@ object AndroidPropertyFastPaths {
     private var colorKey: String? = null
     private var fontSizeKey: String? = null
     private var fontInternalKey: String? = null
+    private var rowKey: String? = null
+    private var colKey: String? = null
+    private var rowSpanKey: String? = null
+    private var colSpanKey: String? = null
 
     private fun ensureKeys() {
         if (keysInitialized) return
@@ -66,6 +70,15 @@ object AndroidPropertyFastPaths {
         colorKey = sp.colorProperty.key?.key
         fontSizeKey = sp.fontSizeProperty.key?.key
         fontInternalKey = sp.fontInternalProperty.key?.key
+        try {
+            val gl = Core_ui_layouts_grid_layout_grid_layout_common
+            rowKey = gl.rowProperty.key?.key
+            colKey = gl.columnProperty.key?.key
+            rowSpanKey = gl.rowSpanProperty.key?.key
+            colSpanKey = gl.columnSpanProperty.key?.key
+        } catch (_: UninitializedPropertyAccessException) {
+            // GridLayout module not initialized in this app.
+        }
         keysInitialized = true
     }
 
@@ -514,10 +527,35 @@ object AndroidPropertyFastPaths {
         else -> -1
     }
 
+    private fun gridLayoutPropKind(symKey: String): Int = when (symKey) {
+        rowKey -> 0
+        colKey -> 1
+        rowSpanKey -> 2
+        colSpanKey -> 3
+        else -> -1
+    }
+
+    private fun applyGridLayoutPropToLp(lp: ViewGroup.LayoutParams, kind: Int, value: Any?): Boolean {
+        if (lp !is CommonLayoutParams) return false
+        val intVal = jsConvertedNumber(value).toLong().toInt()
+        when (kind) {
+            0 -> lp.row = intVal
+            1 -> lp.column = intVal
+            2 -> lp.rowSpan = intVal
+            3 -> lp.columnSpan = intVal
+            else -> return false
+        }
+        return true
+    }
+
     /** Zero-closure, batched-LayoutParams flush of all set native properties on initial view setup. */
     fun applyAllNativeSetters(view: ViewBase?) {
         if (view == null) return
         ensureKeys()
+
+        val nativeAndroidView = if (view is View && !JSPatches.any) view.nativeViewProtected as? android.view.View else null
+        var lp: ViewGroup.LayoutParams? = null
+        var lpDirty = false
 
         val viewExp = view.jsExpando
         if (viewExp != null && viewExp.hasSymbols) {
@@ -532,6 +570,23 @@ object AndroidPropertyFastPaths {
                     val prop = symMap[symKey] as? Property ?: continue
                     val setNative = prop.setNative ?: continue
                     val setNativeKey = setNative.key
+
+                    if (nativeAndroidView != null && !view.jsHasDeclaredSymbol(setNativeKey) && !hasInstanceSymbolOverride(view, setNativeKey)) {
+                        val glKind = gridLayoutPropKind(symKey)
+                        if (glKind >= 0) {
+                            val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
+                            if (applyGridLayoutPropToLp(targetLp, glKind, st[symKey])) {
+                                lpDirty = true
+                                continue
+                            }
+                        }
+                    }
+
+                    if (lpDirty && lp != null && nativeAndroidView != null) {
+                        nativeAndroidView.layoutParams = lp
+                        lpDirty = false
+                    }
+
                     if (!hasSymbolHandler(view, setNativeKey)) continue
 
                     val defaultKey = prop.defaultValueKey
@@ -549,17 +604,14 @@ object AndroidPropertyFastPaths {
             }
         }
 
-        val style = view.style ?: return
-        val styleExp = style.jsExpando
-        if (styleExp != null && styleExp.hasSymbols) {
+        val style = view.style
+        val styleExp = style?.jsExpando
+        if (style != null && styleExp != null && styleExp.hasSymbols) {
             val cssSymMap = (Core_ui_core_properties_index.cssSymbolPropertyMap as? JSObject)?._storage
             val st = styleExp._storage
             if (cssSymMap != null && st != null) {
-                val nativeAndroidView = if (view is View && !JSPatches.any) view.nativeViewProtected as? android.view.View else null
                 val nk = styleExp.namedKeys
                 val initialCount = nk.size
-                var lp: ViewGroup.LayoutParams? = null
-                var lpDirty = false
                 var paddingDirty = false
                 var paddingAppliedByBg = false
 
@@ -654,10 +706,10 @@ object AndroidPropertyFastPaths {
                 if (paddingDirty && !paddingAppliedByBg && nativeAndroidView != null) {
                     flushDeferredPadding(view, nativeAndroidView)
                 }
-                if (lpDirty && lp != null && nativeAndroidView != null) {
-                    nativeAndroidView.layoutParams = lp
-                }
             }
+        }
+        if (lpDirty && lp != null && nativeAndroidView != null) {
+            nativeAndroidView.layoutParams = lp
         }
     }
 
@@ -812,15 +864,27 @@ object AndroidPropertyFastPaths {
                     invokeSymbol1(view, setNativeKey, value)
                 }
                 is Property -> {
+                    val setNative = rawProp.setNative ?: continue
+                    val setNativeKey = setNative.key
+                    val propKey = rawProp.key
+                    val symKey = propKey?.key
+                    if (nativeAndroidView != null && symKey != null && !view.jsHasDeclaredSymbol(setNativeKey) && !hasInstanceSymbolOverride(view, setNativeKey)) {
+                        val glKind = gridLayoutPropKind(symKey)
+                        if (glKind >= 0) {
+                            val value = if (jsHasSym(view, propKey)) jsGetSym(view, propKey) else rawProp.defaultValue
+                            val targetLp = lp ?: (nativeAndroidView.layoutParams ?: CommonLayoutParams()).also { lp = it }
+                            if (applyGridLayoutPropToLp(targetLp, glKind, value)) {
+                                lpDirty = true
+                                continue
+                            }
+                        }
+                    }
                     if (lpDirty && lp != null && nativeAndroidView != null) {
                         nativeAndroidView.layoutParams = lp
                         lpDirty = false
                     }
-                    val setNative = rawProp.setNative ?: continue
-                    val setNativeKey = setNative.key
                     if (!hasSymbolHandler(view, setNativeKey)) continue
                     val defKey = rawProp.defaultValueKey
-                    val propKey = rawProp.key
                     val value: Any?
                     if (propKey != null && jsHasSym(view, propKey)) {
                         val getDef = rawProp.getDefault
