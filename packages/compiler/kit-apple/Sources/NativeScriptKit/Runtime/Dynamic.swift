@@ -301,6 +301,13 @@ public func jsDefineProperty(_ object: Any?, _ key: String, _ descriptor: Any?) 
         } else {
             try jsSideProperties(array, create: true)!.defineProperty(key, d)
         }
+    case let view as JSArrayBufferView where view.jsElementKind != nil && jsArrayIndex(key) == nil:
+        if key == "BYTES_PER_ELEMENT" { throw JSException(JSTypeError("Cannot redefine property: BYTES_PER_ELEMENT")) }
+        let side = jsSideProperties(view as AnyObject, create: true)!
+        if key == "constructor" { _ = side.delete("__deleted_constructor") }
+        try side.defineProperty(key, d)
+    case let thenable as JSThenable:
+        try jsSideProperties(thenable as AnyObject, create: true)!.defineProperty(key, d)
     case let dynamic as JSDynamic:
         // A field the class declares is a Swift stored property: it can take a value, not become an accessor.
         if d.get != nil || d.set != nil { throw JSException(JSTypeError("Cannot define an accessor on a typed object: \(key)")) }
@@ -405,6 +412,10 @@ public func jsOwnPropertyDescriptor(_ object: Any?, _ key: String) -> Any? {
         return nil
     case let definable as JSDefinable where jsSideProperties(definable, create: false)?.has(key) == true:
         return jsSideProperties(definable, create: false)!.descriptor(key)
+    case let view as JSArrayBufferView where view.jsElementKind != nil && jsSideProperties(view as AnyObject, create: false)?.has(key) == true:
+        return jsSideProperties(view as AnyObject, create: false)?.descriptor(key)
+    case let thenable as JSThenable where jsSideProperties(thenable as AnyObject, create: false)?.has(key) == true:
+        return jsSideProperties(thenable as AnyObject, create: false)?.descriptor(key)
     case let dynamic as JSDynamic:
         guard dynamic.jsKeys.contains(key) else { return nil }
         let level = jsRestriction(dynamic)

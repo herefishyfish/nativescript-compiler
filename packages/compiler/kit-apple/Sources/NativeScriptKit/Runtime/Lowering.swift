@@ -648,6 +648,9 @@ public func jsConstructor(_ value: Any?) -> Any? {
         if let c = o["constructor"] { return c }
         return (o.jsPrototype is JSNull) ? nil : jsObjectBuiltin
     }
+    if let ta = object as? JSTypedArrayProtocol {
+        return ta[jsKey: "constructor"]
+    }
     if let d = object as? JSDynamic, d.jsClassName == nil {
         return d[jsKey: "constructor"] ?? jsObjectBuiltin
     }

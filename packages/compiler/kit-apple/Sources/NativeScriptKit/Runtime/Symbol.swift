@@ -70,6 +70,7 @@ public final class JSSymbol: Hashable, CustomStringConvertible {
     public static let hasInstance = JSSymbol("Symbol.hasInstance")
     public static let dispose = JSSymbol("Symbol.dispose")
     public static let asyncDispose = JSSymbol("Symbol.asyncDispose")
+    public static let species = JSSymbol("Symbol.species")
 
     /// The symbol a property key stands for.
     public static func of(key: String) -> JSSymbol? {

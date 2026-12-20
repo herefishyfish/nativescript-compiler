@@ -3,7 +3,7 @@ import { heldLoss } from '../semantics/losses.ts';
 import ts from 'typescript';
 import { accessorKey, cast, EMPTY_READ, functionTypeParts, ident, isFunctionType, isNullable, kotlinString, lambda, optionalType, safeCast, splitTopLevel, RT } from './syntax.ts';
 import type { DynamicMembers, ShapeField, Translator } from './translator.ts';
-import { WELL_KNOWN_SYMBOL_KEYS, fastJsonPlan, holdsNil, inPlanOrder, madeBitIn, memberKeysOf, memberOf, renderFastJsonSteps, shapePlanOfShape, resultShapeNamed } from '../semantics/shapes.ts';
+import { WELL_KNOWN_SYMBOL_KEYS, symbolFieldsOf, fastJsonPlan, holdsNil, inPlanOrder, madeBitIn, memberKeysOf, memberOf, renderFastJsonSteps, shapePlanOfShape, resultShapeNamed } from '../semantics/shapes.ts';
 import type { ShapePlan } from '../semantics/shapes.ts';
 import { codeStoreSlot, placeCode } from '../semantics/placement.ts';
 import { needsDeepRecordRead } from '../semantics/conversion.ts';
@@ -30,7 +30,7 @@ export const conversionMethods = {
 		const optional = fields.filter((f) => holdsNil(heldOf(spelledType(f.type))));
 		// An optional member set after the object is made becomes its last key, as a property JavaScript adds does.
 		const symbolic = allFields.some((f) => f.symbol && !f.key);
-		const symbols = allFields.filter((f) => f.key).map((f) => ({ key: f.key!, member: f.name, type: f.type, optional: holdsNil(heldOf(spelledType(f.type))) }));
+		const symbols = symbolFieldsOf(allFields);
 		// A view keeps no fields: each reads and writes its root's key. A result interface's class in the kit has one for an
 		// app's untyped object of it.
 		const view = !symbolic && !symbols.length && !this.unviewable.has(name) && (this.library ? resultShapeNamed(this, name) : this.viewed.has(name)) && !fields.some(jvmField);

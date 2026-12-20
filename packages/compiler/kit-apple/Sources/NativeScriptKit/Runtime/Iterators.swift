@@ -22,16 +22,23 @@ public func jsStepOf(_ result: Any?) throws -> JSStep {
     guard let object = jsFlat(result), !(object is JSNull), jsIsObject(object) else {
         throw JSException(JSTypeError("Iterator result \(jsToString(result)) is not an object"))
     }
-    return JSStep(try jsGet(object, "value"), jsIsTruthy(try jsGet(object, "done")))
+    let done = jsIsTruthy(try jsGet(object, "done"))
+    let value = try jsGet(object, "value")
+    return JSStep(value, done)
 }
 
 /// What iteration needs from any iterator, whatever its element type.
 public protocol JSIteratorProtocol: AnyObject {
     func jsNext(_ value: Any?) throws -> JSStep
     func jsReturn(_ value: Any?) throws -> JSStep
+    func jsReturnWithArg(_ value: Any?) throws -> JSStep
     func jsThrow(_ error: Any?) throws -> JSStep
     var jsHasReturn: Bool { get }
     var jsHasThrow: Bool { get }
+}
+
+public extension JSIteratorProtocol {
+    func jsReturnWithArg(_ value: Any?) throws -> JSStep { try jsReturn(value) }
 }
 
 /// An object `for…of` can iterate however its type is held (`[Symbol.iterator]()`).
@@ -90,6 +97,8 @@ open class JSIterator<Element>: JSIterable<Element>, JSIteratorProtocol, Sequenc
         finished = true
         return JSStep(value, true)
     }
+
+    open func jsReturnWithArg(_ value: Any?) throws -> JSStep { try jsReturn(value) }
 
     open func jsThrow(_ error: Any?) throws -> JSStep {
         finished = true
@@ -227,6 +236,7 @@ public final class JSIteratorAdapter<Element>: JSIterator<Element> {
 
     public override func jsNext(_ value: Any?) throws -> JSStep { try inner.jsNext(value) }
     public override func jsReturn(_ value: Any?) throws -> JSStep { try inner.jsReturn(value) }
+    public override func jsReturnWithArg(_ value: Any?) throws -> JSStep { try inner.jsReturnWithArg(value) }
     public override func jsThrow(_ error: Any?) throws -> JSStep { try inner.jsThrow(error) }
     public override var jsHasReturn: Bool { inner.jsHasReturn }
     public override var jsHasThrow: Bool { inner.jsHasThrow }
@@ -357,6 +367,11 @@ private final class JSObjectIterator: JSIterator<Any?> {
         if jsIsNullish(method) { return JSStep(value, true) }
         return try jsStepOf(try jsCallValue(method, this: object, optional: false, []))
     }
+    override func jsReturnWithArg(_ value: Any?) throws -> JSStep {
+        let method = try jsGet(object, "return")
+        if jsIsNullish(method) { return JSStep(value, true) }
+        return try jsStepOf(try jsCallValue(method, this: object, optional: false, [value]))
+    }
     override var jsHasReturn: Bool { true }
 }
 
@@ -415,7 +430,7 @@ public final class JSGeneratorContext {
                 s = try inner.jsThrow(e)
             case .return(let v):
                 guard inner.jsHasReturn else { delegated = nil; return r.onReturn(v) }
-                s = try inner.jsReturn(v)
+                s = try inner.jsReturnWithArg(v)
                 if s.done { delegated = nil; return r.onReturn(s.value) }
             }
             if s.done { delegated = nil; return r.next(s.value) }
@@ -650,7 +665,7 @@ public final class JSAsyncFromSyncIterator<Element>: JSAsyncIterator<Element> {
 
     public override func jsReturnPromise(_ value: Any?) -> JSPromise<Any?>? {
         guard sync.jsHasReturn else { return JSPromise<Any?>.resolve(jsIterResultObject(JSStep(value, true))) }
-        return continuation({ try sync.jsReturn(value) }, closeOnRejection: false)
+        return continuation({ try sync.jsReturnWithArg(value) }, closeOnRejection: false)
     }
 
     public override func jsThrowPromise(_ error: Any?) -> JSPromise<Any?>? {

@@ -152,26 +152,6 @@ Runtime/Values.swift | ! | if let same = x.withContiguousStorageIfAvailable({ p 
 Runtime/Values.swift | ! | if result == nil || !jsIsObject(result!) || result is JSNull || result is JSSymbol || result is JSBi | nil returned by the first clause of the condition
 Runtime/Values.swift | ! | let own = expando.jsExpando! | an expando object has its storage
 Runtime/Values.swift | ! | let name = String(describing: type(of: v!)) | nil is a case of the switch above
-Signals.kt | !! | return cached!!.getOrThrow() | cached is computed by refresh() right above
-runtime/Array.kt | !! | return _storage!! | dense backing is materialized into _storage right above
-runtime/Array.kt | !! | var d = doubles!! | doubles != null checked before entering the dense fast path
-runtime/Array.kt | !! | val v = _storage!![i] | dense backing is null on this branch so _storage is non-null
-runtime/Array.kt | !! | get() { track(); return if (doubles != null) dSize else _storage!!.size } | _storage is non-null whenever doubles is null
-runtime/Array.kt | !! | val list = _storage!! | dense backing is materialized into _storage before reading
-runtime/Array.kt | !! | jsTracker!!.track() | readTracked is only called when jsTracker != null
-runtime/Array.kt | !! | return if (jsTracker == null) _storage!![i] else readTracked(i) | _storage is non-null whenever doubles is null
-runtime/Array.kt | !! | return i < _storage!!.size | _storage is non-null whenever doubles is null
-runtime/Array.kt | !! | stableSort(order, defined) { a, b -> texts[a as Int]!! < texts[b as Int]!! } | texts holds a string for every defined index being sorted
-runtime/Intl.kt | !! | var d = digits!!.copy() | set by the branch before
-runtime/Intl.kt | !! | return datePattern ?: timePattern!! | set by the branch before
-runtime/Iterators.kt | !! | open fun jsIterator(): JSIterator<T> = make!!() | set by the initializer that made this iterator kind
-runtime/Iterators.kt | !! | val b = body!! | set by the initializer that made this iterator kind
-runtime/Iterators.kt | !! | open fun jsAsyncIterator(): JSAsyncIterator<T> = make!!() | set by the initializer that made this iterator kind
-runtime/Lowering.kt | !! | if (remaining == 0) resolvers.resolve(finish(values.map { it!! })) | Promise.all settles with every slot filled
-runtime/Promise.kt | !! | val read = viewRead!! | viewed and viewRead are always set together on a viewed promise
-runtime/Promise.kt | !! | if (remaining == 0) resolvers.resolve(JSArray(values.map { it!! })) | Promise.all settles with every slot filled
-runtime/Realm.kt | !! | return result!!.getOrThrow() | the realm sets the result before the latch it waits on opens
-runtime/RegExp.kt | !! | val p = program!! | compiled before any match
 # Any app's generated code (`app:*`): emitter output, whatever the app.
 app:* | ! | ! | scheduled for removal: a native or optional value placed where Swift wants it present; the trust rule makes it a checked read
 app:* | IUO | ! | scheduled for removal: a field the constructor sets, typed T! so Swift lets it start unset; the trust rule holds it optional

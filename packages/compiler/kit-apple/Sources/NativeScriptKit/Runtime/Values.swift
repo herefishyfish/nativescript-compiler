@@ -1392,6 +1392,13 @@ public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
                 return shape.symbolPlain ? jsExpandoSymbolGet(expando, key) : jsExpandoGet(expando, key)
             }
             let dyn = jsDynamic(instance, as: shape.dynamicType!)
+            if let view = instance as? JSArrayBufferView, view.jsElementKind != nil {
+                if let side = jsSideProperties(instance, create: false), side.has(key) { return try side.get(key, receiver: instance) }
+                if key == "constructor", let proto = jsTypedArrayPrototype(view.jsElementKind!) as AnyObject?, proto !== instance, let pside = jsSideProperties(proto, create: false) {
+                    if pside.has("constructor") { return try pside.get("constructor", receiver: instance) }
+                    if pside.has("__deleted_constructor") { return nil }
+                }
+            }
             if let v = dyn[jsKey: key] { return v }
             if !shape.expando, let holder = JSPrototypes.holder(type(of: instance) as AnyClass, key) { return try holder.get(key, receiver: instance) }
             if key == "constructor" { return dyn is JSFunctionObject ? jsFunctionConstructor : (dyn.jsClassName == nil ? jsObjectBuiltin : (type(of: instance) as Any)) }

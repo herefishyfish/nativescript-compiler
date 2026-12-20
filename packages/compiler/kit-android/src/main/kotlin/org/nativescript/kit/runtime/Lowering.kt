@@ -33,7 +33,7 @@ private fun jsSettledCore(thenables: List<JSThenable>, finish: (List<JSObject>) 
                 called = true
                 values[index] = o
                 remaining--
-                if (remaining == 0) resolvers.resolve(finish(values.map { it!! }))
+                if (remaining == 0) resolvers.resolve(finish(values.filterNotNull()))
             }
         }
         t.jsSubscribe({ settle(JSObject("status" to "fulfilled", "value" to it)) }, { settle(JSObject("status" to "rejected", "reason" to it)) })

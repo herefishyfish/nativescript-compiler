@@ -7,7 +7,7 @@ import type { Translator } from './translator.ts';
 import { literalOverArray, membersOverTypeParameter, readByKey, definedField, untypedResultBinding, untypedResultField } from '../semantics/shapes.ts';
 import { ambientAddedMemberOf, ambientBase, augmentedPropertyRead, untypedRuntimeParam, evolvingArrayRead, evolvingArrayType, isAmbientClass, isRegExpProtocol, mergedInterfaceMemberOf, methodValues, statementLevel, tokenClassBase, undeclaredReadOf, isArguments, nullableTypeNode, untypedSetNativeParam } from '../semantics/lang.ts';
 import { isGivenNullSignalValue, nullishSignalType } from '../semantics/signals.ts';
-import { hasModifier, isLibDeclaration, isSymbolIterator, isWriteTarget, implementationOf, declaresThis, parameterDeclOf } from '../semantics/ast.ts';
+import { hasModifier, isExplicitAs, isLibDeclaration, isNullishAsNever, isSymbolIterator, isWriteTarget, implementationOf, declaresThis, parameterDeclOf } from '../semantics/ast.ts';
 import { IOS_NATIVE_DECL_RE } from '../semantics/throws.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
 import { isMultiArityCallable, outerTypeParameterOfFunctionType, renamedTypeOf, typeDeclOf } from '../semantics/top-names.ts';
@@ -622,10 +622,10 @@ export const typesMethods = {
 		if (t === 'JSArray<String>' && this.unsetGroups(n)) return 'JSArray<String?>';
 		if (this.looseObjectDeclaration(n, t) || (isFunctionType(t) && (this.lenientAppOptional(n) || this.widenedFunctionField(n) || (ts.isPropertyAccessExpression(n) && !isWriteTarget(n) && this.states.widenedFieldRead(n))))) return optionalType(t);
 		// An element of an array literal typed `never[]` (`callbacks = []` under strict checks), or a lenient narrowed-to-never expression (not an explicit `x as never`), which Swift holds as any value.
-		const explicitAsNever = ts.isExpression(n) && ts.isAsExpression(ts.skipOuterExpressions(n, ts.OuterExpressionKinds.Parentheses));
+		if (t === 'Never' && isNullishAsNever(n)) return 'Never?';
 		if (t === 'JSIterator<Never>') return 'JSIterator<Any?>';
 		if (t === 'JSIterator<(Double, Never)>') return 'JSIterator<(Double, Any?)>';
-		if (t === 'Never' && ((!explicitAsNever && (this.lenient || this.lenientApp)) || ((ts.isIdentifier(n) || ts.isVariableDeclaration(n)) && this.resolve(n)?.valueDeclaration && ts.isVariableDeclaration(this.resolve(n)!.valueDeclaration!)))) return 'Any?';
+		if (t === 'Never' && ((!isExplicitAs(n) && (this.lenient || this.lenientApp)) || ((ts.isIdentifier(n) || ts.isVariableDeclaration(n)) && this.resolve(n)?.valueDeclaration && ts.isVariableDeclaration(this.resolve(n)!.valueDeclaration!)))) return 'Any?';
 		return this.holdingNull(t, n);
 	},
 

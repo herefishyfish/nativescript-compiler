@@ -374,12 +374,21 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
     /** `array.subarray(begin, end)`: a view of the same bytes. */
     fun subarray(begin: Double? = null, end: Double? = null): A {
         val (from, to) = jsRelativeRange(begin, end, count)
+        checkSpeciesConstructor()
         return make(JSTypedArrayLayout(buffer, offset + from * stride, to - from))
+    }
+
+    private fun copySlice(start: Double? = null, end: Double? = null): A {
+        val (from, to) = jsRelativeRange(start, end, count)
+        val copy = make(JSTypedArrayLayout.fresh(to - from, kind))
+        for (k in from until to) copy.put(value(k), k - from)
+        return copy
     }
 
     /** `array.slice(start, end)`: a new array of a copy of those elements. */
     fun slice(start: Double? = null, end: Double? = null): A {
         val (from, to) = jsRelativeRange(start, end, count)
+        checkSpeciesConstructor()
         val copy = make(JSTypedArrayLayout.fresh(to - from, kind))
         for (k in from until to) copy.put(value(k), k - from)
         return copy
@@ -436,13 +445,13 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
     }
 
     /** `array.toReversed()`: returns a reversed copy without mutating `this`. */
-    fun toReversed(): A = slice().reverse()
+    fun toReversed(): A = copySlice().reverse()
 
     /** `array.toSorted()`: returns a sorted copy without mutating `this`. */
-    fun toSorted(): A = slice().sort()
+    fun toSorted(): A = copySlice().sort()
 
     /** `array.toSorted(compare)`: returns a sorted copy without mutating `this`. */
-    fun toSorted(compare: ((V, V) -> Double)?): A = slice().sort(compare)
+    fun toSorted(compare: ((V, V) -> Double)?): A = copySlice().sort(compare)
 
     // Search
 
@@ -520,6 +529,7 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
     fun map(f: (V, Double, A) -> V): A = mapped { v, k -> f(v, k.toDouble(), self) }
 
     private inline fun mapped(f: (V, Int) -> V): A {
+        checkSpeciesConstructor()
         val out = make(JSTypedArrayLayout.fresh(count, kind))
         for (k in 0 until count) out.put(f(value(k), k), k)
         return out
@@ -535,6 +545,7 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
             val v = value(k)
             if (test(v, k)) kept.add(v)
         }
+        checkSpeciesConstructor()
         return make(JSTypedArrayLayout.fresh(kept.size, kind, kept))
     }
 
@@ -613,6 +624,9 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
     // JSDynamic
 
     override val jsToStringTag: String get() = kind.constructorName
+    var constructor: Any?
+        get() = jsGet("constructor")
+        set(value) { jsSet("constructor", value) }
     override val jsKeys: List<String> get() = (0 until count).map { it.toString() }
     override val jsClassName: String? get() = kind.constructorName
 
@@ -622,15 +636,21 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
         "byteOffset" -> byteOffset
         "buffer" -> buffer
         "BYTES_PER_ELEMENT" -> BYTES_PER_ELEMENT
-        "constructor" -> if (isPrototype) {
+        "constructor" -> {
             val p = protoProps
-            when {
-                p != null && p.has("constructor") -> p.get("constructor", this)
-                deletedConstructor -> null
-                else -> javaClass
-            }
-        } else javaClass
-        else -> (if (isPrototype) protoProps?.let { if (it.has(key)) it.get(key, this) else null } else null) ?: jsArrayIndex(key)?.let { element(it.toDouble()) } ?: method(key)
+            if (p != null && p.has("constructor")) p.get("constructor", this)
+            else if (deletedConstructor) null
+            else if (!isPrototype) {
+                val proto = jsTypedArrayPrototype(kind)
+                val pp = proto.protoProps
+                when {
+                    pp != null && pp.has("constructor") -> pp.get("constructor", this)
+                    proto.deletedConstructor -> null
+                    else -> javaClass
+                }
+            } else javaClass
+        }
+        else -> protoProps?.let { if (it.has(key)) it.get(key, this) else null } ?: jsArrayIndex(key)?.let { element(it.toDouble()) } ?: method(key)
     }
 
     internal fun deleteProtoOwn(key: String): Boolean {
@@ -647,7 +667,7 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
 
     override fun jsSet(key: String, value: Any?) {
         if (key == "BYTES_PER_ELEMENT") throw JSException(JSTypeError("Cannot assign to read only property 'BYTES_PER_ELEMENT'"))
-        if (isPrototype && key == "constructor") {
+        if (key == "constructor") {
             deletedConstructor = false
             (protoProps ?: JSObject().also { protoProps = it }).put("constructor", value)
             return
@@ -656,6 +676,27 @@ abstract class JSTypedArray<V : Any, A : JSTypedArray<V, A>> internal constructo
         // A numeric key converts the value, and what the conversion throws reaches the writer, even where no element is written.
         if (k == null) { if (key == "-0" || jsNumberToString(jsToNumber(key)) == key) element.convert(value); return }
         set(k.toDouble(), element.convert(value))
+    }
+
+    /** Checks ECMA-262 SpeciesConstructor (`Get(self, "constructor")`) when overridden on the instance or prototype. */
+    private fun checkSpeciesConstructor() {
+        val own = protoProps
+        val proto = jsTypedArrayPrototype(kind)
+        val pp = proto.protoProps
+        val ctor: Any? = when {
+            own != null && own.has("constructor") -> own.get("constructor", this)
+            !isPrototype && pp != null && pp.has("constructor") -> pp.get("constructor", this)
+            !isPrototype && proto.deletedConstructor -> return
+            else -> return
+        }
+        val flat = jsBox(ctor) ?: return
+        if (flat === JSNull || flat is String || flat is Boolean || flat is Number || flat is JSSymbol || flat is JSBigInt) throw JSException(JSTypeError("${jsInspect(flat)} is not a constructor"))
+        if (flat is JSDynamic) {
+            val species = jsBox(jsGetSym(flat, JSSymbol.species))
+            if (species != null && species !== JSNull && species !is Class<*> && species !is JSFunction && species !is Function<*>) {
+                throw JSException(JSTypeError("${jsInspect(species)} is not a constructor"))
+            }
+        }
     }
 
     /** The methods untyped code calls by name, with JavaScript values. */
@@ -914,7 +955,7 @@ internal fun jsTypedArrayClassBytesPerElement(c: Class<*>): Double? = when (c) {
     else -> null
 }
 
-internal fun jsTypedArrayPrototype(kind: JSTypedArrayKind): Any = when (kind) {
+internal fun jsTypedArrayPrototype(kind: JSTypedArrayKind): JSTypedArray<*, *> = when (kind) {
     JSTypedArrayKind.INT8 -> JSInt8Array.jsPrototype
     JSTypedArrayKind.UINT8 -> JSUint8Array.jsPrototype
     JSTypedArrayKind.UINT8_CLAMPED -> JSUint8ClampedArray.jsPrototype

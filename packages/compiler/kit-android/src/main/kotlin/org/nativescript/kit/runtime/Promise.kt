@@ -194,12 +194,27 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
         return derived
     }
 
-    override fun jsGet(key: String): Any? = when (key) {
-        // Called detached (held in a variable, `_then.apply(promise, …)` through a typed function): on the promise it was read from.
-        "then" -> scriptThen ?: JSMethod { self, a -> ((self as? JSPromise<*>) ?: this).thenUntyped(a.getOrNull(0), a.getOrNull(1)) }
-        "catch" -> scriptCatch ?: JSMethod { self, a -> ((self as? JSPromise<*>) ?: this).thenUntyped(null, a.getOrNull(0)) }
-        "cancel" -> JSMethod { self, _ -> ((self as? JSPromise<*>) ?: this).cancel(); null }
-        else -> properties?.get(key)
+    internal fun defineOwnProperty(key: String, d: JSPropertyDescriptor) {
+        if (key == "then") scriptThen = null
+        if (key == "catch") scriptCatch = null
+        (properties ?: JSObject().also { properties = it }).defineProperty(key, d)
+    }
+
+    internal fun checkOwnConstructor() {
+        val props = properties ?: return
+        if (props.has("constructor")) props.get("constructor", this)
+    }
+
+    override fun jsGet(key: String): Any? {
+        val props = properties
+        if (props != null && props.has(key)) return props.get(key, this)
+        return when (key) {
+            // Called detached (held in a variable, `_then.apply(promise, …)` through a typed function): on the promise it was read from.
+            "then" -> scriptThen ?: JSMethod { self, a -> ((self as? JSPromise<*>) ?: this).thenUntyped(a.getOrNull(0), a.getOrNull(1)) }
+            "catch" -> scriptCatch ?: JSMethod { self, a -> ((self as? JSPromise<*>) ?: this).thenUntyped(null, a.getOrNull(0)) }
+            "cancel" -> JSMethod { self, _ -> ((self as? JSPromise<*>) ?: this).cancel(); null }
+            else -> null
+        }
     }
 
     override fun jsSet(key: String, value: Any?) {
@@ -314,7 +329,7 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
     @Suppress("UNCHECKED_CAST")
     fun performThen(onFulfilled: (T) -> Unit, onRejected: (Any?) -> Unit) {
         viewed?.let { source ->
-            val read = viewRead!!
+            val read = viewRead ?: return
             source.performThen({ v ->
                 val typed = try { read(jsBox(v)) } catch (e: Throwable) { onRejected(jsCaught(e)); return@performThen }
                 onFulfilled(typed)
@@ -464,6 +479,19 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
 
     @Suppress("UNCHECKED_CAST")
     override fun jsSubscribe(onFulfilled: (Any?) -> Unit, onRejected: (Any?) -> Unit) {
+        val props = properties
+        if (props != null && props.has("then")) {
+            val thenFn = try { props.get("then", this) } catch (e: Throwable) { onRejected(jsCaught(e)); return }
+            if (jsIsFunction(thenFn)) {
+                try {
+                    jsCallValue(thenFn, this, false, JSFunction { a -> onFulfilled(a.getOrNull(0)); null }, JSFunction { a -> onRejected(a.getOrNull(0)); null })
+                    return
+                } catch (e: Throwable) {
+                    onRejected(jsCaught(e))
+                    return
+                }
+            }
+        }
         performThen({ onFulfilled(jsBox(it)) }, onRejected)
     }
 
@@ -529,7 +557,13 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
 
         fun <T> race(promises: Iterable<JSPromise<T>>): JSPromise<T> {
             val (result, resolvers) = pending<T>()
-            for (p in promises) p.performThen({ resolvers.resolve(it) }, { resolvers.reject(it) })
+            for (p in promises) {
+                val props = p.properties
+                if (props != null && props.has("then")) {
+                    try { props.get("then", p) } catch (e: Throwable) { resolvers.reject(jsCaught(e)); return result }
+                }
+                p.performThen({ resolvers.resolve(it) }, { resolvers.reject(it) })
+            }
             return result
         }
 
@@ -553,6 +587,10 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
             var remaining = 1
             val rejectAll = { resolvers.reject(JSAggregateError(JSArray(ArrayList(errors)), "All promises were rejected")) }
             for ((index, p) in list.withIndex()) {
+                val props = p.properties
+                if (props != null && props.has("then")) {
+                    try { props.get("then", p) } catch (e: Throwable) { resolvers.reject(jsCaught(e)); return result }
+                }
                 remaining++
                 var called = false
                 p.performThen({ resolvers.resolve(it) }, { reason ->
@@ -601,7 +639,13 @@ class JSPromise<T> internal constructor() : JSThenable, JSDynamic {
 }
 
 /** PromiseResolve(%Promise%, value) for a dynamic value. */
-fun jsPromiseResolveAny(value: Any?): JSThenable = value as? JSThenable ?: JSPromise.resolve(value)
+fun jsPromiseResolveAny(value: Any?): JSThenable {
+    if (value is JSPromise<*>) {
+        try { value.checkOwnConstructor() } catch (e: Throwable) { return JSPromise.reject<Any?>(jsCaught(e)) }
+        return value
+    }
+    return value as? JSThenable ?: JSPromise.resolve(value)
+}
 
 /** PerformPromiseAll over native promises, the results boxed until `finish` types them. */
 internal fun <R> jsPromiseAllCore(thenables: List<JSThenable>, finish: (List<Any?>) -> R): JSPromise<R> {
@@ -632,7 +676,7 @@ internal fun jsPromiseAllSettledCore(thenables: List<JSThenable>): JSPromise<JSA
     fun settle(index: Int, o: JSObject) {
         values[index] = o
         remaining--
-        if (remaining == 0) resolvers.resolve(JSArray(values.map { it!! }))
+        if (remaining == 0) resolvers.resolve(JSArray(values.filterNotNull()))
     }
     for ((index, t) in thenables.withIndex()) {
         remaining++
@@ -644,7 +688,7 @@ internal fun jsPromiseAllSettledCore(thenables: List<JSThenable>): JSPromise<JSA
         })
     }
     remaining--
-    if (remaining == 0) resolvers.resolve(JSArray(values.map { it!! }))
+    if (remaining == 0) resolvers.resolve(JSArray(values.filterNotNull()))
     return result
 }
 
@@ -686,6 +730,9 @@ fun <T> jsAwait(promise: JSPromise<T>?, onFulfilled: (T) -> Unit, onRejected: (A
 fun <T> jsAwaitValue(value: T, onFulfilled: (T) -> Unit, onRejected: (Any?) -> Unit) {
     val v: Any? = value
     if (v is JSThenable) {
+        if (v is JSPromise<*>) {
+            try { v.checkOwnConstructor() } catch (e: Throwable) { onRejected(jsCaught(e)); return }
+        }
         v.jsSubscribe({ onFulfilled(it as T) }, onRejected)
         return
     }

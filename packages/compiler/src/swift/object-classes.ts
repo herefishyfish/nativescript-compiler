@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { NONISOLATED_DEINIT, functionParts, ident, initOrder, isFunctionType, isOptional, label, metatype, optionalType, swiftString, RT, lenientReader } from './syntax.ts';
 import type { DynamicMembers, ShapeField, Translator } from './translator.ts';
 import type { RecordedMember } from '../kit/manifest.ts';
-import { WELL_KNOWN_SYMBOL_KEYS, fastJsonPlan, holdsNil, holdsNilOrUnwrapped, isFunctionHeld, isPropertyField, inPlanOrder, madeBitIn, memberKeysOf, memberOf, renderFastJsonSteps, shapePlanOfShape, spelledOptional, resultShapeNamed, type ShapePlan } from '../semantics/shapes.ts';
+import { WELL_KNOWN_SYMBOL_KEYS, symbolFieldsOf, fastJsonPlan, holdsNil, holdsNilOrUnwrapped, isFunctionHeld, isPropertyField, inPlanOrder, madeBitIn, memberKeysOf, memberOf, renderFastJsonSteps, shapePlanOfShape, spelledOptional, resultShapeNamed, type ShapePlan } from '../semantics/shapes.ts';
 import { heldOf, spelledType } from '../semantics/types.ts';
 import { isStatic } from '../semantics/throws.ts';
 import { abstractField, programBase } from '../semantics/classes.ts';
@@ -15,7 +15,7 @@ export const objectClassesMethods = {
 		const fields = allFields.filter((f) => !f.symbol);
 		const symbolic = allFields.filter((f) => f.symbol && !f.key);
 		const keyed = allFields.filter((f) => f.key);
-		const symbols = keyed.map((f) => ({ key: f.key!, member: f.name, type: f.type, optional: holdsNil(heldOf(spelledType(f.type))) }));
+		const symbols = symbolFieldsOf(allFields);
 		// A view keeps no fields: each reads and writes its root's key, and its own object's fields are `jsOwn`'s. A result
 		// interface's class in the kit has one for an app's untyped object of it.
 		const view = !symbolic.length && !keyed.length && (this.library ? resultShapeNamed(this, name) : this.viewed.has(name));
@@ -36,7 +36,7 @@ export const objectClassesMethods = {
 		const held = (f: ShapeField) => (protoObject ? f.type : this.shapeHeld(f));
 		// Only a field Swift holds as optional can be missing.
 		const optional = symbolic.length ? [] : fields.filter((f) => spelledOptional(heldOf(spelledType(f.type))) && holdsNilOrUnwrapped(heldOf(spelledType(held(f)))));
-		const lines = [`final class ${name}: ${['JSDynamic', 'JSMemberKeyed', ...this.shapeProtocols(allFields).map((x) => x.conformance), ...(symbolic.length ? [] : ['JSObjectConvertible']), ...(fastJSON ? ['JSJSONFastSerializable'] : []), ...(view ? ['JSViewing'] : []), ...(optional.length ? ['JSDeletable'] : []), ...(keyed.length ? ['JSSymbolKeyed'] : [])].join(', ')} {`, NONISOLATED_DEINIT];
+		const lines = [`final class ${name}: ${['JSDynamic', 'JSMemberKeyed', ...this.shapeProtocols(allFields).map((x) => x.conformance), ...(symbolic.length ? [] : ['JSObjectConvertible']), ...(fastJSON ? ['JSJSONFastSerializable'] : []), ...(view ? ['JSViewing'] : []), ...(optional.length ? ['JSDeletable'] : []), ...(symbols.length ? ['JSSymbolKeyed'] : [])].join(', ')} {`, NONISOLATED_DEINIT];
 		// A field the object lacks, or holds of another type (JSON without an optional field), reads as JavaScript converts it where used.
 		const fieldType = (f: ShapeField) => (this.lenient ? held(f).replace(/^\((.*)\)!$/, '($1)?') : held(f).endsWith('!') ? optionalType(f.type) : f.type);
 		const safeKey = (k: string) => (k.startsWith('"') || k.startsWith('JSSymbol.') ? k : `((try? ${k}) ?? "")`);
@@ -479,7 +479,7 @@ export const objectClassesMethods = {
 						}),
 				],
 				[
-					...symbols.map((f) => `            if key == ${safeSymKey(f.key)} { return ${f.member} }`),
+					...symbols.map((f) => `            if key == ${safeSymKey(f.key)} { return ${isFunctionType(f.type.replace(/^\((.*)\)[?!]$/, '$1')) ? this.boxedField(`self.${f.member}`, f.type) : f.member} }`),
 					...symbolMethods.map((sm) => {
 						const args = sm.params.map((p, k) => (sm.unread[k] && this.zero(p)) || this.throwingConverts(() => this.presentFromAny(`${RT.jsArg}(__a, ${k})`, p, true, true)));
 						const call = this.marks.tryCode(`(${RT.jsCastPresent}(__this) as ${sm.owner}).${sm.method}(${args.join(', ')})`);

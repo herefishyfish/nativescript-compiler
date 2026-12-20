@@ -276,8 +276,11 @@ export const builtinMethods = {
 				if (e.arguments[0] && !ts.isSpreadElement(e.arguments[0])) {
 					const arg0 = e.arguments[0];
 					const elInner = isKit(spelledType(el), 'JSNullish') ? el.slice(10, -1) : el.replace(/[?!]$/, '');
-					const argBase = this.typeOf(arg0).replace(/[?!]$/, '');
-					const sameKind = isUntyped(spelledType(el)) || argBase === elInner || this.isSubclassOf(argBase, elInner) || (elInner === 'Double' && numericLiteralOnly(arg0)) || (isNullish(arg0) && (isOptional(el) || isKit(spelledType(el), 'JSNullish')));
+					const argType = this.typeOf(arg0);
+					const argBase = argType.replace(/[?!]$/, '');
+					const argOptMismatch = isOptional(argType) && !isOptional(el) && !isKit(spelledType(el), 'JSNullish');
+					const untypedNullish = isUntyped(spelledType(el)) && isNullish(arg0);
+					const sameKind = !argOptMismatch && !untypedNullish && (isUntyped(spelledType(el)) || argBase === elInner || this.isSubclassOf(argBase, elInner) || (elInner === 'Double' && numericLiteralOnly(arg0)) || (isNullish(arg0) && (isOptional(el) || isKit(spelledType(el), 'JSNullish'))));
 					if (!sameKind) {
 						return `${t}.${name}(any: ${this.coerce(arg0, 'Any?')}${e.arguments[1] ? `, ${a()[1]}` : ''})`;
 					}

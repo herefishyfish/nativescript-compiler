@@ -11,6 +11,16 @@
 			"cause": "A typed object's declared field is a stored property: `delete` through an untyped value returns true and keeps the field and its key, and Object.defineProperty cannot make it read-only, hidden or non-configurable (TypeError \"Cannot restrict a typed object's field\").",
 			"signature": "line 1: node \"true false undefined a\" native \"true true 2 a,b\""
 		},
+		"2456-laundered-subclass-argument": {
+			"owner": "Swift translator",
+			"cause": "Laundered sibling-class parameter widening (src/semantics/laundered.ts) is currently wired on Kotlin only.",
+			"signature": "cannot convert value of type 'Text' to expected argument type 'View__2456_laundered_subclass_argument'"
+		},
+		"2457-laundered-argument-own-symbol": {
+			"owner": "Swift translator",
+			"cause": "Laundered sibling-class parameter widening (src/semantics/laundered.ts) is currently wired on Kotlin only.",
+			"signature": "type 'any Element' has no member 'jsView'"
+		},
 		"862-json-unrepresentable": {
 			"owner": "Swift runtime",
 			"cause": "Limit: a lone surrogate JSON.parse reads becomes U+FFFD (a Swift string holds whole characters). Deep nesting (5000 nested arrays) is serialized iteratively.",

@@ -267,9 +267,9 @@ class JSNumberFormat(locales: Any? = null, options: Any? = null) : JSDynamic {
         var body: String
         var isZero = false
         val isNaN = special == "NaN"
-        if (special != null) body = special
+        if (special != null || digits == null) body = special ?: "NaN"
         else {
-            var d = digits!!.copy()
+            var d = digits.copy()
             if (style == "percent") d.shift(2)
             when (notation) {
                 "scientific", "engineering" -> { val (text, rounded) = scientific(d, notation == "engineering"); body = text; d = rounded }
@@ -482,7 +482,7 @@ class JSDateTimeFormat(locales: Any? = null, options: Any? = null, required: Str
                 if (twelveHour) base.replace("h", hourLetter(true)) else base.replace(" a", "").replace("h", if (hourLetter(false) == "H") "HH" else hourLetter(false))
             }
             if (datePattern != null && timePattern != null) return if (dateStyle == "full" || dateStyle == "long") "$datePattern 'at' $timePattern" else "$datePattern, $timePattern"
-            return datePattern ?: timePattern!!
+            return datePattern ?: timePattern ?: ""
         }
         var dateKey = ""
         if (f["era"] != null) dateKey += "G"

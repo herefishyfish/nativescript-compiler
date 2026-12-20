@@ -1969,7 +1969,7 @@ private class RegexVM {
 
     /** Runs from `startPc` at `startPos`: the position at SUCCEED, or -1 once backtracking has emptied the stack to `floor`. */
     private fun run(startPc: Int, startPos: Int, floor: Int): Int {
-        val p = program!!
+        val p = program ?: return -1
         val code = p.code
         val s = input
         val n = s.length

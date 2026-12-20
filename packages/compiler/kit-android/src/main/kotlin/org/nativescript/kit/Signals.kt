@@ -516,7 +516,7 @@ class Memo<T>(private val compute: () -> T, private val same: (T, T) -> Boolean 
             settle()
             val memo = currentMemo
             if (memo != null) memo.track(this) else currentEffect?.let { subscribe(it) }
-            return cached!!.getOrThrow()
+            return (cached ?: throw JSException(JSError("Memo value not computed"))).getOrThrow()
         }
 
     /** A function's local `computed()` (`val total by Memo(…)`): each read of the local is the memo's value. */

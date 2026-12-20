@@ -1431,6 +1431,7 @@ fun jsConstructorOf(target: Any?): Any? = when (target) {
     is JSRecord<*> -> jsConstructorOf(target.backing ?: target.obj)
     is JSObject -> target.jsGet("constructor") ?: if (target.jsNullPrototype) null else jsObjectBuiltin
     is JSArray<*> -> jsArrayBuiltin
+    is JSTypedArray<*, *> -> target.jsGet("constructor")
     is JSDynamic -> target.jsGet("constructor") ?: if (target.jsClassName == null) jsObjectBuiltin else target.javaClass
     is String -> jsStringConstructor
     is Double -> jsNumberConstructor

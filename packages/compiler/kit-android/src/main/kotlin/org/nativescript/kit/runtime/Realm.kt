@@ -82,7 +82,7 @@ class JSRealm internal constructor() {
             microtasks.checkpoint()
         }
         done.await()
-        return result!!.getOrThrow()
+        return (result ?: throw JSException(JSError("Realm callback did not produce a result"))).getOrThrow()
     }
 
     companion object {

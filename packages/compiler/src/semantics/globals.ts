@@ -74,6 +74,7 @@ export const SHARED_LIB_CONSTANTS: Readonly<Record<string, string>> = {
 	'Symbol.hasInstance': 'JSSymbol.hasInstance',
 	'Symbol.dispose': 'JSSymbol.dispose',
 	'Symbol.asyncDispose': 'JSSymbol.asyncDispose',
+	'Symbol.species': 'JSSymbol.species',
 	'Object.prototype': 'JSPrototypes.objectPrototype',
 	...Object.fromEntries(TYPED_ARRAYS.map((t) => [`${t}.BYTES_PER_ELEMENT`, `JS${t}.BYTES_PER_ELEMENT`])),
 };

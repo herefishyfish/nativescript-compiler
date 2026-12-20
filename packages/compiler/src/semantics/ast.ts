@@ -409,6 +409,19 @@ export function refersToThis(e: ts.Node): boolean {
 	return found;
 }
 
+/** Whether `n` is an explicit `as` assertion (unwrapping outer parentheses). */
+export function isExplicitAs(n: ts.Node): boolean {
+	return ts.isExpression(n) && ts.isAsExpression(ts.skipOuterExpressions(n, ts.OuterExpressionKinds.Parentheses));
+}
+
+/** `undefined as never` / `null as never`: an explicit `as never` over a nullish operand. */
+export function isNullishAsNever(n: ts.Node): boolean {
+	if (!isExplicitAs(n)) return false;
+	const inner = ts.skipOuterExpressions(n as ts.Expression, ts.OuterExpressionKinds.Parentheses) as ts.AsExpression;
+	const operand = ts.skipOuterExpressions(inner.expression);
+	return operand.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(operand) || (ts.isIdentifier(operand) && operand.text === 'undefined');
+}
+
 /**
  * `e` as V8 prints an expression in its TypeErrors: the JavaScript, without TypeScript's assertions, a string-literal
  * key as a dot access, a call's arguments as `...`; parentheses only around an operand other than a name, member or call.

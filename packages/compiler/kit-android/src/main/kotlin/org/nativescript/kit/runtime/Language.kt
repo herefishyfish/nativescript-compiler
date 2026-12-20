@@ -58,6 +58,7 @@ class JSSymbol(val jsDescription: String?) {
         val hasInstance = JSSymbol("Symbol.hasInstance")
         val dispose = JSSymbol("Symbol.dispose")
         val asyncDispose = JSSymbol("Symbol.asyncDispose")
+        val species = JSSymbol("Symbol.species")
 
         /** The symbol a property key stands for. */
         fun of(key: String): JSSymbol? = if (jsIsSymbolKey(key)) byKey[key]?.get() else null
@@ -558,6 +559,12 @@ fun jsDefineProperty(target: Any?, key: String, descriptor: Any?): Any? {
             }
             else -> (v.jsProperties ?: JSObject().also { v.jsProperties = it }).defineProperty(key, d)
         }
+        is JSTypedArray<*, *> -> if (jsArrayIndex(key) != null) jsDefineDeclared(v, key, d) else {
+            if (key == "BYTES_PER_ELEMENT") throw JSException(JSTypeError("Cannot redefine property: BYTES_PER_ELEMENT"))
+            if (key == "constructor") v.deletedConstructor = false
+            (v.protoProps ?: JSObject().also { v.protoProps = it }).defineProperty(key, d)
+        }
+        is JSPromise<*> -> v.defineOwnProperty(key, d)
         is JSDynamic -> jsDefineDeclared(v, key, d)
         else -> throw JSException(JSTypeError("Object.defineProperty called on non-object"))
     }

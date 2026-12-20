@@ -11,11 +11,13 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     @PublishedApi internal var doubles: DoubleArray? = null
     @PublishedApi internal var dSize: Int = 0
 
+    @PublishedApi internal fun listStorage(): ArrayList<T> = _storage ?: ArrayList<T>().also { _storage = it }
+
     var storage: ArrayList<T>
         get() {
             val d = doubles
             if (d != null) return materializeDoubles(d)
-            return _storage!!
+            return listStorage()
         }
         internal set(value) {
             doubles = null
@@ -40,7 +42,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     @PublishedApi internal fun appendDouble(v: Double) {
-        var d = doubles!!
+        var d = doubles ?: DoubleArray(8).also { doubles = it }
         val n = dSize
         if (n == d.size) {
             d = d.copyOf(if (n == 0) 8 else n shl 1)
@@ -57,7 +59,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     @PublishedApi internal fun read(i: Int): T {
         val d = doubles
         if (d != null) return d[i] as T
-        val v = _storage!![i]
+        val v = listStorage()[i]
         if (jsTracker != null) jsReactiveAny(v)
         return v
     }
@@ -65,7 +67,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     // Elements
 
     val size: Int
-        get() { track(); return if (doubles != null) dSize else _storage!!.size }
+        get() { track(); return if (doubles != null) dSize else _storage?.size ?: 0 }
 
     /** The elements as a list, read through the tracker. */
     val elements: List<T>
@@ -142,7 +144,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
             return null
         }
         track()
-        val list = _storage!!
+        val list = listStorage()
         val k = i.toInt()
         if (k >= 0 && k.toDouble() == i && k < list.size) {
             if (jsHoles?.get(k) == true) return null
@@ -157,8 +159,8 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     }
 
     private fun readTracked(i: Int): T {
-        jsTracker!!.track()
-        val v = _storage!![i]
+        jsTracker?.track()
+        val v = listStorage()[i]
         jsReactiveAny(v)
         return v
     }
@@ -167,7 +169,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
     operator fun get(i: Int): T {
         val d = doubles
         if (d != null) return d[i] as T
-        return if (jsTracker == null) _storage!![i] else readTracked(i)
+        return if (jsTracker == null) listStorage()[i] else readTracked(i)
     }
 
     operator fun get(i: Double): T = get(i.toInt())
@@ -267,7 +269,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
                 val d = doubles
                 if (d != null) return i < dSize
                 track()
-                return i < _storage!!.size
+                return i < (_storage?.size ?: 0)
             }
             override fun next(): T = read(i++)
         }
@@ -426,7 +428,7 @@ open class JSArray<T>(storage: ArrayList<T>) : Iterable<T>, JSReactiveConvertibl
         // The positions sorted by their texts, which are made once.
         val order = arrayOfNulls<Any?>(defined)
         for (k in 0 until defined) order[k] = k
-        stableSort(order, defined) { a, b -> texts[a as Int]!! < texts[b as Int]!! }
+        stableSort(order, defined) { a, b -> (texts[a as Int] ?: "") < (texts[b as Int] ?: "") }
         replaceSorted(defined, undefineds, holeCount) { k -> values[order[k] as Int] as T }
         return this
     }

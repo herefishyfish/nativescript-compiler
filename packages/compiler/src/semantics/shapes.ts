@@ -241,8 +241,41 @@ export function contextualArrayType(e: ts.ArrayLiteralExpression, context: ts.Ty
  * represented as a fixed shape class: an object literal becomes a dynamic `JSObject`, while non-literal or callable
  * types (branded functions, class instances, interfaces) stay untyped `Any?`.
  */
+function getterReturnsDynamicMethod(d: ts.GetAccessorDeclaration): boolean {
+	if (!d.body) return false;
+	let found = false;
+	const checkFn = (fn: ts.FunctionExpression): boolean => {
+		let dynamic = false;
+		const walk = (n: ts.Node): void => {
+			if (dynamic) return;
+			if (n.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(n) && n.text === 'arguments' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n))) {
+				dynamic = true;
+				return;
+			}
+			if (n !== fn && (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n) || ts.isClassLike(n))) return;
+			ts.forEachChild(n, walk);
+		};
+		if (fn.body) walk(fn.body);
+		return dynamic;
+	};
+	const visit = (n: ts.Node): void => {
+		if (found) return;
+		if (ts.isReturnStatement(n) && n.expression) {
+			const expr = ts.skipParentheses(n.expression);
+			if (ts.isFunctionExpression(expr) && checkFn(expr)) {
+				found = true;
+				return;
+			}
+		}
+		if (n !== d && (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) || ts.isClassLike(n))) return;
+		ts.forEachChild(n, visit);
+	};
+	visit(d.body);
+	return found;
+}
+
 export function nonIdentifierShapeType(t: ts.Type, where?: ts.Node): 'Any?' | 'JSObject' | null {
-	const hasComputedAccessor = t.getProperties().some((p) => p.declarations?.some((d) => (ts.isGetAccessorDeclaration(d) || ts.isSetAccessorDeclaration(d)) && ts.isComputedPropertyName(d.name)));
+	const hasComputedAccessor = t.getProperties().some((p) => p.declarations?.some((d) => ((ts.isGetAccessorDeclaration(d) || ts.isSetAccessorDeclaration(d)) && ts.isComputedPropertyName(d.name)) || (ts.isGetAccessorDeclaration(d) && getterReturnsDynamicMethod(d))));
 	if (!hasComputedAccessor && !t.getProperties().some((p) => !p.name.startsWith('__@') && !/^[A-Za-z$][\w$]*$|^_[\w$]+$/.test(p.name))) return null;
 	return t.getCallSignatures().length || !where || !ts.isObjectLiteralExpression(where) ? 'Any?' : 'JSObject';
 }
@@ -254,6 +287,19 @@ export const WELL_KNOWN_SYMBOL_KEYS: Readonly<Record<string, string>> = Object.a
 	jsToPrimitive: 'JSSymbol.toPrimitive.key',
 	jsToStringTag: 'JSSymbol.toStringTag.key',
 });
+
+/** Runtime symbol key expression for a shape field: its computed key or its well-known symbol key. */
+export function symbolFieldKey(f: { name: string; key?: string; symbol?: boolean }): string | undefined {
+	return f.key ?? (f.symbol ? WELL_KNOWN_SYMBOL_KEYS[f.name] : undefined);
+}
+
+/** Symbol-keyed fields of a shape ready for `dynamicMembers`. */
+export function symbolFieldsOf(allFields: readonly { name: string; key?: string; symbol?: boolean; type: string }[]): { key: string; member: string; type: string; optional: boolean }[] {
+	return allFields.flatMap((f) => {
+		const key = symbolFieldKey(f);
+		return key ? [{ key, member: f.name, type: f.type, optional: holdsNil(heldOf(spelledType(f.type))) }] : [];
+	});
+}
 
 // One key plan per object shape: which keys an object of a class or an object
 // literal has, in the order JavaScript makes them, and in which state each is. Backends spell a plan; they decide none

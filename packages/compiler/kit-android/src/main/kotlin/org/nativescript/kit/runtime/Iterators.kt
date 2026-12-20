@@ -17,13 +17,16 @@ fun jsStepOf(result: Any?): JSStep {
     val primitive = (jsBox(result) as? JSViewing)?.jsViewRoot as? JSPrimitiveRoot
     val o = if (primitive != null) primitive.value else jsBox(result)
     if (o == null || o === JSNull || o is String || o is Boolean || o is Double || o is JSSymbol || o is JSBigInt) throw JSException(JSTypeError("Iterator result ${jsToString(o)} is not an object"))
-    return JSStep(jsGet(o, "value"), jsTruthy(jsGet(o, "done")))
+    val done = jsTruthy(jsGet(o, "done"))
+    val value = jsGet(o, "value")
+    return JSStep(value, done)
 }
 
 /** What iteration needs from any iterator, whatever its element type. */
 interface JSIteratorProtocol {
     fun jsNext(value: Any?): JSStep
     fun jsReturn(value: Any?): JSStep
+    fun jsReturnWithArg(value: Any?): JSStep = jsReturn(value)
     fun jsThrow(error: Any?): JSStep
     val jsHasReturn: Boolean
     val jsHasThrow: Boolean
@@ -38,7 +41,7 @@ interface JSIterableValue {
 /** `Iterable<T>`: something that makes a fresh iterator each time it is iterated. */
 open class JSIterable<T>(private val make: (() -> JSIterator<T>)? = null) : JSIterableValue {
     /** `iterable[Symbol.iterator]()`. */
-    open fun jsIterator(): JSIterator<T> = make!!()
+    open fun jsIterator(): JSIterator<T> = make?.invoke() ?: throw JSException(JSTypeError("Object is not iterable"))
     override fun jsAnyIterator(): JSIteratorProtocol = jsIterator()
 }
 
@@ -175,6 +178,7 @@ class JSScriptIterator<T>(
 class JSIteratorAdapter<T>(private val inner: JSIteratorProtocol) : JSIterator<T>(null, "Object") {
     override fun jsNext(value: Any?): JSStep = inner.jsNext(value)
     override fun jsReturn(value: Any?): JSStep = inner.jsReturn(value)
+    override fun jsReturnWithArg(value: Any?): JSStep = inner.jsReturnWithArg(value)
     override fun jsThrow(error: Any?): JSStep = inner.jsThrow(error)
     override val jsHasReturn: Boolean get() = inner.jsHasReturn
     override val jsHasThrow: Boolean get() = inner.jsHasThrow
@@ -274,6 +278,11 @@ private class JSObjectIterator(private val target: Any, private val nextMethod: 
         if (jsIsNullish(method)) return JSStep(value, true)
         return jsStepOf(jsCallValue(method, target, false))
     }
+    override fun jsReturnWithArg(value: Any?): JSStep {
+        val method = jsGet(target, "return")
+        if (jsIsNullish(method)) return JSStep(value, true)
+        return jsStepOf(jsCallValue(method, target, false, value))
+    }
     override val jsHasReturn: Boolean get() = true
 }
 
@@ -330,7 +339,7 @@ class JSGeneratorContext internal constructor() {
                 }
                 is JSCompletion.Return -> {
                     if (!inner.jsHasReturn) { delegated = null; return r.onReturn(received.value) }
-                    val s = inner.jsReturn(received.value)
+                    val s = inner.jsReturnWithArg(received.value)
                     if (s.done) { delegated = null; return r.onReturn(s.value) }
                     s
                 }
@@ -392,7 +401,7 @@ class JSGenerator<T>(body: (JSGeneratorContext) -> Unit) : JSIterator<T>(null, "
         }
         State.START -> when (c) {
             is JSCompletion.Normal -> {
-                val b = body!!
+                val b = body ?: return JSStep(null, true)
                 run { try { b(context) } catch (e: Throwable) { context.throwValue(jsCaught(e)) } }
             }
             is JSCompletion.Throw -> { complete(); throw JSException(c.value) }
@@ -440,7 +449,7 @@ interface JSAsyncIterableValue {
 
 /** `AsyncIterable<T>`. */
 open class JSAsyncIterable<T>(private val make: (() -> JSAsyncIterator<T>)? = null) : JSAsyncIterableValue {
-    open fun jsAsyncIterator(): JSAsyncIterator<T> = make!!()
+    open fun jsAsyncIterator(): JSAsyncIterator<T> = make?.invoke() ?: throw JSException(JSTypeError("Object is not async iterable"))
     override fun jsAnyAsyncIterator(): JSAsyncIteratorProtocol = jsAsyncIterator()
 }
 
@@ -513,7 +522,7 @@ class JSAsyncFromSyncIterator<T>(private val sync: JSIteratorProtocol) : JSAsync
 
     override fun jsReturnPromise(value: Any?): JSPromise<Any?>? {
         if (!sync.jsHasReturn) return JSPromise.resolve(jsIterResultObject(JSStep(value, true)))
-        return continuation({ sync.jsReturn(value) }, false)
+        return continuation({ sync.jsReturnWithArg(value) }, false)
     }
 
     override fun jsThrowPromise(error: Any?): JSPromise<Any?>? {
@@ -656,7 +665,7 @@ internal class JSAsyncGeneratorCore(body: (JSAsyncGeneratorContext) -> Unit) {
         state = State.EXECUTING
         context.running = this
         if (wasStart) {
-            val b = body!!
+            val b = body ?: return
             body = null
             try { b(context) } catch (e: Throwable) { finished(JSCompletion.Throw(jsCaught(e))) }
             return

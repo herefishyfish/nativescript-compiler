@@ -6,7 +6,7 @@ import { SPELLING, spell, functionTypeParts, heldFunctionType, isThisParameter, 
 import type { Translator } from './translator.ts';
 import { ambientBase, evolvingArrayRead, evolvingArrayType, isAmbientClass, isRegExpProtocol, memberOwner, namesOwnTypeParameter, tokenClassBase, isArguments, untypedRuntimeParam, untypedSetNativeParam } from '../semantics/lang.ts';
 import { isGivenNullSignalValue, nullishSignalType } from '../semantics/signals.ts';
-import { hasModifier, isLibDeclaration, isWriteTarget, implementationOf, parameterDeclOf, takesOwnThis } from '../semantics/ast.ts';
+import { hasModifier, isExplicitAs, isLibDeclaration, isNullishAsNever, isWriteTarget, implementationOf, parameterDeclOf, takesOwnThis } from '../semantics/ast.ts';
 import { isCoreDeclaration } from '../program/core-facts.ts';
 import { isMultiArityCallable, outerTypeParameterOfFunctionType, renamedTypeOf } from '../semantics/top-names.ts';
 import { allDynamicShapes, coreTypeKind, eraseSignatureTypeParams, eventDataTypeLiteral, hasMappedIntersection, isCallableWithProperties, isJsDocConstructorFunction, isLibDomInterface, isLibObjectType, isNamed, isUntyped, libraryNativeType, libraryType, mappedOrErasedType, nonNullableInner, nonOptionalSpelling, parseNativeType, spelledType, valueModuleKind } from '../semantics/types.ts';
@@ -460,13 +460,9 @@ export const typesMethods = {
 		}
 		const own = ts.isPropertySignature(n) || ts.isPropertyDeclaration(n) ? n : (n.parent as ts.NamedDeclaration | undefined)?.name === n ? n.parent : undefined;
 		const t = this.isLenientDecl(own) ? this.lenientRef(declared) : this.states.looseDeclaration(own) ? optionalType(declared) : declared;
-		const explicitAsNever = ts.isExpression(n) && ts.isAsExpression(ts.skipOuterExpressions(n, ts.OuterExpressionKinds.Parentheses));
 		// `undefined as never` (`slots[i] = undefined as never`, clearing an array typed by its elements): still undefined.
-		if (t === 'Nothing' && explicitAsNever) {
-			const operand = ts.skipOuterExpressions((ts.skipOuterExpressions(n as ts.Expression, ts.OuterExpressionKinds.Parentheses) as ts.AsExpression).expression);
-			if (operand.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(operand) || (ts.isIdentifier(operand) && operand.text === 'undefined')) return 'Nothing?';
-		}
-		if (t === 'Nothing' && ((!explicitAsNever && (this.lenient || this.lenientApp)) || (ts.isIdentifier(n) && !!parameterDeclOf(n, this.checker)) || ((ts.isIdentifier(n) || ts.isVariableDeclaration(n)) && this.resolve(n)?.valueDeclaration && ts.isVariableDeclaration(this.resolve(n)!.valueDeclaration!)))) return 'Any?';
+		if (t === 'Nothing' && isNullishAsNever(n)) return 'Nothing?';
+		if (t === 'Nothing' && ((!isExplicitAs(n) && (this.lenient || this.lenientApp)) || (ts.isIdentifier(n) && !!parameterDeclOf(n, this.checker)) || ((ts.isIdentifier(n) || ts.isVariableDeclaration(n)) && this.resolve(n)?.valueDeclaration && ts.isVariableDeclaration(this.resolve(n)!.valueDeclaration!)))) return 'Any?';
 		if (this.holdingNull(t, n)) return t.replace(/>$/, '?>');
 		if (
 			['String', 'Double', 'Boolean'].includes(t) &&

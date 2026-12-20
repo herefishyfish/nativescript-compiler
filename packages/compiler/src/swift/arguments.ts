@@ -221,27 +221,37 @@ export const argumentsMethods = {
 					covered = params.length;
 					break;
 				}
-				const canBind = !ts.isIdentifier(a.expression) && this.spreadBindings !== null && this.checker.isTupleType(st) && !hasRest;
-				const tuple = k === list.length - 1 && (ts.isIdentifier(a.expression) || canBind) && this.checker.isTupleType(st) && !hasRest ? this.checker.getTypeArguments(st as ts.TypeReference) : null;
-				if (!tuple || k + tuple.length > params.length || restAt >= 0) throw this.error(a, 'a spread argument', 'spread-argument');
+				const isTuple = this.checker.isTupleType(st) && !hasRest;
 				const held = this.typeOf(a.expression);
+				const heldArray = /^JSArray<(.*)>[?!]?$/.test(held);
+				const untypedSpread = !isTuple && !heldArray && isUntyped(spelledType(held)) && restAt < 0;
+				const fixedSpread = !isTuple && (heldArray || untypedSpread) && k === list.length - 1 && restAt < 0 && k < params.length;
+				const tuple = k === list.length - 1 && isTuple ? this.checker.getTypeArguments(st as ts.TypeReference) : null;
+				const length = tuple ? tuple.length : fixedSpread ? params.length - k : null;
+				const canBind = (!ts.isIdentifier(a.expression) || untypedSpread) && this.spreadBindings !== null && length !== null && restAt < 0;
+				if (length === null || (!ts.isIdentifier(a.expression) && !canBind) || k + length > params.length || restAt >= 0) throw this.error(a, 'a spread argument', 'spread-argument');
 				let code: string;
 				if (canBind) {
 					const tmp = this.fresh('__sp');
-					const raw = held.startsWith('(') && !functionParts(held) ? this.expr(a.expression) : this.coerce(a.expression, 'JSArray<Any?>');
-					this.spreadBindings!.push({ name: tmp, code: raw, throws: this.throwsInfo.expr(a.expression) });
+					const raw = untypedSpread ? `${RT.jsIteratorOf}(${this.coerce(a.expression, 'Any?')}).jsCollect()` : held.startsWith('(') && !functionParts(held) ? this.expr(a.expression) : this.coerce(a.expression, 'JSArray<Any?>');
+					this.spreadBindings!.push({ name: tmp, code: raw, throws: untypedSpread || this.throwsInfo.expr(a.expression) });
 					code = tmp;
 				} else {
 					code = this.expr(a.expression);
 				}
 				const calleeParams = !appDeclared && ts.isCallExpression(e) ? functionParts(this.typeOf(e.expression).replace(/^\((.*)\)[?!]$/, '$1'))?.params : undefined;
-				tuple.forEach((el, i) => {
+				for (let i = 0; i < length; i++) {
 					const cp = calleeParams?.[k + i];
 					const given = cp && !cp.startsWith('JSRest<') ? cp.replace(/^@escaping /, '') : this.type(this.checker.getTypeOfSymbolAtLocation(params[k + i], e), e);
 					const slot = this.spreadSlot(e, params[k + i], k + i, this.filledDefault(params[k + i].valueDeclaration) ? optionalType(given) : given);
-					out.push(!restTupleParam && held.startsWith('(') && !functionParts(held) ? this.convert(`${code}.${i}`, this.type(el, e), slot.target) : this.presentFromAny(`${RT.jsArg}(${canBind || restTupleParam ? code : this.coerce(a.expression, 'JSArray<Any?>')}.storage, ${i})`, slot.target, true));
-				});
-				covered = k + tuple.length;
+					if (tuple && !restTupleParam && held.startsWith('(') && !functionParts(held)) {
+						out.push(this.convert(`${code}.${i}`, this.type(tuple[i], e), slot.target));
+					} else {
+						const arrStorage = untypedSpread ? code : `${canBind || restTupleParam ? code : this.coerce(a.expression, 'JSArray<Any?>')}.storage`;
+						out.push(this.presentFromAny(`${RT.jsArg}(${arrStorage}, ${i})`, slot.target, true));
+					}
+				}
+				covered = k + length;
 				break;
 			}
 			const p = params[Math.min(k, params.length - 1)];

@@ -526,7 +526,12 @@ public final class JSPromise<T>: JSThenable, CustomStringConvertible {
     /// `Promise.race(promises)`.
     public static func race<S: Sequence>(_ promises: S) -> JSPromise<T> where S.Element == JSPromise<T> {
         let (result, resolvers) = JSPromise<T>.pending()
-        for promise in promises { promise.performThen({ resolvers.resolve($0) }, { resolvers.reject($0) }) }
+        for promise in promises {
+            if let side = jsSideProperties(promise, create: false), side.has("then") {
+                do { _ = try side.get("then", receiver: promise) } catch { resolvers.reject(jsCaught(error)); return result }
+            }
+            promise.performThen({ resolvers.resolve($0) }, { resolvers.reject($0) })
+        }
         return result
     }
 
@@ -540,6 +545,9 @@ public final class JSPromise<T>: JSThenable, CustomStringConvertible {
             resolvers.reject(JSAggregateError(errors: JSArray(errors), "All promises were rejected"))
         }
         for (index, promise) in list.enumerated() {
+            if let side = jsSideProperties(promise, create: false), side.has("then") {
+                do { _ = try side.get("then", receiver: promise) } catch { resolvers.reject(jsCaught(error)); return result }
+            }
             remaining += 1
             var called = false
             promise.performThen({ resolvers.resolve($0) }, { reason in
@@ -558,6 +566,18 @@ public final class JSPromise<T>: JSThenable, CustomStringConvertible {
     // MARK: JSThenable
 
     public func jsSubscribe(_ onFulfilled: @escaping (Any?) -> Void, _ onRejected: @escaping (Any?) -> Void) {
+        if let side = jsSideProperties(self, create: false), side.has("then") {
+            do {
+                let thenFn = try side.get("then", receiver: self)
+                if let fn = jsFlat(thenFn), jsIsFunction(fn) {
+                    _ = try jsCallValue(fn, this: self, optional: false, [({ a in onFulfilled(jsArg(a, 0)); return nil } as JSFunction), ({ a in onRejected(jsArg(a, 0)); return nil } as JSFunction)])
+                    return
+                }
+            } catch {
+                onRejected(jsCaught(error))
+                return
+            }
+        }
         performThen({ onFulfilled(jsBox($0)) }, onRejected)
     }
 
@@ -665,7 +685,12 @@ private func jsPromiseAnyCore(_ thenables: [JSThenable]) -> JSPromise<Any?> {
 /// PromiseResolve(%Promise%, value) for a dynamic value: a native promise of any type as is,
 /// anything else wrapped in a new promise.
 func jsPromiseResolveAny(_ value: Any?) -> JSThenable {
-    if let thenable = jsFlat(value) as? JSThenable { return thenable }
+    if let thenable = jsFlat(value) as? JSThenable {
+        if let side = jsSideProperties(thenable as AnyObject, create: false), side.has("constructor") {
+            do { _ = try side.get("constructor", receiver: thenable) } catch { return JSPromise<Any?>.reject(jsCaught(error)) }
+        }
+        return thenable
+    }
     return JSPromise<Any?>.resolve(value)
 }
 
@@ -777,6 +802,9 @@ public func jsAwait(_ promise: JSPromise<Void>?, _ onFulfilled: @escaping (()) -
 /// promise of any type held dynamically is awaited as itself.
 public func jsAwait<T>(value: T, _ onFulfilled: @escaping (T) -> Void, _ onRejected: @escaping (Any?) -> Void) {
     if let thenable = jsFlat(value) as? JSThenable {
+        if let side = jsSideProperties(thenable as AnyObject, create: false), side.has("constructor") {
+            do { _ = try side.get("constructor", receiver: thenable) } catch { onRejected(jsCaught(error)); return }
+        }
         thenable.jsSubscribe({ result in
             if let typed: T = jsConverted(result) { onFulfilled(typed) } else { onRejected(jsTypeMismatch(result, T.self)) }
         }, onRejected)

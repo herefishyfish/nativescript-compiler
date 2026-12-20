@@ -46,7 +46,7 @@ const THROWING_BUILTINS = new Set([
 	'Generator.next',
 	'Generator.return',
 	'Generator.throw',
-	...['Int8', 'Uint8', 'Uint8Clamped', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap((t) => [`${t}Array.set`, `${t}Array.reduce`, `${t}Array.reduceRight`, `${t}Array.from`, `${t}Array.with`]),
+	...['Int8', 'Uint8', 'Uint8Clamped', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap((t) => [`${t}Array.set`, `${t}Array.reduce`, `${t}Array.reduceRight`, `${t}Array.from`, `${t}Array.with`, `${t}Array.filter`, `${t}Array.map`, `${t}Array.slice`, `${t}Array.subarray`]),
 	...['Int8', 'Uint8', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap((t) => [`DataView.get${t}`, `DataView.set${t}`]),
 	'Number.toLocaleString',
 	'BigInt.toLocaleString',

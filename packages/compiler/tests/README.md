@@ -83,7 +83,7 @@ every commit where CI's differential steps pass. It is generated from the cases'
 
 | Backend | Runs | Of them on this backend only | Refused, as the case declares | Known failures | Match Node |
 |---|---:|---:|---:|---:|---:|
-| Swift | 1103 | 70 | 41 | 4 | 1058 |
+| Swift | 1103 | 70 | 41 | 6 | 1056 |
 | Kotlin | 1042 | 9 | 38 | 2 | 1002 |
 <!-- /generated -->
 
