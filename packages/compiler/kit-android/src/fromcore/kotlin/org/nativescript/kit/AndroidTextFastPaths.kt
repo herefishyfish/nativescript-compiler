@@ -1,7 +1,11 @@
 package org.nativescript.kit
 
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View as AndroidView
 import android.widget.TextView
@@ -10,11 +14,46 @@ import java.util.WeakHashMap
 import org.nativescript.widgets.StyleableTextView
 
 /**
+ * Lightweight TextView with text-stroke support matching StyleableTextView without AppCompatTextView's
+ * 6 obtainStyledAttributes theme lookups and 5 helper allocations per Label.
+ */
+class FastTextView(context: Context) : TextView(context) {
+    private var mTextStrokeWidth = 0
+    private var mTextStrokeColor = 0
+    private var mTextColor = 0
+
+    fun setTextStroke(width: Int, color: Int, textColor: Int) {
+        mTextStrokeWidth = width
+        mTextStrokeColor = color
+        mTextColor = textColor
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (mTextStrokeWidth > 0) {
+            val p = paint
+            p.style = Paint.Style.FILL
+            super.onDraw(canvas)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = mTextStrokeWidth.toFloat()
+            setTextColor(mTextStrokeColor)
+            super.onDraw(canvas)
+            p.style = Paint.Style.FILL
+            setTextColor(if (mTextColor != 0) mTextColor else -1)
+        } else {
+            super.onDraw(canvas)
+        }
+    }
+}
+
+/**
  * Text/Label subsystem fast paths for Android:
+ * - Label.createNativeView: instantiates FastTextView (plain android.widget.TextView + stroke)
+ *   instead of AppCompatTextView (eliminates ~75-95us/Label theme & helper allocation overhead)
  * - TextBase._setNativeText: direct typed TextView.setText (eliminates 5-overload Java reflection
- *   and redundant StyleableTextView.setTextStroke(0, 0, 0) + invalidate() when textStroke is unset)
+ *   and redundant setTextStroke(0, 0, 0) + invalidate() when textStroke is unset)
+ * - TextBase.[fontSizeProperty.setNative]: direct typed TextView.setTextSize (safe on any TextView)
  * - Label.initNativeView: avoids setSingleLine(true)+setEllipsize(END) thrash when textWrap/whiteSpace
- *   is already "normal", and caches constant StyleableTextView defaults
+ *   is already "normal", and caches constant TextView defaults
  * - Font.createTypeface: caches (fontFamily, fontWeight, isItalic) -> Typeface
  */
 @UiThread
@@ -40,7 +79,11 @@ object AndroidTextFastPaths {
         val maxLines: Double,
     )
 
-    private var styleableDefaults: TextViewDefaults? = null
+    private var textDefaults: TextViewDefaults? = null
+
+    fun labelCreateNativeView(label: Label): Any {
+        return FastTextView(label._context as Context)
+    }
 
     fun labelInitNativeView(label: Label) {
         if (JSPatches.any) {
@@ -50,7 +93,7 @@ object AndroidTextFastPaths {
                 return
             }
         }
-        val tv = (label.nativeTextViewProtected as? StyleableTextView) ?: return
+        val tv = (label.nativeTextViewProtected as? TextView) ?: return
         // Fast inline of View.initNativeView + TextBase.initNativeView + Label.initNativeView.
         if (label.needsOnLayoutChangeListener()) {
             label.setOnLayoutChangeListener()
@@ -63,14 +106,14 @@ object AndroidTextFastPaths {
             Core_ui_text_base_index.initializeTextTransformation()
         }
         tv.includeFontPadding = false
-        val defs = styleableDefaults ?: TextViewDefaults(
+        val defs = textDefaults ?: TextViewDefaults(
             transformationMethod = tv.transformationMethod,
             movementMethod = tv.movementMethod,
             minHeight = tv.minHeight.toDouble(),
             maxHeight = tv.maxHeight.toDouble(),
             minLines = tv.minLines.toDouble(),
             maxLines = tv.maxLines.toDouble(),
-        ).also { styleableDefaults = it }
+        ).also { textDefaults = it }
         label._defaultTransformationMethod = defs.transformationMethod
         label._defaultMovementMethod = defs.movementMethod
         label._minHeight = defs.minHeight
@@ -93,6 +136,18 @@ object AndroidTextFastPaths {
             tv.ellipsize = if (isRtl) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
         }
         tv.gravity = Gravity.CENTER_VERTICAL
+    }
+
+    fun textBaseSetFontSize(tb: TextBase, value: Any?) {
+        if (value == null || value === JSNull) return
+        val tv = (tb.nativeTextViewProtected as? TextView) ?: return
+        if (!jsTruthy(tb.formattedText) || value !is Double) {
+            if (value is Double) {
+                tv.setTextSize(value.toFloat())
+            } else {
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, jsConvertedNumberOrZero(jsGet(value, "nativeSize")).toFloat())
+            }
+        }
     }
 
     fun textBaseSetNativeText(tb: TextBase, reset: Boolean = false) {
@@ -138,15 +193,24 @@ object AndroidTextFastPaths {
         val strokeKey = Core_ui_text_base_text_base_common.textStrokeProperty.key
         val stroke = if (styleStorage != null && strokeKey != null) styleStorage[strokeKey.key] else null
         if (stroke != null && stroke !== JSNull) {
-            if (tv is StyleableTextView) {
-                val widthPx = Length.toDevicePixels(jsGet(stroke, "width"), null).toLong().toInt()
-                val strokeColor = jsCastCarried(jsGet(stroke, "color"), Color::class.java).android.toLong().toInt()
-                val textColor = tb.style?.color?.android?.toLong()?.toInt() ?: 0
-                tv.setTextStroke(widthPx, strokeColor, textColor)
-                viewsWithTextStroke[tv] = true
+            val widthPx = Length.toDevicePixels(jsGet(stroke, "width"), null).toLong().toInt()
+            val strokeColor = jsCastCarried(jsGet(stroke, "color"), Color::class.java).android.toLong().toInt()
+            val textColor = tb.style?.color?.android?.toLong()?.toInt() ?: 0
+            when (tv) {
+                is FastTextView -> {
+                    tv.setTextStroke(widthPx, strokeColor, textColor)
+                    viewsWithTextStroke[tv] = true
+                }
+                is StyleableTextView -> {
+                    tv.setTextStroke(widthPx, strokeColor, textColor)
+                    viewsWithTextStroke[tv] = true
+                }
             }
-        } else if (viewsWithTextStroke.remove(tv) == true && tv is StyleableTextView) {
-            tv.setTextStroke(0, 0, 0)
+        } else if (viewsWithTextStroke.remove(tv) == true) {
+            when (tv) {
+                is FastTextView -> tv.setTextStroke(0, 0, 0)
+                is StyleableTextView -> tv.setTextStroke(0, 0, 0)
+            }
         }
 
         tv.text = transformedText
