@@ -5,21 +5,34 @@ import Foundation
 public final class JSSymbol: Hashable, CustomStringConvertible {
     nonisolated deinit {}
     public let jsDescription: String?
+    public let id: Int32
     public let key: String
+    /// Set once this symbol has been placed on any class prototype or `Object.setPrototypeOf` prototype object.
+    var onPrototype = false
+    /// 4-slot inline cache of `JSExpando` classes proven to keep this symbol only as plain own data.
+    var dataClass0: ObjectIdentifier?
+    var dataClass1: ObjectIdentifier?
+    var dataClass2: ObjectIdentifier?
+    var dataClass3: ObjectIdentifier?
+    var dataNext: Int = 0
 
     public init(_ description: String?) {
         jsDescription = description
         JSSymbol.lock.lock()
         JSSymbol.count += 1
-        let k = "\u{0}@@\(JSSymbol.count)"
+        let assigned = Int32(JSSymbol.count)
+        let k = "\u{0}@@\(assigned)"
+        id = assigned
         key = k
         JSSymbol.byKey[k] = self
+        JSSymbol.byId.append(self)
         JSSymbol.lock.unlock()
     }
 
     private nonisolated static let lock = NSLock()
     private static var count = 0
     private static var byKey: [String: JSSymbol] = [:]
+    private static var byId: [JSSymbol] = []
     private static var registry: [String: JSSymbol] = [:]
 
     /// `Symbol.for(key)`: one symbol per key, program-wide.
@@ -67,6 +80,16 @@ public final class JSSymbol: Hashable, CustomStringConvertible {
         return found
     }
 
+    /// The symbol for an assigned positive integer `id` (`1...count`).
+    public static func of(id: Int32) -> JSSymbol? {
+        guard id > 0 else { return nil }
+        lock.lock()
+        let idx = Int(id - 1)
+        let found = idx < byId.count ? byId[idx] : nil
+        lock.unlock()
+        return found
+    }
+
     public func toString() -> String { "Symbol(\(jsDescription ?? ""))" }
     public func valueOf() -> JSSymbol { self }
     public var description: String { toString() }
@@ -92,9 +115,10 @@ public func jsIsSymbolKey(_ key: String) -> Bool { key.utf8.first == 0 }
 @inline(__always)
 func jsSymbolId(_ key: String) -> Int32 {
     let utf8 = key.utf8
-    guard utf8.count >= 4 else { return -1 }
+    guard utf8.first == 0, utf8.count >= 4 else { return -1 }
     var it = utf8.makeIterator()
-    guard it.next() == 0, it.next() == 0x40, it.next() == 0x40 else { return -1 }
+    _ = it.next()
+    guard it.next() == 0x40, it.next() == 0x40 else { return -1 }
     var n: Int32 = 0
     while let b = it.next() {
         guard b >= 0x30 && b <= 0x39 else { return -1 }

@@ -5,6 +5,7 @@ import { hasModifier } from './ast.ts';
 import { memberOrKey } from './conversion.ts';
 import { isKit, isUntyped, parseNativeType, type NativeType } from './types.ts';
 import type { StateBackend } from './states/value-states.ts';
+import type { RuntimeColumn, SharedOp } from './runtime.ts';
 
 /** The native types a translator holds nodes and types as (`typeMethods.nativeOf`, `nativeOfType`). */
 export interface TypeReader {
@@ -59,4 +60,36 @@ export function isPromiseType(t: NativeType): boolean {
 export function returnsPromise(b: TypeReader, e: ts.Expression): boolean {
 	const sig = b.checker.getTypeAtLocation(e).getCallSignatures()[0];
 	return !!sig && isPromiseType(b.nativeOfType(sig.getReturnType(), e));
+}
+
+type KeyedOps = Pick<RuntimeColumn<SharedOp>, 'jsGet' | 'jsSet' | 'jsHasKey' | 'jsDelete' | 'jsGetSym' | 'jsSetSym' | 'jsHasSym' | 'jsDeleteSym'>;
+
+/** `jsGet`/`jsSet`/`jsHasKey`/`jsDelete` of a computed key; for a `JSSymbol`, the symbol-specialized op (`jsGetSym` etc.). */
+export function keyedCall(rt: KeyedOps, checker: ts.TypeChecker, op: 'get' | 'set' | 'has' | 'delete', target: string, key: ts.Expression, keyCode: string, value?: string): string {
+	const sym = checker.getTypeAtLocation(key).flags & ts.TypeFlags.ESSymbolLike ? /^(.+)\.key$/s.exec(keyCode) : null;
+	if (sym) {
+		const fn = op === 'get' ? rt.jsGetSym : op === 'set' ? rt.jsSetSym : op === 'has' ? rt.jsHasSym : rt.jsDeleteSym;
+		return `${fn}(${target}, ${sym[1]}${op === 'set' ? `, ${value}` : ''})`;
+	}
+	if (op === 'delete') return `${rt.jsDelete}(${target}, ${keyCode})`;
+	return op === 'set' ? `${rt.jsSet}(${target}, ${keyCode}, ${value})` : `${op === 'get' ? rt.jsGet : rt.jsHasKey}(${target}, ${keyCode})`;
+}
+
+/** Matches `sym in target ? target[sym] : fallback` where `sym` is a pure symbol and `target` is a pure identifier/`this`. */
+export function symbolPresenceDefault(checker: ts.TypeChecker, e: ts.ConditionalExpression, keyCode: (k: ts.Expression) => string): { target: ts.Expression; sym: string; fallback: ts.Expression } | null {
+	const cond = ts.skipParentheses(e.condition);
+	if (!ts.isBinaryExpression(cond) || cond.operatorToken.kind !== ts.SyntaxKind.InKeyword) return null;
+	const key = ts.skipParentheses(cond.left);
+	const target = ts.skipParentheses(cond.right);
+	const whenTrue = ts.skipParentheses(e.whenTrue);
+	if (!ts.isElementAccessExpression(whenTrue) || whenTrue.questionDotToken) return null;
+	const readTarget = ts.skipParentheses(whenTrue.expression);
+	const readKey = ts.skipParentheses(whenTrue.argumentExpression);
+	const samePure = (a: ts.Expression, b: ts.Expression): boolean =>
+		(a.kind === ts.SyntaxKind.ThisKeyword && b.kind === ts.SyntaxKind.ThisKeyword) ||
+		(ts.isIdentifier(a) && ts.isIdentifier(b) && a.text === b.text);
+	if (!samePure(target, readTarget) || !samePure(key, readKey)) return null;
+	if (!(checker.getTypeAtLocation(key).flags & ts.TypeFlags.ESSymbolLike)) return null;
+	const m = /^(.+)\.key$/s.exec(keyCode(key));
+	return m ? { target, sym: m[1], fallback: e.whenFalse } : null;
 }

@@ -18,13 +18,16 @@ import { isIndexableTypeParameter, isKit, isNamed, isUntyped, iterableAssertion,
 import { programSymbolKey } from '../program/stable-names.ts';
 import { tested } from './native/bridging.ts';
 import { rethrowUnlessRefused } from '../semantics/refusals.ts';
-import { byKey, symbolField } from '../semantics/spelled.ts';
+import { byKey, keyedCall, symbolField } from '../semantics/spelled.ts';
 import { planDestructuredProperty } from '../semantics/destructuring.ts';
 import { definedField } from '../semantics/shapes.ts';
 import { baseMethod, declaredCallableName, declaredClassName, heldClassName, prototypeClassSymbol } from '../semantics/classes.ts';
 import { MODELLED_BUFFER_PROTOTYPES } from '../semantics/refuse-receivers.ts';
 
 export const accessMethods = {
+	/** `jsGet`/`jsSet`/`jsHasKey`/`jsDelete` of a computed key, specializing known `JSSymbol` keys. */
+	symKeyed(this: Translator, op: 'get' | 'set' | 'has' | 'delete', target: string, key: ts.Expression, value?: string): string { return keyedCall(RT, this.checker, op, target, key, this.propertyKey(key), value); },
+
 	/** The Swift type of the declaration a getter overrides, when the override narrows it; null otherwise. */
 	narrowedFrom(this: Translator, decl: ts.Declaration): string | null {
 		if (!ts.isGetAccessorDeclaration(decl) || !ts.isClassLike(decl.parent) || decl.getSourceFile().isDeclarationFile) return null;
@@ -606,7 +609,7 @@ export const accessMethods = {
 		if (this.isAny(e.expression) || (e.expression.kind === ts.SyntaxKind.ThisKeyword && (target === ident('this') || target === '__this'))) {
 			const opt = ts.isOptionalChain(e) && !isWriteTarget(e);
 			const recv = opt && this.marks.isUnwrap(target) ? this.marks.unwrapInner(target)! : target;
-			const code = `${opt ? RT.jsGetIfPresent : RT.jsGet}(${recv}, ${this.propertyKey(key)})`;
+			const code = opt ? `${RT.jsGetIfPresent}(${recv}, ${this.propertyKey(key)})` : this.symKeyed('get', recv, key);
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || isWriteTarget(e) ? code : this.fromAny(code, rt);
 		}
@@ -659,7 +662,7 @@ export const accessMethods = {
 		if (this.isObjectRef(e.expression)) {
 			const bare = ts.skipOuterExpressions(e.expression);
 			if (target === '__this' || this.untypedThis.has(bare)) {
-				const code = `${q ? RT.jsGetIfPresent : RT.jsGet}(${target}, ${this.propertyKey(key)})`;
+				const code = q ? `${RT.jsGetIfPresent}(${target}, ${this.propertyKey(key)})` : this.symKeyed('get', target, key);
 				const rt = this.typeOf(e);
 				return isUntyped(spelledType(rt)) || rt === 'Never' || isWriteTarget(e) ? code : this.fromAnyCode(code, rt, true);
 			}
@@ -670,12 +673,12 @@ export const accessMethods = {
 			const nonOptCast = /\bas!\s+[^?)]+\)?$/.test(recv);
 			const optRecv = !q && !nonOptCast && (this.typeOf(emittedNode).endsWith('?') || (!!paramDecl && ts.isParameter(paramDecl) && !paramDecl.dotDotDotToken && !paramDecl.initializer && (isOptional(this.paramType(paramDecl)) || this.optionalWidened(paramDecl))));
 			const isMeta = this.typeOf(e.expression).replace(/[?!]$/, '').endsWith('.Type');
-			const code = isMeta ? `${q ? RT.jsGetIfPresent : RT.jsGet}(${recv}, ${this.propertyKey(key)})` : `${optRecv ? this.marks.unwrappedCode(recv) : recv}${q}[jsKey: ${this.propertyKey(key)}]`;
+			const code = isMeta ? (q ? `${RT.jsGetIfPresent}(${recv}, ${this.propertyKey(key)})` : this.symKeyed('get', recv, key)) : `${optRecv ? this.marks.unwrappedCode(recv) : recv}${q}[jsKey: ${this.propertyKey(key)}]`;
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || rt === 'Never' || isWriteTarget(e) ? code : this.fromAnyCode(code, rt, true);
 		}
 		if (isIndexableTypeParameter(e.expression, this.checker)) {
-			const code = `${q ? RT.jsGetIfPresent : RT.jsGet}(${this.coerce(e.expression, 'Any?')}, ${this.propertyKey(key)})`;
+			const code = q ? `${RT.jsGetIfPresent}(${this.coerce(e.expression, 'Any?')}, ${this.propertyKey(key)})` : this.symKeyed('get', this.coerce(e.expression, 'Any?'), key);
 			const rt = this.typeOf(e);
 			return isUntyped(spelledType(rt)) || isWriteTarget(e) ? code : this.fromAny(code, rt);
 		}

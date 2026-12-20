@@ -123,10 +123,12 @@ public enum JSPrototypes {
     /// Custom prototypes assigned via `Object.setPrototypeOf(obj, proto)`, keyed weakly so freed objects do not leak or collide on address reuse.
     private static var customPrototypes: [ObjectIdentifier: CustomPrototypeEntry] = [:]
     private static var customPrototypePruneThreshold = 64
+    static var hasCustomPrototypes = false
 
     /// `Object.setPrototypeOf(target, proto)`.
     static func setPrototype(object o: AnyObject, to proto: Any?) {
         tableLock.lock()
+        hasCustomPrototypes = true
         if customPrototypes.count >= customPrototypePruneThreshold {
             customPrototypes = customPrototypes.filter { $0.value.object != nil }
             customPrototypePruneThreshold = max(64, customPrototypes.count * 2)
@@ -135,7 +137,9 @@ public enum JSPrototypes {
         tableLock.unlock()
     }
 
+    @inline(__always)
     static func customPrototype(of o: AnyObject) -> Any? {
+        if !hasCustomPrototypes { return nil }
         tableLock.lock()
         let entry = customPrototypes[ObjectIdentifier(o)]
         tableLock.unlock()
@@ -178,15 +182,90 @@ public enum JSPrototypes {
     /// `holder`, with the getter where the key is an accessor there.
     static func holding(_ cls: AnyClass, _ key: String) -> JSHolding { lookup(cls, key).holding }
 
+    private struct RecentHolding {
+        var cls: ObjectIdentifier?
+        var key: String = ""
+        var generation: Int = -1
+        var holding = JSHolding(holder: nil, getter: nil, setter: nil)
+    }
+
+    private static let recentHoldings: UnsafeMutablePointer<RecentHolding> = {
+        let p = UnsafeMutablePointer<RecentHolding>.allocate(capacity: 256)
+        p.initialize(repeating: RecentHolding(), count: 256)
+        return p
+    }()
+
+    @inline(__always)
+    private static func recentSlotIndex(_ clsId: ObjectIdentifier, _ key: String) -> Int {
+        let bits = UInt(bitPattern: clsId)
+        let utf8 = key.utf8
+        let count = utf8.count
+        var h = (bits >> 4) ^ (bits >> 12) ^ UInt(count) &* 31
+        if count > 0 {
+            let start = utf8.startIndex
+            h ^= UInt(utf8[start]) &* 131
+            h ^= UInt(utf8[utf8.index(start, offsetBy: count >> 1)]) &* 257
+            h ^= UInt(utf8[utf8.index(before: utf8.endIndex)]) &* 17
+        }
+        return Int(h & 255)
+    }
+
+    /// Whether any class prototype holds a property under `symbol.id`.
+    @inline(__always)
+    static func hasSymbol(id: Int32) -> Bool {
+        if !jsWorkersStarted {
+            return hasEntries && prototypeSymbols.contains(id)
+        }
+        holdersLock.lock()
+        let found = hasEntries && prototypeSymbols.contains(id)
+        holdersLock.unlock()
+        return found
+    }
+
     /// `holding`, with the generation of the prototypes' keys it holds for; nil where no cache may keep it.
     private static func lookup(_ cls: AnyClass, _ key: String) -> (holding: JSHolding, generation: Int?) {
         let sid = jsSymbolId(key)
+        let clsId = ObjectIdentifier(cls)
+        if !jsWorkersStarted {
+            if !hasEntries || (sid >= 0 && !prototypeSymbols.contains(sid)) {
+                return (JSHolding(holder: nil, getter: nil, setter: nil), nil)
+            }
+            let slot = recentHoldings + recentSlotIndex(clsId, key)
+            if slot.pointee.generation == holdersGeneration && slot.pointee.cls == clsId && jsStringEquals(slot.pointee.key, key) {
+                return (slot.pointee.holding, holdersGeneration)
+            }
+            let id = JSClassKey(cls: clsId, key: JSPropertyKey(key))
+            if let known = holders[id] {
+                slot.pointee = RecentHolding(cls: clsId, key: key, generation: holdersGeneration, holding: known)
+                return (known, holdersGeneration)
+            }
+            let generation = holdersGeneration
+            var found: JSObject? = nil
+            var tracked = false
+            var c: AnyClass? = cls
+            while let k = c {
+                let kid = ObjectIdentifier(k)
+                let existing = table[kid]
+                let hasDeclared = existing == nil && declared[kid] != nil
+                if let p = existing ?? (hasDeclared ? of(k) : nil) {
+                    tracked = tracked || p.jsTracker != nil
+                    if p.has(key) { found = p; break }
+                }
+                c = class_getSuperclass(k)
+            }
+            let holding = JSHolding(holder: found, getter: found?.getter(key), setter: found?.setter(key))
+            if !tracked && holdersGeneration == generation {
+                holders[id] = holding
+                slot.pointee = RecentHolding(cls: clsId, key: key, generation: generation, holding: holding)
+            }
+            return (holding, tracked ? nil : generation)
+        }
         holdersLock.lock()
         if !hasEntries || (sid >= 0 && !prototypeSymbols.contains(sid)) {
             holdersLock.unlock()
             return (JSHolding(holder: nil, getter: nil, setter: nil), nil)
         }
-        let id = JSClassKey(cls: ObjectIdentifier(cls), key: JSPropertyKey(key))
+        let id = JSClassKey(cls: clsId, key: JSPropertyKey(key))
         let known = holders[id], generation = holdersGeneration
         holdersLock.unlock()
         if let known { return (known, generation) }
@@ -218,6 +297,18 @@ public enum JSPrototypes {
     /// `holding` for a site's key, what the site last found kept while the class and the generation are the same.
     static func holding(_ cls: AnyClass, _ site: JSReadSite) -> JSHolding {
         let id = ObjectIdentifier(cls)
+        if !jsWorkersStarted {
+            if site.cls == id && site.generation == holdersGeneration {
+                return site.holding
+            }
+            let (holding, generation) = lookup(cls, site.key)
+            if let generation, holdersGeneration == generation {
+                site.cls = id
+                site.generation = generation
+                site.holding = holding
+            }
+            return holding
+        }
         holdersLock.lock()
         if site.cls == id && site.generation == holdersGeneration {
             let known = site.holding
@@ -237,6 +328,13 @@ public enum JSPrototypes {
     /// `jsClassSymbolMethod` for a site's key, kept for the class it was last asked of: a class's methods do not change.
     static func method(_ object: JSExpando, _ site: JSReadSite) -> JSMethod? {
         let id = ObjectIdentifier(type(of: object))
+        if !jsWorkersStarted {
+            if site.methodCls == id { return site.method }
+            let method = jsClassSymbolMethod(object, site.key)
+            site.methodCls = id
+            site.method = method
+            return method
+        }
         holdersLock.lock()
         if site.methodCls == id {
             let known = site.method
@@ -265,6 +363,7 @@ public enum JSPrototypes {
         hasEntries = true
         for sid in symbolIds { prototypeSymbols.insert(sid) }
         holdersLock.unlock()
+        for sid in symbolIds { JSSymbol.of(id: sid)?.onPrototype = true }
     }
 
     private static func markEntriesAndInvalidate(symbolId: Int32? = nil) {
@@ -274,6 +373,7 @@ public enum JSPrototypes {
         holders.removeAll()
         holdersGeneration &+= 1
         holdersLock.unlock()
+        if let sid = symbolId { JSSymbol.of(id: sid)?.onPrototype = true }
     }
 
     static func prototypeKeysChanged(symbolId: Int32? = nil) {
@@ -282,6 +382,7 @@ public enum JSPrototypes {
         holders.removeAll()
         holdersGeneration &+= 1
         holdersLock.unlock()
+        if let sid = symbolId { JSSymbol.of(id: sid)?.onPrototype = true }
     }
 
     /// The setter an accessor on a class's prototype chain has for a key; nil where the chain holds no accessor for it.
@@ -314,13 +415,17 @@ public enum JSPrototypes {
 /// name): what the chain held for the key the last time, for the class read then. `JSPrototypes`' lock guards it.
 public final class JSReadSite {
     let key: String
+    let propertyKey: JSPropertyKey
     fileprivate var cls: ObjectIdentifier?
-    fileprivate var generation = 0
+    fileprivate var generation = -1
     fileprivate var holding = JSHolding(holder: nil, getter: nil, setter: nil)
     fileprivate var methodCls: ObjectIdentifier?
     fileprivate var method: JSMethod?
 
-    public init(_ key: String) { self.key = key }
+    public init(_ key: String) {
+        self.key = key
+        self.propertyKey = JSPropertyKey(key)
+    }
     nonisolated deinit {}
 }
 
@@ -338,6 +443,7 @@ public func jsSetPrototypeOf(_ target: Any?, _ proto: Any?) throws -> Any? {
     let targetProto: Any? = (p == nil || p is JSNull) ? jsNull : p
     if let o = v as? JSObject { o.jsPrototype = (p == nil || p is JSNull) ? nil : p }
     if let obj = v as AnyObject? { JSPrototypes.setPrototype(object: obj, to: targetProto) }
+    if p != nil && !(p is JSNull) { JSSymbolData.prototypeSet(p) }
     return target
 }
 
@@ -444,29 +550,63 @@ extension JSExpando {
 
 /// A key a class does not declare as a field: a symbol-named method, the instance's own property, or its prototype's.
 public func jsExpandoGet(_ object: JSExpando, _ key: String) -> Any? {
-    if jsIsSymbolKey(key), let method = jsClassSymbolMethod(object, key) { return method }
-    if jsIsSymbolKey(key), let method = ViewMixinHooks.nativeSetterMethod(for: key) { return method }
-    if let own = object.jsExpando, let value = own.ownValue(key, receiver: object) { return value }
-    let inherited = JSPrototypes.value(type(of: object), key, object)
+    let isSym = jsIsSymbolKey(key)
+    if isSym, let method = jsClassSymbolMethod(object, key) { return method }
+    if isSym, let method = ViewMixinHooks.nativeSetterMethod(for: key) { return method }
+    if let own = object.jsExpando, (isSym || own.hasNamedOwn), let value = own.ownValue(key, receiver: object) { return value }
+    if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: object) {
+        if custom is JSNull { return nil }
+        if let protoObj = custom as? JSObject {
+            do { return try protoObj.get(key, receiver: object) } catch { jsReportUncaught(jsCaught(error)); return nil }
+        }
+        return (try? jsGet(custom, key)) ?? nil
+    }
+    let holding = JSPrototypes.holding(type(of: object), key)
+    if let p = holding.holder {
+        do {
+            if let getter = holding.getter { return try getter(object) }
+            return try p.get(key, receiver: object)
+        } catch { jsReportUncaught(jsCaught(error)); return nil }
+    }
     // A method named by a computed key that holds a string (`[observableKey]()`).
-    if inherited == nil, !jsIsSymbolKey(key), let method = jsClassSymbolMethod(object, key) { return method }
-    if inherited == nil, !jsIsSymbolKey(key), let getter = ViewMixinHooks.mixinMembers[key] { return getter(object) }
-    return inherited
+    if !isSym, let method = jsClassSymbolMethod(object, key) { return method }
+    if !isSym, !ViewMixinHooks.mixinMembers.isEmpty, let getter = ViewMixinHooks.mixinMembers[key] { return getter(object) }
+    return nil
 }
 
 /// `jsExpandoGet` of a site's key, a name the class declares as a field.
 public func jsExpandoGet(_ object: JSExpando, _ site: JSReadSite) -> Any? {
-    if let own = object.jsExpando, let value = own.ownValue(site.key, receiver: object) { return value }
-    let inherited = JSPrototypes.value(type(of: object), site, object)
-    if inherited == nil, let method = JSPrototypes.method(object, site) { return method }
-    if inherited == nil, let getter = ViewMixinHooks.mixinMembers[site.key] { return getter(object) }
-    return inherited
+    if let own = object.jsExpando, own.hasNamedOwn, let value = own.ownNamedValue(site.key, site.propertyKey, receiver: object) { return value }
+    if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: object) {
+        if custom is JSNull { return nil }
+        if let protoObj = custom as? JSObject {
+            do { return try protoObj.get(site.key, receiver: object) } catch { jsReportUncaught(jsCaught(error)); return nil }
+        }
+        return (try? jsGet(custom, site.key)) ?? nil
+    }
+    let holding = JSPrototypes.holding(type(of: object), site)
+    if let p = holding.holder {
+        do {
+            if let getter = holding.getter { return try getter(object) }
+            return try p.get(site.key, receiver: object)
+        } catch { jsReportUncaught(jsCaught(error)); return nil }
+    }
+    if let method = JSPrototypes.method(object, site) { return method }
+    if !ViewMixinHooks.mixinMembers.isEmpty, let getter = ViewMixinHooks.mixinMembers[site.key] { return getter(object) }
+    return nil
 }
 
 /// `jsExpandoGet` of a symbol's key where the class is `jsSymbolPlain`.
 func jsExpandoSymbolGet(_ object: JSExpando, _ key: String) -> Any? {
     if let method = ViewMixinHooks.nativeSetterMethod(for: key) { return method }
     if let own = object.jsExpando, let value = own.ownValue(key, receiver: object) { return value }
+    if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: object) {
+        if custom is JSNull { return nil }
+        if let protoObj = custom as? JSObject {
+            do { return try protoObj.get(key, receiver: object) } catch { jsReportUncaught(jsCaught(error)); return nil }
+        }
+        return (try? jsGet(custom, key)) ?? nil
+    }
     return JSPrototypes.value(type(of: object), key, object)
 }
 
@@ -481,7 +621,13 @@ public func jsExpandoSet(_ object: JSExpando, _ key: String, _ value: Any?) {
         if let own = object.jsExpando, try own.setIfPresent(key, value, receiver: object) {
             return
         }
-        if let setter = JSPrototypes.setter(type(of: object), key) { return try setter(object, value) }
+        if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: object) {
+            if let protoObj = custom as? JSObject, let setter = protoObj.inheritedSetter(key) {
+                return try setter(object, value)
+            }
+        } else if let setter = JSPrototypes.setter(type(of: object), key) {
+            return try setter(object, value)
+        }
     } catch { jsReportUncaught(jsCaught(error)); return }
     if object.jsExpando == nil { object.jsExpando = JSObject() }
     object.jsExpando!.defineNewOwn(key, value)
@@ -495,17 +641,21 @@ public func jsExpandoSet(_ object: JSExpando, _ key: String, _ value: Any?) {
 /// `jsExpandoSet` of a site's key: reuses the site's cached prototype holding instead of hashing `(cls, key)` on every write.
 public func jsExpandoSet(_ object: JSExpando, _ site: JSReadSite, _ value: Any?) {
     do {
-        if let own = object.jsExpando, try own.setIfPresent(site.key, value, receiver: object) {
+        if let own = object.jsExpando, own.hasNamedOwn, try own.setIfPresentNamed(site.key, site.propertyKey, value, receiver: object) {
             return
         }
-        if let setter = JSPrototypes.holding(type(of: object), site).setter { return try setter(object, value) }
+        if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: object) {
+            if let protoObj = custom as? JSObject, let setter = protoObj.inheritedSetter(site.key) {
+                return try setter(object, value)
+            }
+        } else if let setter = JSPrototypes.holding(type(of: object), site).setter {
+            return try setter(object, value)
+        }
     } catch { jsReportUncaught(jsCaught(error)); return }
     if object.jsExpando == nil { object.jsExpando = JSObject() }
-    object.jsExpando!.defineNewOwn(site.key, value)
-    if !jsIsSymbolKey(site.key) {
-        if let ordered = object as? JSKeyOrdered, ordered.jsOrder != nil { ordered.jsKeyMade(site.key) }
-        if let made = object as? JSKeysMade, made.jsMade != nil { jsMadeAgain(&made.jsMade, site.key) }
-    }
+    object.jsExpando!.defineNewNamed(site.key, site.propertyKey, value)
+    if let ordered = object as? JSKeyOrdered, ordered.jsOrder != nil { ordered.jsKeyMade(site.key) }
+    if let made = object as? JSKeysMade, made.jsMade != nil { jsMadeAgain(&made.jsMade, site.key) }
 }
 
 /// A class's method for a symbol key, looked up once per class: `jsSymbolMethod` compares the key with
@@ -513,6 +663,12 @@ public func jsExpandoSet(_ object: JSExpando, _ site: JSReadSite, _ value: Any?)
 /// property it sets. The methods take their receiver as `this`, so a class's are the same for every instance.
 func jsClassSymbolMethod(_ object: JSExpando, _ key: String) -> JSMethod? {
     let id = JSClassKey(cls: ObjectIdentifier(type(of: object)), key: JSPropertyKey(key))
+    if !jsWorkersStarted {
+        if let known = jsSymbolMethods[id] { return known }
+        let method = object.jsSymbolMethod(key)
+        jsSymbolMethods[id] = .some(method)
+        return method
+    }
     jsSymbolMethodsLock.lock()
     let known = jsSymbolMethods[id]
     jsSymbolMethodsLock.unlock()
@@ -548,6 +704,9 @@ func jsExpandoHas(_ object: JSExpando, _ key: String, symbolPlain: Bool, symbolF
     if object.jsExpando?.has(key) == true { return true }
     if !symbolPlain, jsIsSymbolKey(key) {
         if (!symbolFieldsPlain && object.jsHasSymbolKey(key)) || jsClassSymbolMethod(object, key) != nil { return true }
+    }
+    if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: object) {
+        return custom is JSNull ? false : jsHasKey(custom, key)
     }
     return JSPrototypes.holder(type(of: object), key) != nil
 }
@@ -615,6 +774,7 @@ public enum ViewMixinHooks {
         for hook in lifecycleHooks { hook.disposeNativeView?(view) }
     }
 
+    @inline(__always)
     static func nativeSetterMethod(for key: String) -> JSMethod? {
         guard !nativeSetterHooks.isEmpty, let desc = JSSymbol.of(key: key)?.jsDescription, desc.hasSuffix(":setNative") else { return nil }
         let prop = String(desc.dropLast(":setNative".count))

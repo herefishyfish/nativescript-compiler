@@ -22,7 +22,7 @@ import { planDestructuredProperty } from '../semantics/destructuring.ts';
 import { definedField } from '../semantics/shapes.ts';
 import { erasedField } from '../semantics/conversion.ts';
 import { programSymbolKey } from '../program/stable-names.ts';
-import { byKey, symbolField } from '../semantics/spelled.ts';
+import { byKey, keyedCall, symbolField } from '../semantics/spelled.ts';
 
 export const accessMethods = {
 	/** A symbol's property key; a symbol Kotlin holds nullable keys as undefined does when it is missing. */
@@ -34,14 +34,7 @@ export const accessMethods = {
 	 * `jsGet`/`jsSet`/`jsHasKey`/`jsDelete` of a computed key; of a symbol (`this[sourceKey]`), the JSSymbol itself
 	 * (`jsGetSym`), whose key the runtime may know an object keeps as plain own data.
 	 */
-	keyed(this: Translator, op: 'get' | 'set' | 'has' | 'delete', target: string, key: ts.Expression, value?: string): string {
-		const code = this.propertyKey(key);
-		// A symbol type without undefined in it: its key reads `${symbol}.key`, the symbol a postfix-safe expression.
-		const sym = this.checker.getTypeAtLocation(key).flags & ts.TypeFlags.ESSymbolLike ? /^(.+)\.key$/s.exec(code) : null;
-		if (sym) return `${RT[({ get: 'jsGetSym', set: 'jsSetSym', has: 'jsHasSym', delete: 'jsDeleteSym' } as const)[op]]}(${target}, ${sym[1]}${op === 'set' ? `, ${value}` : ''})`;
-		if (op === 'delete') return `${RT.jsDelete}(${target}, ${code})`;
-		return op === 'set' ? `${RT.jsSet}(${target}, ${code}, ${value})` : `${op === 'get' ? RT.jsGet : RT.jsHasKey}(${target}, ${code})`;
-	},
+	keyed(this: Translator, op: 'get' | 'set' | 'has' | 'delete', target: string, key: ts.Expression, value?: string): string { return keyedCall(RT, this.checker, op, target, key, this.propertyKey(key), value); },
 
 	/** `this.x` in a static method, of a static field the class declares: the companion's. */
 	staticOwnRead(this: Translator, e: ts.PropertyAccessExpression): boolean {

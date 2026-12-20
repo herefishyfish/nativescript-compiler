@@ -275,7 +275,7 @@ export const assignmentMethods = {
 			return `${RT.jsSet}(${recv}, ${swiftString(left.name.text)}, ${this.stored(right, left, 'Any?', checks)})`;
 		}
 		// An array written at a key that may be no index (`frames[time]`, time untyped): as script writes it.
-		if (ts.isElementAccessExpression(left) && isKit(spelledType(this.typeOf(left.expression).replace(/[?!]$/, '')), 'JSArray') && this.typeOf(left.argumentExpression).replace(/[?!]$/, '') !== 'Double') return `${RT.jsSet}(${this.expr(left.expression)}, ${this.propertyKey(left.argumentExpression)}, ${this.stored(right, left, 'Any?', checks)})`;
+		if (ts.isElementAccessExpression(left) && isKit(spelledType(this.typeOf(left.expression).replace(/[?!]$/, '')), 'JSArray') && this.typeOf(left.argumentExpression).replace(/[?!]$/, '') !== 'Double') return this.symKeyed('set', this.expr(left.expression), left.argumentExpression, this.stored(right, left, 'Any?', checks));
 		// A homogeneous Swift tuple indexed dynamically (`next[startIndex] = start`): switch on the integer index.
 		if (ts.isElementAccessExpression(left) && this.typeOf(left.expression).startsWith('(') && this.checker.isTupleType(this.checker.getNonNullableType(this.checker.getTypeAtLocation(left.expression)))) {
 			const parts = splitTopLevel(this.typeOf(left.expression).slice(1, -1));
@@ -287,7 +287,7 @@ export const assignmentMethods = {
 				return `{ (__i: Int, __v: ${parts[0]}) -> ${parts[0]} in switch __i { ${cases}; default: break }; return __v }(Int(${idx}), ${val})`;
 			}
 		}
-		if (ts.isElementAccessExpression(left) && (this.isAny(left.expression) || isNamed(spelledType(this.typeOf(left.expression)), 'JSObject') || isIndexableTypeParameter(left.expression, this.checker))) return `${RT.jsSet}(${this.coerce(left.expression, 'Any?')}, ${this.propertyKey(left.argumentExpression)}, ${this.stored(right, left, 'Any?', checks)})`;
+		if (ts.isElementAccessExpression(left) && (this.isAny(left.expression) || isNamed(spelledType(this.typeOf(left.expression)), 'JSObject') || isIndexableTypeParameter(left.expression, this.checker))) return this.symKeyed('set', this.coerce(left.expression, 'Any?'), left.argumentExpression, this.stored(right, left, 'Any?', checks));
 		if (methodValues(this, left) && this.holdsMethods(left) && this.carriesMethod(right)) {
 			const place = this.place(left);
 			return this.marks.assignedCode(place.code, this.expr(right), place.throws);

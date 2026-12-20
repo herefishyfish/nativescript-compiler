@@ -12,7 +12,7 @@ import { assertsNullable, convertedRead, onlyNull } from '../semantics/states/pr
 import { inScopeTypeParamCast, isLibDeclaration, isUnawaitedValueUse, isWriteTarget } from '../semantics/ast.ts';
 import { isKit, isUntyped, spelledType } from '../semantics/types.ts';
 import { notedField } from '../semantics/shapes.ts';
-import { optionalContext } from '../semantics/spelled.ts';
+import { optionalContext, symbolPresenceDefault } from '../semantics/spelled.ts';
 import { atLossSite, HELD_LOSS } from '../semantics/losses.ts';
 import { enclosingThisFunction, isInstanceFieldFunctionExpr, optionalInterfaceDelete } from '../semantics/classes.ts';
 import { isStatic } from '../semantics/throws.ts';
@@ -375,6 +375,8 @@ export const expressionsMethods = {
 			const t = this.typeOf(e);
 			const fixed = this.staticTruth(e.condition);
 			if (fixed !== undefined) return this.coerce(fixed ? e.whenTrue : e.whenFalse, t);
+			const symDefault = isUntyped(spelledType(t)) ? symbolPresenceDefault(this.checker, e, (k) => this.propertyKey(k)) : null;
+			if (symDefault) return `${RT.jsGetSymOr}(${this.coerce(symDefault.target, 'Any?')}, ${symDefault.sym}) { ${this.coerce(symDefault.fallback, 'Any?')} }`;
 			const condBare = ts.skipOuterExpressions(e.condition, ts.OuterExpressionKinds.Parentheses);
 			if (ts.isBinaryExpression(condBare) && condBare.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
 				const sub = ts.skipOuterExpressions(condBare.left, ts.OuterExpressionKinds.Parentheses);

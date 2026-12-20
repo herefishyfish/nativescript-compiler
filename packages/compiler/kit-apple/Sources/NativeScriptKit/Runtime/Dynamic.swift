@@ -97,8 +97,20 @@ public struct JSPropertyDescriptor {
         guard let o = jsFlat(object) as? JSDynamic else { throw JSException(JSTypeError("Property description must be an object: \(jsToString(object))")) }
         let has = { (k: String) in jsHasKey(o, k) }
         if has("value") { value = .some(o[jsKey: "value"]) }
-        if has("get"), let g = jsFlat(o[jsKey: "get"]) { rawGet = g; let f = jsReceiving(g); get = { this in try f(this, []) } }
-        if has("set"), let s = jsFlat(o[jsKey: "set"]) { rawSet = s; let f = jsReceiving(s); set = { this, v in _ = try f(this, [v]) } }
+        if has("get"), let g = jsFlat(o[jsKey: "get"]) {
+            rawGet = g
+            if let method = g as? JSMethod { get = { this in try method(this, []) } }
+            else if let fn = g as? JSFunction { get = { _ in try fn([]) } }
+            else if let obj = g as? JSFunctionObject { get = { this in try obj.call(this, []) } }
+            else { let f = jsReceiving(g); get = { this in try f(this, []) } }
+        }
+        if has("set"), let s = jsFlat(o[jsKey: "set"]) {
+            rawSet = s
+            if let method = s as? JSMethod { set = { this, v in _ = try method(this, [v]) } }
+            else if let fn = s as? JSFunction { set = { _, v in _ = try fn([v]) } }
+            else if let obj = s as? JSFunctionObject { set = { this, v in _ = try obj.call(this, [v]) } }
+            else { let f = jsReceiving(s); set = { this, v in _ = try f(this, [v]) } }
+        }
         if has("enumerable") { enumerable = jsIsTruthy(o[jsKey: "enumerable"]) }
         if has("writable") { writable = jsIsTruthy(o[jsKey: "writable"]) }
         if has("configurable") { configurable = jsIsTruthy(o[jsKey: "configurable"]) }
@@ -475,6 +487,7 @@ public func jsReflectDelete(_ target: Any?, _ key: String) throws -> Bool {
 private var jsRestricted: [ObjectIdentifier: JSRestriction] = [:]
 private var jsRestrictedPruneThreshold = 64
 private let jsRestrictedLock = JSUnfairLock()
+private nonisolated(unsafe) var jsHasRestrictedObjects = false
 
 /// How far `Object.preventExtensions`, `seal` or `freeze` closed an object other than a plain one.
 private final class JSRestriction {
@@ -485,7 +498,9 @@ private final class JSRestriction {
 }
 
 /// 0: open; 1: not extensible; 2: sealed; 3: frozen.
+@inline(__always)
 func jsRestriction(_ object: AnyObject) -> Int {
+    if !jsHasRestrictedObjects { return 0 }
     jsRestrictedLock.lock()
     defer { jsRestrictedLock.unlock() }
     guard !jsRestricted.isEmpty, let r = jsRestricted[ObjectIdentifier(object)], r.object === object else { return 0 }
@@ -498,6 +513,7 @@ private func jsRestrict(object v: Any?, level: Int) {
     case let v? where jsIsObject(v) && !(v is JSNull):
         let object = v as AnyObject
         jsRestrictedLock.lock()
+        jsHasRestrictedObjects = true
         if jsRestricted.count >= jsRestrictedPruneThreshold {
             jsRestricted = jsRestricted.filter { $0.value.object != nil }
             jsRestrictedPruneThreshold = max(64, jsRestricted.count * 2)

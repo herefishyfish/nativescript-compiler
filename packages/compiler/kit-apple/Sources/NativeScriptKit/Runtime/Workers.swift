@@ -180,6 +180,9 @@ public final class JSErrorEvent: JSDynamic, JSHostObject {
     public func jsInvoke(_ key: String, _ arguments: [Any?]) throws -> Any?? { nil }
 }
 
+/// Set monotonically to `true` before the first worker thread starts so single-threaded main-actor caches can skip locking.
+nonisolated(unsafe) var jsWorkersStarted = false
+
 /// Thread-safe registry of compiled worker scripts and currently running workers.
 private nonisolated final class JSWorkerRegistry: @unchecked Sendable {
     let lock = NSLock()
@@ -345,6 +348,7 @@ public final class JSWorker: JSDynamic, JSHostObject, @unchecked Sendable {
             selfRef.runLoop(entry: entry, previous: prev)
         }
         thread.name = "JSWorker \(script)"
+        jsWorkersStarted = true
         thread.start()
     }
 

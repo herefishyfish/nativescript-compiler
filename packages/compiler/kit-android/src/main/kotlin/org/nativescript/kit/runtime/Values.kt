@@ -843,6 +843,21 @@ fun jsGetSym(target: Any?, symbol: JSSymbol): Any? {
     return jsGet(target, symbol.key)
 }
 
+/** `symbol in target ? target[symbol] : fallback()`: single lookup for `Property`/`CssProperty` reads. */
+fun jsGetSymOr(target: Any?, symbol: JSSymbol, fallback: () -> Any?): Any? {
+    if (target is JSExpando && JSSymbolData.holds(target, symbol)) {
+        val own = target.jsExpando ?: return fallback()
+        if (own.plainOnly) {
+            val found = own.storage[symbol.key]
+            return if (found != null || own.storage.containsKey(symbol.key)) found else fallback()
+        }
+    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) {
+        val found = target.storage[symbol.key]
+        return if (found != null || target.storage.containsKey(symbol.key)) found else fallback()
+    }
+    return if (jsHasKey(target, symbol.key)) jsGet(target, symbol.key) else fallback()
+}
+
 /** `symbol in target`. */
 fun jsHasSym(target: Any?, symbol: JSSymbol): Boolean {
     if (target is JSExpando && JSSymbolData.holds(target, symbol)) {

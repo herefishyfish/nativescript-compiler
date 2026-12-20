@@ -14,6 +14,7 @@ import { isUntypedFunctionCoalesce, isUntypedFunctionElementRead, takesReceiver 
 import { observers } from '../semantics/observers.ts';
 import { isLibGlobal } from '../semantics/globals.ts';
 import { heldOf, isKit, isNamed, isUntyped, iterableSlotMatch, spelledType } from '../semantics/types.ts';
+import { symbolPresenceDefault } from '../semantics/spelled.ts';
 
 export const placementMethods = {
 	/** An untyped value into `JSNullish<into>`: its present value converted as an untyped value into `into` is (a TypeError where it isn't one). */
@@ -259,6 +260,8 @@ export const placementMethods = {
 			return `(if (${this.cond(e.condition)}) ${branch(this.coerce(e.whenTrue, target))} else ${branch(this.coerce(e.whenFalse, target))})`;
 		}
 		if (!this.library && ts.isConditionalExpression(bare) && isUntyped(spelledType(target)) && !this.states.nullishHeld(bare)) {
+			const symDefault = symbolPresenceDefault(this.checker, bare, (k) => this.propertyKey(k));
+			if (symDefault) return `${RT.jsGetSymOr}(${this.coerce(symDefault.target, 'Any?')}, ${symDefault.sym}) { ${this.coerce(symDefault.fallback, 'Any?')} }`;
 			return `(if (${this.cond(bare.condition)}) ${branch(this.coerce(bare.whenTrue, target))} else ${branch(this.coerce(bare.whenFalse, target))})`;
 		}
 		// A choice stored as an optional element, or one with a branch asserting `x!` where the slot takes undefined: each

@@ -410,7 +410,7 @@ export const operatorsMethods = {
 				return `({ () ${throws ? 'throws ' : ''}-> ${this.typeOf(e)} in ${this.tryPrefix(e.left)}${this.exprStatement(e.left)}; return ${this.tryPrefix(e.right)}${r()} }())`;
 			}
 			case K.InKeyword:
-				return `${RT.jsHasKey}(${this.coerce(e.right, 'Any?')}, ${this.propertyKey(e.left)})`;
+				return this.symKeyed('has', this.coerce(e.right, 'Any?'), e.left);
 		}
 		throw this.error(e, `operator ${ts.tokenToString(op)}`);
 	},

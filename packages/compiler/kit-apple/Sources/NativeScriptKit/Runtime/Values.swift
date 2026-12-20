@@ -465,6 +465,12 @@ private let jsRecentShapes: UnsafeMutablePointer<JSRecentShape> = {
 private func jsKnownShape(_ id: ObjectIdentifier) -> JSClassShape? {
     let bits = UInt(bitPattern: id)
     let slot = jsRecentShapes + Int((bits >> 4 ^ bits >> 9) & 31)
+    if !jsWorkersStarted {
+        if slot.pointee.id == id { return slot.pointee.shape }
+        guard let known = jsShapes[id] else { return nil }
+        slot.pointee = JSRecentShape(id: id, shape: known)
+        return known
+    }
     jsShapeLock.lock()
     defer { jsShapeLock.unlock() }
     if slot.pointee.id == id { return slot.pointee.shape }
@@ -498,6 +504,18 @@ private func jsMakeShape(_ object: AnyObject, _ cls: AnyClass) -> JSClassShape {
     jsShapes[id] = shape
     jsShapeLock.unlock()
     return shape
+}
+
+/// Extracts the `AnyObject` reference when `value` directly holds a non-null Swift class instance,
+/// bypassing `jsFlat`, `swift_getDynamicType`, and `Any` existential copies on the hot path.
+@inline(__always)
+func jsFastSwiftObject(_ value: Any) -> AnyObject? {
+    withUnsafePointer(to: value) { ptr in
+        ptr.withMemoryRebound(to: JSAnyBox.self, capacity: 1) { box in
+            guard box.pointee.metadata.pointee > 0x7FF, box.pointee.w0 != 0 else { return nil }
+            return Unmanaged<AnyObject>.fromOpaque(UnsafeRawPointer(bitPattern: box.pointee.w0)!).takeUnretainedValue()
+        }
+    }
 }
 
 /// The shape of a value's class where the value is an instance of a Swift class (an NSObject subclass included).
@@ -718,14 +736,32 @@ public final class JSObject: JSDynamic, JSSymbolKeyed, JSAccessorKeyed, JSReacti
     private var symIndex: [Int32: Int]? = nil
     /// Properties that are accessors or not plain writable, enumerable, configurable data.
     private var slots: [JSPropertyKey: JSPropertySlot] = [:]
-    public private(set) var extensible = true
+    public private(set) var extensible = true {
+        didSet { if !extensible { plainOnly = false } }
+    }
     public var jsTracker: JSTracker? {
-        didSet { if isClassPrototype && (oldValue == nil) != (jsTracker == nil) { JSPrototypes.prototypeKeysChanged() } }
+        didSet {
+            if jsTracker != nil { plainOnly = false }
+            if isClassPrototype && (oldValue == nil) != (jsTracker == nil) { JSPrototypes.prototypeKeysChanged() }
+        }
     }
     /// The object `Object.create(proto)` made it from: a key it doesn't have is read there.
-    public var jsPrototype: Any?
+    public var jsPrototype: Any? {
+        didSet { if jsPrototype != nil { plainOnly = false } }
+    }
     /// A class's prototype (`JSPrototypes.of`), whose keys decide what `JSPrototypes.holder` finds.
-    var isClassPrototype = false
+    var isClassPrototype = false {
+        didSet { if isClassPrototype { plainOnly = false } }
+    }
+    /// Set once this plain object is placed in an `Object.setPrototypeOf` chain: symbol writes mark `JSSymbol.onPrototype`.
+    var heldAsPrototype = false {
+        didSet { if heldAsPrototype { plainOnly = false } }
+    }
+    /// True while this object has no property slots, is extensible, has no prototype/tracker, and is not a prototype itself.
+    var plainOnly = true
+    /// True when this object stores at least one non-symbol own property.
+    @inline(__always)
+    var hasNamedOwn: Bool { !storage.isEmpty }
     /// The realm's global object (`globalThis`), whose misses resolve native Objective-C classes by name.
     var isGlobal = false
 
@@ -763,6 +799,113 @@ public final class JSObject: JSDynamic, JSSymbolKeyed, JSAccessorKeyed, JSReacti
 
     /// Symbol IDs currently stored as own properties on this object (used by `JSPrototypes` on class prototypes).
     var ownSymbolIds: ContiguousArray<Int32> { symIds }
+
+    /// Direct symbol-ID operations for `plainOnly` objects (no UTF-8 parsing, no slot/prototype/tracker checks).
+    @inline(__always)
+    func getSym(_ id: Int32) -> Any? {
+        if let pos = findSymbol(id) { return symValues[pos] }
+        return nil
+    }
+
+    @inline(__always)
+    func getSymOr(_ id: Int32, _ fallback: () throws -> Any?) throws -> Any? {
+        if let pos = findSymbol(id) { return symValues[pos] }
+        return try fallback()
+    }
+
+    @inline(__always)
+    func hasSym(_ id: Int32) -> Bool {
+        findSymbol(id) != nil
+    }
+
+    @inline(__always)
+    func putSym(_ id: Int32, _ value: Any?) {
+        if let pos = findSymbol(id) {
+            symValues[pos] = value
+            return
+        }
+        let pos = symIds.count
+        symIds.append(id)
+        symValues.append(value)
+        if var idx = symIndex {
+            idx[id] = pos
+            symIndex = idx
+        } else if pos >= 32 {
+            var idx: [Int32: Int] = Dictionary(minimumCapacity: pos + 8)
+            for j in 0...pos { idx[symIds[j]] = j }
+            symIndex = idx
+        }
+    }
+
+    @inline(__always)
+    func deleteSym(_ id: Int32) -> Bool {
+        guard let pos = findSymbol(id) else { return true }
+        symIds.remove(at: pos)
+        symValues.remove(at: pos)
+        if symIndex != nil {
+            if symIds.count <= 32 {
+                symIndex = nil
+            } else {
+                var rebuilt: [Int32: Int] = Dictionary(minimumCapacity: symIds.count)
+                for j in 0..<symIds.count { rebuilt[symIds[j]] = j }
+                symIndex = rebuilt
+            }
+        }
+        return true
+    }
+
+    /// Own non-symbol lookup for `JSReadSite`: skips `jsSymbolId` and uses the site's pre-hashed `JSPropertyKey`.
+    @inline(__always)
+    func ownNamedValue(_ key: String, _ k: JSPropertyKey, receiver: Any?) -> Any?? {
+        jsTracker?.track()
+        guard let value = storage[k] else { return nil }
+        if !slots.isEmpty, let slot = slots[k], slot.isAccessor {
+            do { return .some(try slot.get?(receiver) ?? nil) } catch { jsReportUncaught(jsCaught(error)); return .some(nil) }
+        }
+        return .some(value)
+    }
+
+    /// Updates an already-present own non-symbol property for `JSReadSite`.
+    @inline(__always)
+    func setIfPresentNamed(_ key: String, _ k: JSPropertyKey, _ value: Any?, receiver: Any?) throws -> Bool {
+        guard let idx = storage.index(forKey: k) else { return false }
+        if !slots.isEmpty, let slot = slots[k] {
+            if slot.isAccessor {
+                guard let setter = slot.set else { throw JSException(JSTypeError("Cannot set property \(key) of #<Object> which has only a getter")) }
+                try setter(receiver, value)
+                return true
+            }
+            if !slot.writable { throw JSException(JSTypeError("Cannot assign to read only property '\(key)' of object '#<Object>'")) }
+        }
+        if let tracker = jsTracker {
+            let old = storage.values[idx]
+            storage.values[idx] = value
+            if !jsSameValue(old, value) { tracker.trigger() }
+        } else {
+            storage.values[idx] = value
+        }
+        return true
+    }
+
+    /// Inserts a new own non-symbol property for `JSReadSite`.
+    @inline(__always)
+    func defineNewNamed(_ key: String, _ k: JSPropertyKey, _ value: Any?) {
+        define(key, k, value)
+        jsTracker?.trigger()
+    }
+
+    /// Setter along `self` and its `jsPrototype` chain (used when `self` is a custom prototype of a kit object).
+    func inheritedSetter(_ key: String) -> ((Any?, Any?) throws -> Void)? {
+        var cur: JSObject? = self
+        var depth = 0
+        while let p = cur, depth < 64 {
+            if let s = p.setter(key) { return s }
+            if p.has(key) { return nil }
+            cur = p.jsPrototype as? JSObject
+            depth += 1
+        }
+        return nil
+    }
 
     public subscript(key: String) -> Any? {
         get {
@@ -996,7 +1139,9 @@ public final class JSObject: JSDynamic, JSSymbolKeyed, JSAccessorKeyed, JSReacti
             define(key, k, nextVal)
         }
         slots[k] = slot.isPlain ? nil : slot
+        if !slot.isPlain { plainOnly = false }
         if isClassPrototype { JSPrototypes.prototypeKeysChanged(symbolId: sid >= 0 ? sid : nil) }
+        if heldAsPrototype && sid >= 0 { JSSymbol.of(id: sid)?.onPrototype = true }
         jsTracker?.trigger()
     }
 
@@ -1069,12 +1214,13 @@ public final class JSObject: JSDynamic, JSSymbolKeyed, JSAccessorKeyed, JSReacti
         if var idx = symIndex {
             idx[sid] = pos
             symIndex = idx
-        } else if pos >= 16 {
+        } else if pos >= 32 {
             var idx: [Int32: Int] = Dictionary(minimumCapacity: pos + 8)
             for j in 0...pos { idx[symIds[j]] = j }
             symIndex = idx
         }
         if isClassPrototype { JSPrototypes.prototypeKeysChanged(symbolId: sid) }
+        if heldAsPrototype { JSSymbol.of(id: sid)?.onPrototype = true }
     }
 
     private func define(_ key: String, _ value: Any?) {
@@ -1123,7 +1269,7 @@ public final class JSObject: JSDynamic, JSSymbolKeyed, JSAccessorKeyed, JSReacti
             symIds.remove(at: pos)
             symValues.remove(at: pos)
             if symIndex != nil {
-                if symIds.count <= 16 {
+                if symIds.count <= 32 {
                     symIndex = nil
                 } else {
                     var rebuilt: [Int32: Int] = Dictionary(minimumCapacity: symIds.count)
@@ -1231,6 +1377,27 @@ public func jsObjectCreate(_ proto: Any?, _ props: Any?) throws -> JSObject {
 }
 
 public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
+    if let raw = object, let instance = jsFastSwiftObject(raw) {
+        let shape = jsClassShape(instance)
+        if shape.script {
+            if shape.plainObject {
+                let plain = unsafeDowncast(instance, to: JSObject.self)
+                if let v = try plain.get(key) { return v }
+                if plain.isGlobal, let cls = NSClassFromString(key) { return cls }
+                if key == "constructor", !plain.has(key), !(plain.jsPrototype is JSNull) { return jsObjectBuiltin }
+                return nil
+            }
+            if shape.symbolFieldsPlain, jsIsSymbolKey(key) {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                return shape.symbolPlain ? jsExpandoSymbolGet(expando, key) : jsExpandoGet(expando, key)
+            }
+            let dyn = jsDynamic(instance, as: shape.dynamicType!)
+            if let v = dyn[jsKey: key] { return v }
+            if !shape.expando, let holder = JSPrototypes.holder(type(of: instance) as AnyClass, key) { return try holder.get(key, receiver: instance) }
+            if key == "constructor" { return dyn is JSFunctionObject ? jsFunctionConstructor : (dyn.jsClassName == nil ? jsObjectBuiltin : (type(of: instance) as Any)) }
+            return nil
+        }
+    }
     let object = jsFlat(object)
     let shape = object.flatMap { jsClassShape(of: $0) }
     if let value = object, let shape, shape.script {
@@ -1248,7 +1415,7 @@ public func jsGet(_ object: Any?, _ key: String) throws -> Any? {
         }
         let dyn = jsDynamic(instance, as: shape.dynamicType!)
         if let v = dyn[jsKey: key] { return v }
-        if let holder = JSPrototypes.holder(type(of: instance) as AnyClass, key) { return try holder.get(key, receiver: instance) }
+        if !shape.expando, let holder = JSPrototypes.holder(type(of: instance) as AnyClass, key) { return try holder.get(key, receiver: instance) }
         if key == "constructor" { return dyn is JSFunctionObject ? jsFunctionConstructor : (dyn.jsClassName == nil ? jsObjectBuiltin : (type(of: instance) as Any)) }
         return nil
     }
@@ -1468,6 +1635,55 @@ public func jsPostUpdate(_ object: Any?, _ key: String, _ step: Double) throws -
 /// `object[key] = value` on a dynamic value. Writing to undefined or null throws a TypeError;
 /// writes to other primitives are ignored.
 public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
+    if let raw = object, let instance = jsFastSwiftObject(raw) {
+        let shape = jsClassShape(instance)
+        if shape.script {
+            if shape.plainObject {
+                try unsafeDowncast(instance, to: JSObject.self).put(key, value)
+                return
+            }
+            if shape.function && (key == "name" || key == "length") {
+                throw JSException(JSTypeError("Cannot assign to read only property '\(key)' of function '\(jsToString(raw))'"))
+            }
+            if shape.expando {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                if let own = expando.jsExpando, (jsIsSymbolKey(key) || own.hasNamedOwn), try own.setIfPresent(key, value, receiver: expando) {
+                    return
+                }
+                if shape.symbolFieldsPlain && jsIsSymbolKey(key) {
+                    if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: expando) {
+                        if let protoObj = custom as? JSObject, let setter = protoObj.inheritedSetter(key) {
+                            try setter(expando, value)
+                            return
+                        }
+                    } else if let setter = JSPrototypes.setter(type(of: expando), key) {
+                        try setter(expando, value)
+                        return
+                    }
+                    if jsRestriction(expando) > 0 {
+                        throw JSException(JSTypeError("Cannot add property \(key), object is not extensible"))
+                    }
+                    if expando.jsExpando == nil { expando.jsExpando = JSObject() }
+                    expando.jsExpando!.defineNewOwn(key, value)
+                    return
+                }
+            }
+            let dynamic = jsDynamic(instance, as: shape.dynamicType!)
+            let level = jsRestriction(dynamic)
+            if level > 0 {
+                let exists = dynamic.jsKeys.contains(key)
+                if !exists { throw JSException(JSTypeError("Cannot add property \(key), object is not extensible")) }
+                if level == 3 { throw JSException(JSTypeError("Cannot assign to read only property '\(key)' of object '#<Object>'")) }
+            }
+            jsRefusedWrite = nil
+            dynamic[jsKey: key] = value
+            if let refused = jsRefusedWrite {
+                jsRefusedWrite = nil
+                throw refused
+            }
+            return
+        }
+    }
     let object = jsFlat(object)
     if let valueObj = object, let shape = jsClassShape(of: valueObj), shape.script {
         let instance = jsClassInstance(valueObj)
@@ -1484,7 +1700,12 @@ public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
                 return
             }
             if shape.symbolFieldsPlain && jsIsSymbolKey(key) {
-                if let setter = JSPrototypes.setter(type(of: expando), key) {
+                if JSPrototypes.hasCustomPrototypes, let custom = JSPrototypes.customPrototype(of: expando) {
+                    if let protoObj = custom as? JSObject, let setter = protoObj.inheritedSetter(key) {
+                        try setter(expando, value)
+                        return
+                    }
+                } else if let setter = JSPrototypes.setter(type(of: expando), key) {
                     try setter(expando, value)
                     return
                 }
@@ -1567,6 +1788,182 @@ public func jsSet(_ object: Any?, _ key: String, _ value: Any?) throws {
     default:
         break
     }
+}
+
+/// Symbol keys kept as plain data: a class that declares no field or method under the symbol and has no prototype
+/// holding it keeps the key, when present, in its objects' own storage, so reads, writes, `in` and `delete` go straight
+/// to that storage by `symbol.id` without string parsing or locks. Any other symbol or object takes the general path.
+enum JSSymbolData {
+    /// Set once a kit object is given another kit object as its prototype, whose own symbols it would inherit.
+    static var off = false
+
+    /// `Object.setPrototypeOf(object, proto)`: symbols the plain objects of `proto`'s chain hold, now or later, may be inherited.
+    static func prototypeSet(_ proto: Any?) {
+        var p = jsFlat(proto)
+        var depth = 0
+        while let obj = p as? JSObject, !obj.isClassPrototype, depth < 64 {
+            depth += 1
+            if !obj.heldAsPrototype {
+                obj.heldAsPrototype = true
+                for sid in obj.ownSymbolIds { JSSymbol.of(id: sid)?.onPrototype = true }
+            }
+            p = jsFlat(obj.jsPrototype)
+        }
+        if p is JSExpando { off = true }
+    }
+
+    @inline(__always)
+    static func holds(_ target: JSExpando, cls: ObjectIdentifier, shape: JSClassShape, symbol: JSSymbol) -> Bool {
+        if off || symbol.onPrototype || jsWorkersStarted || !ViewMixinHooks.nativeSetterHooks.isEmpty { return false }
+        if symbol.dataClass0 == cls || symbol.dataClass1 == cls || symbol.dataClass2 == cls || symbol.dataClass3 == cls {
+            return true
+        }
+        return holdsSlow(target, cls: cls, shape: shape, symbol: symbol)
+    }
+
+    @inline(never)
+    private static func holdsSlow(_ target: JSExpando, cls: ObjectIdentifier, shape: JSClassShape, symbol: JSSymbol) -> Bool {
+        if !shape.symbolPlain {
+            if (!shape.symbolFieldsPlain && target.jsHasSymbolKey(symbol.key)) || jsClassSymbolMethod(target, symbol.key) != nil {
+                return false
+            }
+        }
+        if JSPrototypes.hasSymbol(id: symbol.id) {
+            symbol.onPrototype = true
+            return false
+        }
+        switch symbol.dataNext & 3 {
+        case 0: symbol.dataClass0 = cls
+        case 1: symbol.dataClass1 = cls
+        case 2: symbol.dataClass2 = cls
+        default: symbol.dataClass3 = cls
+        }
+        symbol.dataNext &+= 1
+        return true
+    }
+}
+
+/// `target[symbol]`.
+@inline(__always)
+public func jsGetSym(_ target: Any?, _ symbol: JSSymbol) throws -> Any? {
+    if let raw = target, let instance = jsFastSwiftObject(raw) {
+        let cls: AnyClass = type(of: instance)
+        let shape = jsKnownShape(ObjectIdentifier(cls)) ?? jsMakeShape(instance, cls)
+        if shape.script {
+            if shape.expando {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                if JSSymbolData.holds(expando, cls: ObjectIdentifier(cls), shape: shape, symbol: symbol) {
+                    guard let own = expando.jsExpando else { return nil }
+                    if own.plainOnly { return own.getSym(symbol.id) }
+                }
+            } else if shape.plainObject {
+                let plain = unsafeDowncast(instance, to: JSObject.self)
+                if !symbol.onPrototype && plain.plainOnly { return plain.getSym(symbol.id) }
+            }
+        }
+    }
+    return try jsGet(target, symbol.key)
+}
+
+/// `symbol in target ? target[symbol] : fallback()`: single lookup for `Property`/`CssProperty` reads.
+@inline(__always)
+public func jsGetSymOr(_ target: Any?, _ symbol: JSSymbol, _ fallback: @autoclosure () throws -> Any?) throws -> Any? {
+    if let raw = target, let instance = jsFastSwiftObject(raw) {
+        let cls: AnyClass = type(of: instance)
+        let shape = jsKnownShape(ObjectIdentifier(cls)) ?? jsMakeShape(instance, cls)
+        if shape.script {
+            if shape.expando {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                if JSSymbolData.holds(expando, cls: ObjectIdentifier(cls), shape: shape, symbol: symbol) {
+                    guard let own = expando.jsExpando else { return try fallback() }
+                    if own.plainOnly { return try own.getSymOr(symbol.id, fallback) }
+                }
+            } else if shape.plainObject {
+                let plain = unsafeDowncast(instance, to: JSObject.self)
+                if !symbol.onPrototype && plain.plainOnly { return try plain.getSymOr(symbol.id, fallback) }
+            }
+        }
+    }
+    return jsHasKey(target, symbol.key) ? try jsGet(target, symbol.key) : try fallback()
+}
+
+/// `symbol in target`.
+@inline(__always)
+public func jsHasSym(_ target: Any?, _ symbol: JSSymbol) -> Bool {
+    if let raw = target, let instance = jsFastSwiftObject(raw) {
+        let cls: AnyClass = type(of: instance)
+        let shape = jsKnownShape(ObjectIdentifier(cls)) ?? jsMakeShape(instance, cls)
+        if shape.script {
+            if shape.expando {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                if JSSymbolData.holds(expando, cls: ObjectIdentifier(cls), shape: shape, symbol: symbol) {
+                    guard let own = expando.jsExpando else { return false }
+                    if own.plainOnly { return own.hasSym(symbol.id) }
+                }
+            } else if shape.plainObject {
+                let plain = unsafeDowncast(instance, to: JSObject.self)
+                if !symbol.onPrototype && plain.plainOnly { return plain.hasSym(symbol.id) }
+            }
+        }
+    }
+    return jsHasKey(target, symbol.key)
+}
+
+/// `target[symbol] = value`.
+@inline(__always)
+public func jsSetSym(_ target: Any?, _ symbol: JSSymbol, _ value: Any?) throws {
+    if let raw = target, let instance = jsFastSwiftObject(raw) {
+        let cls: AnyClass = type(of: instance)
+        let shape = jsKnownShape(ObjectIdentifier(cls)) ?? jsMakeShape(instance, cls)
+        if shape.script {
+            if shape.expando {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                if JSSymbolData.holds(expando, cls: ObjectIdentifier(cls), shape: shape, symbol: symbol) && jsRestriction(expando) == 0 {
+                    let own: JSObject
+                    if let existing = expando.jsExpando {
+                        own = existing
+                    } else {
+                        own = JSObject()
+                        expando.jsExpando = own
+                    }
+                    if own.plainOnly {
+                        own.putSym(symbol.id, value)
+                        return
+                    }
+                }
+            } else if shape.plainObject {
+                let plain = unsafeDowncast(instance, to: JSObject.self)
+                if !symbol.onPrototype && plain.plainOnly {
+                    plain.putSym(symbol.id, value)
+                    return
+                }
+            }
+        }
+    }
+    try jsSet(target, symbol.key, value)
+}
+
+/// `delete target[symbol]`.
+@discardableResult
+@inline(__always)
+public func jsDeleteSym(_ target: Any?, _ symbol: JSSymbol) throws -> Bool {
+    if let raw = target, let instance = jsFastSwiftObject(raw) {
+        let cls: AnyClass = type(of: instance)
+        let shape = jsKnownShape(ObjectIdentifier(cls)) ?? jsMakeShape(instance, cls)
+        if shape.script {
+            if shape.expando {
+                let expando = jsExpando(instance, as: shape.expandoType!)
+                if JSSymbolData.holds(expando, cls: ObjectIdentifier(cls), shape: shape, symbol: symbol) && jsRestriction(expando) == 0 {
+                    guard let own = expando.jsExpando else { return true }
+                    if own.plainOnly { return own.deleteSym(symbol.id) }
+                }
+            } else if shape.plainObject {
+                let plain = unsafeDowncast(instance, to: JSObject.self)
+                if !symbol.onPrototype && plain.plainOnly { return plain.deleteSym(symbol.id) }
+            }
+        }
+    }
+    return try jsDelete(target, symbol.key)
 }
 
 /// Calls a function stored in a dynamic value. Anything else throws a TypeError.

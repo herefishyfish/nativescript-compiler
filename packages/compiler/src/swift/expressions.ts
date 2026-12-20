@@ -11,7 +11,7 @@ import { notedField } from '../semantics/shapes.ts';
 import { inScopeTypeParamCast, isUnawaitedValueUse, isWriteTarget } from '../semantics/ast.ts';
 import { assertsNullable, convertedRead } from '../semantics/states/predicates.ts';
 import { isStatic } from '../semantics/throws.ts';
-import { optionalContext } from '../semantics/spelled.ts';
+import { optionalContext, symbolPresenceDefault } from '../semantics/spelled.ts';
 import { isKit, isNamed, isUntyped, spelledType } from '../semantics/types.ts';
 import { atLossSite, HELD_LOSS } from '../semantics/losses.ts';
 
@@ -407,6 +407,8 @@ export const expressionsMethods = {
 		}
 		if (ts.isConditionalExpression(e)) {
 			let t = this.typeOf(e);
+			const symDefault = isUntyped(spelledType(t)) && this.throwsInfo.expr(e) ? symbolPresenceDefault(this.checker, e, (k) => this.propertyKey(k)) : null;
+			if (symDefault) return `${RT.jsGetSymOr}(${this.coerce(symDefault.target, 'Any?')}, ${symDefault.sym}, ${this.coerce(symDefault.fallback, 'Any?')})`;
 			// Lenient code choosing an object or null: an optional, as the variable holding it is.
 			if (this.lenient && [e.whenTrue, e.whenFalse].some(isNullish) && !['String', 'Double', 'Bool'].includes(t) && !isFunctionType(t) && !isUntyped(spelledType(t)) && !t.endsWith('!') && !this.native.isStructType(t)) t = optionalType(t);
 			// A choice of objects returned or stored where Swift holds it optional: each branch as it is held.
@@ -449,7 +451,7 @@ export const expressionsMethods = {
 			if (ts.isElementAccessExpression(target) && isKit(spelledType(this.typeOf(target.expression)), 'JSRecord')) return `${this.expr(target.expression)}.delete(${this.str(target.argumentExpression)})`;
 			if (ts.isPropertyAccessExpression(target) && isKit(spelledType(this.typeOf(target.expression)), 'JSRecord')) return `${this.expr(target.expression)}.delete(${swiftString(target.name.text)})`;
 			if (ts.isPropertyAccessExpression(target) && (this.isAny(target.expression) || (!this.quietDelete(e) && isNamed(spelledType(this.typeOf(target.expression)), 'JSObject')))) return `${RT.jsDelete}(${this.expr(target.expression)}, ${swiftString(target.name.text)})`;
-			if (ts.isElementAccessExpression(target) && (this.isAny(target.expression) || (!this.quietDelete(e) && isNamed(spelledType(this.typeOf(target.expression)), 'JSObject')))) return `${RT.jsDelete}(${this.expr(target.expression)}, ${this.propertyKey(target.argumentExpression)})`;
+			if (ts.isElementAccessExpression(target) && (this.isAny(target.expression) || (!this.quietDelete(e) && isNamed(spelledType(this.typeOf(target.expression)), 'JSObject')))) return this.symKeyed('delete', this.expr(target.expression), target.argumentExpression);
 			// A field of a program class that Swift holds as optional: nil is no key of the object (jsKeys, `in`), as a deleted property is none.
 			if (ts.isPropertyAccessExpression(target) && !(isSelf(target.expression, this.subst) && this.props.has(target.name.text))) {
 				const decl = this.checker.getSymbolAtLocation(target.name)?.valueDeclaration;
@@ -468,7 +470,7 @@ export const expressionsMethods = {
 				if (this.protocols.has(recvType)) return `{ let __o = ${this.expr(del.receiver)}; if let __d = __o as? JSDeletable { return __d.jsDeleteOwn(${swiftString(del.prop)}) }; ${del.readonly ? '' : `__o.${ident(del.prop)} = nil; `}return true }()`;
 			}
 			// Library mode: what script added to an instance of a compiled class, or to an object used as a map.
-			if (this.quietDelete(e) && ts.isElementAccessExpression(target)) return `((try? ${RT.jsDelete}(${this.expr(target.expression)}, ${this.propertyKey(target.argumentExpression)})) ?? false)`;
+			if (this.quietDelete(e) && ts.isElementAccessExpression(target)) return `((try? ${this.symKeyed('delete', this.expr(target.expression), target.argumentExpression)}) ?? false)`;
 			if (this.quietDelete(e) && ts.isPropertyAccessExpression(target)) return `((try? ${RT.jsDelete}(${this.expr(target.expression)}, ${swiftString(target.name.text)})) ?? false)`;
 			throw this.error(e, 'delete of this member', 'delete-member');
 		}

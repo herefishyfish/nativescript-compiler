@@ -66,3 +66,28 @@ test('Classes with declared symbol fields emit O(1) symbol presence checks witho
 	assert.match(kotlin, /override fun jsHasDeclaredSymbol\(key: String\): Boolean/, `expected O(1) Kotlin jsHasDeclaredSymbol:\n${kotlin}`);
 	assert.doesNotMatch(kotlin, /override fun jsHasDeclaredSymbol\(key: String\): Boolean =[^}\n]*jsSymbolKeys/, `Kotlin jsHasDeclaredSymbol must not allocate jsSymbolKeys:\n${kotlin}`);
 });
+
+test('Symbol-keyed Property/CssProperty reads, writes, presence-default ternaries, and deletes emit specialized sym ops on both backends', () => {
+	const { swift, kotlin } = compileBoth(`
+		export function propOps(target: any, key: symbol, fallback: unknown, value: unknown): unknown {
+			const old = key in target ? target[key] : fallback;
+			target[key] = value;
+			const has = key in target;
+			const got = target[key];
+			delete target[key];
+			return has ? got : old;
+		}
+	`);
+
+	assert.match(swift, /\bjsGetSymOr\(/, `expected Swift jsGetSymOr:\n${swift}`);
+	assert.match(swift, /\bjsSetSym\(/, `expected Swift jsSetSym:\n${swift}`);
+	assert.match(swift, /\bjsHasSym\(/, `expected Swift jsHasSym:\n${swift}`);
+	assert.match(swift, /\bjsGetSym\(/, `expected Swift jsGetSym:\n${swift}`);
+	assert.match(swift, /\bjsDeleteSym\(/, `expected Swift jsDeleteSym:\n${swift}`);
+
+	assert.match(kotlin, /\bjsGetSymOr\(/, `expected Kotlin jsGetSymOr:\n${kotlin}`);
+	assert.match(kotlin, /\bjsSetSym\(/, `expected Kotlin jsSetSym:\n${kotlin}`);
+	assert.match(kotlin, /\bjsHasSym\(/, `expected Kotlin jsHasSym:\n${kotlin}`);
+	assert.match(kotlin, /\bjsGetSym\(/, `expected Kotlin jsGetSym:\n${kotlin}`);
+	assert.match(kotlin, /\bjsDeleteSym\(/, `expected Kotlin jsDeleteSym:\n${kotlin}`);
+});
