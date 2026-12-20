@@ -269,7 +269,7 @@ export const classFieldsMethods = {
 		// Library mode: a field under a name core registers a property as (`col`, registered on View, declared on ViewBase), or one
 		// `Object.defineProperty(X.prototype, …)` defines, is the accessor on the prototype chain. Undefined until set: only a
 		// string, number or boolean reads as its zero.
-		if (this.library && (this.properties?.isRegistered(cls, n) || this.properties?.isRegisteredAnywhere(n) || this.facts.prototypeKeys().accessors.has(n))) {
+		if (this.library && (this.properties?.isRegisteredInHierarchy(cls, n) || this.facts.hasPrototypeAccessor(cls, n))) {
 			const kt = isUntyped(spelledType(t)) || isNullable(t) || (this.zero(t) && !/^JS(Array|Map|Set|Record)</.test(t)) ? t : optionalType(t);
 			if (sym && kt !== t) this.nullableDecls.add(sym);
 			fields.push({ name: n, type: kt, expando: true });

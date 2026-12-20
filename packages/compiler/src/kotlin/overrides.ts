@@ -621,8 +621,8 @@ export const overridesMethods = {
 		if (decl && ts.isClassDeclaration(decl.parent) && decl.parent.name && tokenClassBase(this.checker.getTypeAtLocation(decl.parent.name), this.checker, this.pluginFiles)) return true;
 		// A property script adds to a function it declares (`fn.tag = …`), which TypeScript declares by that assignment.
 		if (decl && (ts.isPropertyAccessExpression(decl) || ts.isBinaryExpression(decl)) && this.checker.getTypeAtLocation(e.expression).getCallSignatures().length) return true;
-		// A field an interface of the program adds to a native class (`interface ExpandedAnimator extends android.animation.Animator { entry }`).
-		if (decl && ts.isPropertySignature(decl) && ts.isInterfaceDeclaration(decl.parent) && !decl.getSourceFile().isDeclarationFile) {
+		// A field an interface adds to a native class (`interface ExpandedAnimator extends android.animation.Animator { entry }`, `NativeScriptAndroidView`).
+		if (decl && ts.isPropertySignature(decl) && ts.isInterfaceDeclaration(decl.parent) && !isLibDeclaration(decl) && !this.native?.isNativeDeclaration(decl)) {
 			return (decl.parent.heritageClauses ?? []).some((h) => h.types.some((x) => !!this.native?.type(this.checker.getTypeAtLocation(x))));
 		}
 		if (!decl || !ts.isPropertySignature(decl) || !(ts.isTypeLiteralNode(decl.parent) || ts.isInterfaceDeclaration(decl.parent))) return false;

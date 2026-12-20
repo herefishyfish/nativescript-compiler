@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { ACC_ANNOTATION, ACC_INTERFACE, type JavaClass } from './classfiles.ts';
 import type { AndroidNativeAPI } from './api.ts';
 import { KOTLIN_BOXES, KOTLIN_COLLECTIONS, KOTLIN_READONLY_COLLECTIONS, hasStatic, matchingAngle, splitArgs, topLevelTypes } from './bridging.ts';
-import { hasModifier } from '../../semantics/ast.ts';
+import { hasModifier, isLibDeclaration } from '../../semantics/ast.ts';
 import { isCoreDeclaration } from '../../program/core-facts.ts';
 import { isUntyped, spelledType } from '../../semantics/types.ts';
 
@@ -280,7 +280,19 @@ export const nativeTypesMethods = {
 			return cls ? this.classRef(cls, undefined, '*', undefined, true) : this.kotlinTypeName(common);
 		}
 		const sym = t.aliasSymbol ?? t.getSymbol();
-		if (!sym || !this.isNativeSymbol(sym)) return null;
+		if (!sym) return null;
+		if (!this.isNativeSymbol(sym)) {
+			// A non-native interface extending a native Java class (e.g. `NativeScriptAndroidView extends android.view.View`):
+			// type as that Java class so native methods compile directly while added fields still route through expando access.
+			if (sym.flags & ts.SymbolFlags.Interface && !(sym.flags & ts.SymbolFlags.Class)) {
+				const bases = this.classesOf(t);
+				if (bases?.length) {
+					const cls = this.classpath.get(bases[0]!);
+					return cls ? this.classRef(cls, undefined, '*', undefined, true) : this.kotlinTypeName(bases[0]!);
+				}
+			}
+			return null;
+		}
 		if (this.isJavaArray(t)) return `JSArray<${this.t.type(this.t.checker.getTypeArguments(t as ts.TypeReference)[0])}>`;
 		const c = this.classOf(sym);
 		if (!c) return null;
@@ -386,8 +398,8 @@ export const nativeTypesMethods = {
 			const native = this.nativeHeritage(decl);
 			if (native) return [native.base.name, ...native.interfaces.map((i) => i.name)];
 		}
-		// An interface of the program's adding fields to Java classes (`interface OwnerSeekBar extends android.widget.SeekBar`): those classes.
-		const own = sym.declarations?.find((d): d is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(d) && !d.getSourceFile().isDeclarationFile);
+		// An interface adding fields to Java classes (`interface OwnerSeekBar extends android.widget.SeekBar`, `NativeScriptAndroidView extends android.view.View`): those classes.
+		const own = sym.declarations?.find((d): d is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(d) && !isLibDeclaration(d) && !this.isNativeDeclaration(d));
 		if (own && sym.flags & ts.SymbolFlags.Interface && !(sym.flags & ts.SymbolFlags.Class)) {
 			const bases = (own.heritageClauses ?? []).flatMap((h) => h.types.map((x) => this.classesOf(c.getTypeAtLocation(x), seen) ?? []).flat());
 			if (bases.length) return bases;
