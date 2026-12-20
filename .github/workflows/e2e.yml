@@ -200,6 +200,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         template: ${{ fromJSON(needs.plan.outputs.templates) }}
     steps:
