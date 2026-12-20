@@ -598,6 +598,8 @@ export interface SwiftTranslatorView extends TranslatorView {
 	sourceBase(cls: ts.ClassLikeDeclaration): ts.ClassLikeDeclaration | undefined;
 	/** A component's or service's members, constructor and fields: the lines inside its class but its `render()`. */
 	componentMembers(cls: ts.ClassDeclaration, props: string[], plainFields?: boolean): string[];
+	/** A component's or service's conformance to the app interfaces it implements, as a Swift extension. */
+	componentConformance(cls: ts.ClassDeclaration, name: string): string;
 }
 
 /** What a Kotlin hook is given of the Kotlin translator. */
@@ -612,6 +614,8 @@ export interface KotlinTranslatorView extends TranslatorView {
 	heldUntilModuleRuns(m: ts.PropertyDeclaration): boolean;
 	/** A component's or service's members: its constructor's parameters, the lines inside its class but its `render()`, and its companion object's. */
 	componentMembers(cls: ts.ClassDeclaration, props: string[], plainFields?: boolean): { params: string[]; lines: string[]; statics: string[] };
+	/** A component's or service's conformance to the app interfaces it implements: supertypes, overridden member names, and JSDynamic/witness lines. */
+	componentConformance(cls: ts.ClassDeclaration): { supertypes: string[]; overrides: Set<string>; lines: string[] };
 }
 
 // ---- Program, modules and runtime ----

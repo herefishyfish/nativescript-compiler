@@ -705,9 +705,11 @@ export const overridesMethods = {
 			// of the app's package hides the kit's of its name, imported with `org.nativescript.kit.*`, from every file of the app.
 			const typeLike = (d: ts.Node) => ts.isClassDeclaration(d) || (!this.library && (ts.isModuleDeclaration(d) || ts.isEnumDeclaration(d) || ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d)));
 			const kitClash = (list.some((x) => typeLike(x.decl)) && !!this.core?.has(name) && !this.core.nested?.(name)) || (coreFunctions.has(name) && list.some((x) => ts.isFunctionDeclaration(x.decl) || ts.isVariableDeclaration(x.decl)));
-			// A type the hand-written kit declares for itself, or an app's type named as one Kotlin has already (`Pair`): the
-			// generated one takes its module's name.
-			const internalClash = !!this.library?.internalTypes?.has(name) || (list.some((x) => typeLike(x.decl) || ts.isInterfaceDeclaration(x.decl)) && this.kotlinTypeClash(name));
+			// A type the hand-written kit declares for itself, or an app's type named as one Kotlin has already (`Pair`), or a
+			// top-level value/type shadowing a Java root package on the Android classpath (`pl` from date-fns vs `pl.droidsonroids.gif`):
+			// the generated declaration takes its module's name.
+			const javaPkgClash = !this.library && !!this.native?.packageRoots?.().has(name);
+			const internalClash = !!this.library?.internalTypes?.has(name) || (list.some((x) => typeLike(x.decl) || ts.isInterfaceDeclaration(x.decl)) && this.kotlinTypeClash(name)) || javaPkgClash;
 			if (list.length < 2 && !kitClash && !internalClash) continue;
 			// The app's declaration keeps its name (the first app module's, of several); the others take their module's.
 			const keep = kitClash || internalClash ? undefined : keptDeclaration(list, this.pluginFiles, !!this.library);

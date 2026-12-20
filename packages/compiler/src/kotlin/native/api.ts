@@ -61,6 +61,10 @@ export class AndroidNativeAPI implements KotlinNative {
 		return this.classpath.distance(sub.replace(/\./g, '/'), sup.replace(/\./g, '/')) !== null;
 	}
 
+	packageRoots(): Set<string> {
+		return this.classpath.packageRoots();
+	}
+
 	/**
 	 * Whether a typings declaration's Java binding holds null: a field's value, a method's result, a parameter's argument.
 	 * Java's reference types are platform types, null unless annotated `@NonNull`; its primitives never are.

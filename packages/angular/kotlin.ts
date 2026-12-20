@@ -293,7 +293,12 @@ export const kotlinHooks: TranslatorHooks<Translator> = {
     specifier === '@angular/compiler' ? 'JSPromise.reject<Any?>(JSError("Dynamic import(\'@angular/compiler\') is not available in AOT release builds"))' : undefined,
   serviceClass(t, cls, name) {
     const { params, lines, statics } = t.componentMembers(cls, [], true);
-    return [`class ${name}(${params.join(', ')}) {`, ...lines, '', '    companion object {', `        val shared: ${name} get() = AppInjector.service(${name}::class.java) { ${name}() }`, ...statics, '    }', '}'].join('\n');
+    const conformance = t.componentConformance(cls);
+    const declared = (l: string) => /^ {4}(?:@\S+ )*(?:lateinit )?(?:val|var|fun) `?(\w+)/.exec(l)?.[1];
+    const members = lines.map((l) => (conformance.overrides.has(declared(l) ?? '') ? l.replace(/^ {4}((?:@\S+ )*)/, '    $1override ') : l));
+    const ctorFields = params.map((x) => (conformance.overrides.has(/^(?:@\S+ )*(?:val|var) `?(\w+)/.exec(x)?.[1] ?? '') ? `override ${x}` : x));
+    const supertypes = conformance.supertypes.length ? ` : ${conformance.supertypes.join(', ')}` : '';
+    return [`class ${name}(${ctorFields.join(', ')})${supertypes} {`, ...members, ...conformance.lines, '', '    companion object {', `        val shared: ${name} get() = AppInjector.service(${name}::class.java) { ${name}() }`, ...statics, '    }', '}'].join('\n');
   },
   classExtras(t, cls, name) {
     const ident = core.kotlin.ident;

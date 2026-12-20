@@ -371,7 +371,8 @@ export const swiftHooks: TranslatorHooks<Translator> = {
           `    static var jsSharedInstance: Any? { shared }`,
           `    static func jsConstruct() throws -> Any? { ${name}() }`,
         ];
-    return [`final class ${name}: JSInjectableType {`, core.swift.NONISOLATED_DEINIT, ...shared, '', ...members, '}'].join('\n');
+    const conformance = t.componentConformance(cls, name);
+    return [`final class ${name}: JSInjectableType {`, core.swift.NONISOLATED_DEINIT, ...shared, '', ...members, '}', ...(conformance ? ['', conformance] : [])].join('\n');
   },
   dynamicImport: (specifier) =>
     specifier === '@angular/compiler' ? 'JSPromise<Any?>.reject(JSError("Dynamic import(\'@angular/compiler\') is not available in AOT release builds"))' : undefined,

@@ -58,6 +58,8 @@ export interface KotlinNative {
 	hasMethod?(className: string, method: string): boolean;
 	/** Whether Java class `sub` extends or implements `sup`. */
 	isSubtype?(sub: string, sup: string): boolean;
+	/** Top-level Java package roots on the classpath (`android`, `com`, `pl`, …) that top-level Kotlin decls must not shadow. */
+	packageRoots?(): Set<string>;
 	toNumber(e: ts.Expression, t: string): string | null;
 	/** A value where a Java parameter of descriptor `desc` takes it. */
 	toJava(e: ts.Expression, desc: string, nullableParam?: boolean, nonNullParam?: boolean, signature?: string, typeVar?: (name: string) => string): string;

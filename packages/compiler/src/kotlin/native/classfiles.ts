@@ -410,6 +410,35 @@ export class ClassPath {
 	private stdlib: Zip[] | null = null;
 	private pinned: Map<string, string>;
 	private gradleCache: string;
+	private cachedPackageRoots: Set<string> | null = null;
+
+	/** Top-level Java package roots present on this classpath (e.g. `android`, `com`, `org`, `pl`), so Kotlin top-level vars never shadow them. */
+	packageRoots(): Set<string> {
+		if (this.cachedPackageRoots) return this.cachedPackageRoots;
+		const roots = new Set(['android', 'androidx', 'java', 'javax', 'dalvik', 'kotlin', 'kotlinx', 'com', 'org', 'net', 'io']);
+		for (const key of this.pinned.keys()) {
+			const first = key.split(':')[0]?.split('.')[0];
+			if (first) roots.add(first);
+		}
+		for (const item of this.archiveEntries) {
+			if (item.zips === null) {
+				try {
+					item.zips = existsSync(item.path) ? openArchive(item.path) : [];
+				} catch {
+					item.zips = [];
+				}
+			}
+			for (const z of item.zips) {
+				for (const name of z.entries.keys()) {
+					if (!name.endsWith('.class') || name.startsWith('META-INF/')) continue;
+					const slash = name.indexOf('/');
+					if (slash > 0) roots.add(name.slice(0, slash));
+				}
+			}
+		}
+		this.cachedPackageRoots = roots;
+		return roots;
+	}
 
 	constructor(archives: string[], pinned: Map<string, string> = new Map(), gradleCache = defaultGradleCache()) {
 		this.pinned = pinned;

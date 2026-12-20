@@ -140,9 +140,31 @@ export function nullishSlots(checker: ts.TypeChecker, files: readonly ts.SourceF
 		const name = (recv.aliasSymbol ?? recv.getSymbol())?.name;
 		return !!name && !!signalKind(name);
 	};
-	const escapes = (d: ts.Declaration) => {
+	const nonObservingArg = (r: ts.Node, seen: Set<ts.Declaration>): boolean => {
+		let x: ts.Node = r;
+		while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
+		if (!ts.isCallExpression(x.parent)) return false;
+		const k = x.parent.arguments.indexOf(x as ts.Expression);
+		if (k < 0) return false;
+		const decl = checker.getResolvedSignature(x.parent)?.getDeclaration();
+		if (!decl || ts.isJSDocSignature(decl) || !own(decl) || !('body' in decl) || !decl.body) return false;
+		if (ts.isFunctionDeclaration(decl)) {
+			if (!decl.name || (checker.getSymbolAtLocation(decl.name)?.declarations?.length ?? 0) > 1) return false;
+		} else if (ts.isMethodDeclaration(decl) && ts.isClassLike(decl.parent)) {
+			if ((checker.getSymbolAtLocation(decl.name)?.declarations?.length ?? 0) > 1) return false;
+			if (extended.has(checker.getTypeAtLocation(decl.parent).getSymbol()!)) return false;
+		} else {
+			return false;
+		}
+		const p = decl.parameters[k];
+		if (!p || !ts.isIdentifier(p.name) || p.dotDotDotToken || p.initializer) return false;
+		if (seen.has(p)) return true;
+		seen.add(p);
+		return !observes(p) && !escapes(p, seen);
+	};
+	const escapes = (d: ts.Declaration, seen = new Set<ts.Declaration>()): boolean => {
 		const sym = (d as ts.NamedDeclaration).name && checker.getSymbolAtLocation((d as ts.NamedDeclaration).name!);
-		return !sym || (refs.get(sym) ?? []).some((r) => both(checker.getTypeAtLocation(r)) && !tested(r) && !signalSet(r));
+		return !sym || (refs.get(sym) ?? []).some((r) => both(checker.getTypeAtLocation(r)) && !tested(r) && !signalSet(r) && !nonObservingArg(r, seen));
 	};
 	/**
 	 * A slot typed `T | null` whose value form holds undefined too (a missing value reaches it) and tells them apart

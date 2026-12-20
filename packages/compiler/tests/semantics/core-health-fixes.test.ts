@@ -11,6 +11,11 @@ import { PluginSources } from '../../src/plugins/source.ts';
 import { androidManifest } from '../../src/targets/android/resources.ts';
 import { undeclaredReadOf } from '../../src/semantics/lang.ts';
 import { preflight } from '../../src/driver/preflight.ts';
+import { nullishSlots } from '../../src/semantics/nullish.ts';
+import { Translator as SwiftTranslator } from '../../src/swift/translator.ts';
+import { Translator as KotlinTranslator } from '../../src/kotlin/translator.ts';
+import { ClassPath } from '../../src/kotlin/native/classfiles.ts';
+import { AndroidNativeAPI } from '../../src/kotlin/native/api.ts';
 
 const modulesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules');
 const skip = !existsSync(join(modulesDir, '@nativescript/types-ios')) ? 'needs the suite modules (npm ci --prefix tests)' : false;
@@ -133,6 +138,106 @@ export function describe(c: ServiceCtor): string {
 		const program = ts.createProgram([f], { strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
 		const findings = preflight(program.getTypeChecker(), [program.getSourceFile(f)!]);
 		assert.deepEqual(findings, []);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('nullishSlots allows interface method forwarding T | null | undefined to a non-observing callee', () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), 'ns-nullish-fwd-')));
+	try {
+		const f = join(root, 'index.ts');
+		write(
+			f,
+			`interface PipeTransform {
+	transform(value: any, ...args: any[]): any;
+}
+export function checkProduct(p: { title?: string } | null | undefined): boolean {
+	if (!p) return false;
+	return !!p.title;
+}
+export function observesNull(p: { title?: string } | null | undefined): boolean {
+	return p === null;
+}
+export function hasDefault(p: { title?: string } | null | undefined = { title: 'x' }): boolean {
+	return !!p;
+}
+export class GoodPipe implements PipeTransform {
+	transform(p: { title?: string } | null | undefined): boolean {
+		return checkProduct(p);
+	}
+}
+export class ObservingPipe implements PipeTransform {
+	transform(p: { title?: string } | null | undefined): boolean {
+		return observesNull(p);
+	}
+}
+export class DefaultingPipe implements PipeTransform {
+	transform(p: { title?: string } | null | undefined): boolean {
+		return hasDefault(p);
+	}
+}
+`,
+		);
+		const program = ts.createProgram([f], { strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
+		const sf = program.getSourceFile(f)!;
+		const { refused } = nullishSlots(program.getTypeChecker(), [sf], () => false);
+		const refusedClasses = refused.map(([n]) => {
+			let cur: ts.Node | undefined = n;
+			while (cur && !ts.isClassDeclaration(cur)) cur = cur.parent;
+			return cur?.name?.text;
+		});
+		assert.ok(!refusedClasses.includes('GoodPipe'), `GoodPipe should not be refused, got ${refusedClasses}`);
+		assert.ok(refusedClasses.includes('ObservingPipe'), 'ObservingPipe must still be refused');
+		assert.ok(refusedClasses.includes('DefaultingPipe'), 'DefaultingPipe must still be refused');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('Swift optional call on protocol optional MethodSignature guards via jsIsNullish and returns Optional', () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), 'ns-swift-opt-proto-')));
+	try {
+		const f = join(root, 'index.ts');
+		write(
+			f,
+			`export interface PostMediaSource {
+	postImageUrl(post: any): string;
+	postPresets?(post: any): { id: string }[];
+}
+export class Hub implements PostMediaSource {
+	postImageUrl(post: any): string { return ''; }
+}
+export function firstPreset(post: any, media: PostMediaSource): { id: string } | null {
+	return media.postPresets?.(post)?.[0] || null;
+}
+`,
+		);
+		const program = ts.createProgram([f], { strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
+		const sf = program.getSourceFile(f)!;
+		const t = new SwiftTranslator(program.getTypeChecker(), new Map(), [sf]);
+		const out = t.module(sf).code;
+		assert.ok(out.includes('jsIsNullish(') && out.includes('[jsKey: "postPresets"]'), `expected jsIsNullish guard on protocol optional method:\n${out}`);
+		assert.ok(!out.includes('.postPresets?('), `must not emit Swift optional chaining on non-optional protocol method:\n${out}`);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('Kotlin topNames renames top-level variable shadowing a Java root package on the classpath', () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), 'ns-kotlin-pkg-root-')));
+	try {
+		const f = join(root, 'pl_index.ts');
+		write(f, `export const pl = { code: 'pl' };\nexport function usePl() { return pl.code; }\n`);
+		const program = ts.createProgram([f], { strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext });
+		const sf = program.getSourceFile(f)!;
+		const cp = new ClassPath([], new Map([['pl.droidsonroids.gif:android-gif-drawable', '1.2.21']]));
+		assert.ok(cp.packageRoots().has('pl'));
+		const t = new KotlinTranslator(program.getTypeChecker(), new Map(), [sf]);
+		(t as unknown as { native: AndroidNativeAPI }).native = new AndroidNativeAPI(t, cp);
+		const out = t.module(sf).code;
+		assert.ok(!/\b(?:val|var) pl:/.test(out), `top-level pl must be renamed away from Java root package 'pl':\n${out}`);
+		assert.ok(/\b(?:val|var) pl__pl_index:/.test(out), `expected module-suffixed rename pl__pl_index:\n${out}`);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

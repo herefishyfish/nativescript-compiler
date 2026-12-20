@@ -189,6 +189,31 @@ export const callsMethods = {
 				this.subst.delete(recv);
 			}
 		}
+		// Optional method on a Swift protocol (`media.postPresets?.(post)`): the protocol declares a non-optional `func`
+		// with a throwing default, so guard on `jsIsNullish(__o[jsKey: "m"])` and return an optional result.
+		if (e.questionDotToken && ts.isPropertyAccessExpression(callee) && this.protocols.has(this.typeOf(callee.expression).replace(/[?!]$/, '')) && this.resolve(callee.name)?.declarations?.some((d) => ts.isMethodSignature(d) && !!d.questionToken)) {
+			const o = this.fresh('__o');
+			const recvType = this.typeOf(callee.expression);
+			const recvBase = recvType.replace(/[?!]$/, '');
+			const recvOpt = !!callee.questionDotToken || isOptional(recvType) || recvType.endsWith('!') || ts.isOptionalChain(callee.expression);
+			const recvChecked = !recvOpt ? this.receiver(callee.expression, callee.name.text) : null;
+			const recvExpr = recvChecked ? this.marks.tryBefore('try ', recvChecked) : this.marks.tryBefore(this.tryPrefix(callee.expression), this.expr(callee.expression));
+			const rt = this.typeOf(e);
+			const call = `${this.tryPrefix(e)}${o}.${ident(callee.name.text)}(${this.args(e, this.arity(e)).join(', ')})`;
+			const check = `${RT.jsIsNullish}(${o}[jsKey: ${swiftString(callee.name.text)}])`;
+			const throwsArrow = this.throwsInfo.expr(e) || !!recvChecked ? 'throws ' : '';
+			if (rt === 'Void') {
+				return recvOpt
+					? `({ () ${throwsArrow}-> Void in guard let ${o} = ${recvExpr} else { return }; if !${check} { ${call} } }())`
+					: `({ () ${throwsArrow}-> Void in let ${o}: ${recvBase} = ${recvExpr}; if !${check} { ${call} } }())`;
+			}
+			const optRet = isUntyped(spelledType(rt)) ? 'Any?' : optionalType(rt);
+			const body = recvOpt
+				? `guard let ${o} = ${recvExpr} else { return nil }; return ${check} ? nil : ${call}`
+				: `let ${o}: ${recvBase} = ${recvExpr}; return ${check} ? nil : ${call}`;
+			const code = `({ () ${throwsArrow}-> ${optRet} in ${body} }())`;
+			return !rt.endsWith('?') && !isUntyped(spelledType(rt)) && !ts.isExpressionStatement(e.parent) && !this.rawOptional.has(e) ? this.undefinedAs(code, rt) : code;
+		}
 		// `callback?.(x)` of a parameter or property declared present: Swift has it as non-optional, and the call is a plain one.
 		if (e.questionDotToken && !this.isPresentCallable(callee) && !isKitInstanceMethod(this.core, callee) && !declaredMethod && !declaredFunction(callee)) {
 			// A field narrowed to a function already reads unwrapped. When the callee is an open optional chain (`a?.fn`),
