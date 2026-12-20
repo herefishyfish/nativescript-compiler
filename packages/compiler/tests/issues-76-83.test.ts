@@ -74,7 +74,7 @@ export function make(height: number) {
 }
 `,
 	});
-	assert.ok(code.includes('JSRecord<Any?>(listOf(Pair("className", "tile"), Pair("height", height)))'), `expected single JSRecord literal:\n${code}`);
+	assert.ok(code.includes('JSRecord.of<Any?>("className", "tile", "height", height)'), `expected single JSRecord literal:\n${code}`);
 	assert.ok(!code.includes('__s.jsKeys.map'), `must not double-copy literal into a second JSRecord:\n${code}`);
 });
 

@@ -457,9 +457,13 @@ export async function writeAndroid(b: AndroidBuild): Promise<void> {
 		if (named.size) xmlModules = `        AppModules.register(listOf("@nativescript/core/ui")) { ${jsObjectCode([...named].sort().map((e) => [kotlinString(e), `${e}::class.java`]))} }\n`;
 	}
 	const profStart = prof ? `        val __sp0 = android.os.SystemClock.elapsedRealtimeNanos()\n        val __spSlow = mutableListOf<Pair<String, Double>>()\n` : '';
+	const prunedCoreInits = pruneCoreModuleInits(stagedSources, xmlModules + routes + (frameworkEntry.setup ?? '') + (frameworkEntry.beforeRoot ?? '') + (b.root ? ` ${kotlinClass(b.root)} ` : ''), !!b.xml && !b.xmlRunTimeFree);
+	const coreInitCode = prunedCoreInits
+		? `        JSPrototypes.beginBatch()\n        try {\n${prunedCoreInits.map((initObj) => `            ${initObj}.__init()\n`).join('')}        } finally {\n            JSPrototypes.endBatch()\n        }\n`
+		: `        JSPrototypes.beginBatch()\n        try {\n            CoreModules.initialize()\n        } finally {\n            JSPrototypes.endBatch()\n        }\n`;
 	const profCore = prof
-		? `        val __spCore0 = android.os.SystemClock.elapsedRealtimeNanos()\n        CoreModules.initialize()\n        val __spCoreMs = (android.os.SystemClock.elapsedRealtimeNanos() - __spCore0) / 1_000_000.0\n`
-		: `        CoreModules.initialize()\n`;
+		? `        val __spCore0 = android.os.SystemClock.elapsedRealtimeNanos()\n${coreInitCode}        val __spCoreMs = (android.os.SystemClock.elapsedRealtimeNanos() - __spCore0) / 1_000_000.0\n`
+		: coreInitCode;
 	const profEnd = prof
 		? `        val __spTotalMs = (android.os.SystemClock.elapsedRealtimeNanos() - __sp0) / 1_000_000.0
         val __spTop = __spSlow.sortedByDescending { it.second }.take(20).joinToString(",") { "{\\"name\\":\\"" + it.first.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + "\\",\\"ms\\":" + String.format(java.util.Locale.US, "%.2f", it.second) + "}" }
@@ -501,6 +505,7 @@ ${lazyLoaders ? '\n' + lazyLoaders : ''}`),
 
 	const cacheStats = translationCache.stats();
 	if (cacheStats.hits > 0) say(`translation cache: ${cacheStats.hits}/${cacheStats.hits + cacheStats.misses} Kotlin files reused`);
+	if (prunedCoreInits) say(`core modules: ${prunedCoreInits.length} reachable initialized (pruned unused widgets/modules)`);
 	say(`${b.components.length} components and ${b.modules.length} modules from ${b.framework} compiled to Kotlin in ${Date.now() - started} ms → ${relative(process.cwd(), sources)}`);
 
 	// The Gradle project: this app module, and the kit as a library module.
@@ -871,4 +876,155 @@ function headerLine(source: string, template?: string): string {
 	const named = template ? `${source} (+ ${template})` : source;
 	const lines = [`${named}; edit that file, not this one.`, named, source].map((s) => `// Compiled by ns-compiled from ${s}`);
 	return lines.find((l) => l.length <= 100) ?? lines.at(-1)!;
+}
+
+/**
+ * Computes the reachable subset of `CoreModules` initializers (in topological order) by
+ * tracing identifiers from the app's compiled Kotlin sources, runtime/fromcore helpers,
+ * foreign-package Android entry classes, and core bootstrap modules across `kit-android`.
+ * Unreachable widget/feature modules are omitted so R8 can tree-shake them and cold start
+ * avoids initializing unused core subsystems. Returns null when runtime XML requires all modules.
+ */
+function pruneCoreModuleInits(stagedSources: string, extraCode: string, xmlRuntimeNeeded: boolean): string[] | null {
+	if (xmlRuntimeNeeded) return null;
+	const kitGenRoot = join(KIT_ANDROID, 'generated', 'kotlin', 'org', 'nativescript', 'kit');
+	const modulesFile = join(kitGenRoot, '__Modules.kt');
+	if (!existsSync(modulesFile)) return null;
+
+	const orderedInits: string[] = [];
+	const modulesSrc = readFileSync(modulesFile, 'utf8');
+	for (const m of modulesSrc.matchAll(/^\s*((?:Core|Package)_\w+)\.__init\(\)/gm)) orderedInits.push(m[1]);
+	if (!orderedInits.length) return null;
+
+	const declToFiles = new Map<string, string[]>();
+	const initToFile = new Map<string, string>();
+	const fileText = new Map<string, string>();
+	const addDecl = (name: string, file: string) => {
+		let list = declToFiles.get(name);
+		if (!list) {
+			list = [];
+			declToFiles.set(name, list);
+		}
+		if (!list.includes(file)) list.push(file);
+	};
+
+	const kitFiles = readdirSync(kitGenRoot).filter((f) => f.endsWith('.kt') && f !== '__Modules.kt' && f !== '__Exports.kt');
+	for (const name of kitFiles) {
+		const full = join(kitGenRoot, name);
+		const text = readFileSync(full, 'utf8');
+		fileText.set(full, text);
+		for (const m of text.matchAll(/^(?:(?:open|abstract|data|sealed|internal|private|public)\s+)*(?:class|interface|object|typealias|fun)\s+([A-Za-z_]\w*)/gm)) {
+			addDecl(m[1], full);
+			if (/^(?:Core|Package)_\w+$/.test(m[1])) initToFile.set(m[1], full);
+		}
+	}
+
+	// Parse __Exports.kt per top-level forwarding declaration so app references to re-exported
+	// functions/vals (e.g. `knownFolders`, `fromObject`, `Device`) pull in only their target Core_* module.
+	const exportToTargets = new Map<string, string[]>();
+	const exportsFile = join(kitGenRoot, '__Exports.kt');
+	if (existsSync(exportsFile)) {
+		const expText = readFileSync(exportsFile, 'utf8');
+		const blocks = expText.split(/\n(?=(?:fun|val|var)\s)/);
+		for (const block of blocks) {
+			const head = /^(?:fun|val|var)\s+(?:<[^>]+>\s+)?([A-Za-z_]\w*)/.exec(block);
+			if (!head) continue;
+			const targets = [...new Set([...block.matchAll(/\b((?:Core|Package)_\w+)\b/g)].map((m) => m[1]))];
+			if (targets.length) {
+				const prev = exportToTargets.get(head[1]);
+				exportToTargets.set(head[1], prev ? [...new Set([...prev, ...targets])] : targets);
+			}
+		}
+	}
+
+	const reachable = new Set<string>();
+	const queue: string[] = [];
+	const enqueueFile = (f: string | undefined) => {
+		if (!f || reachable.has(f)) return;
+		reachable.add(f);
+		queue.push(f);
+	};
+	const enqueueFromCode = (code: string) => {
+		const seen = new Set<string>();
+		for (const m of code.matchAll(/\b([A-Za-z_]\w*)\b/g)) {
+			const id = m[1];
+			if (seen.has(id)) continue;
+			seen.add(id);
+			const files = declToFiles.get(id);
+			if (files) for (const f of files) enqueueFile(f);
+			const expTargets = exportToTargets.get(id);
+			if (expTargets) for (const t of expTargets) enqueueFile(initToFile.get(t));
+		}
+	};
+
+	const walkKt = (dir: string, out: string[]) => {
+		if (!existsSync(dir)) return;
+		for (const ent of readdirSync(dir, { withFileTypes: true })) {
+			const p = join(dir, ent.name);
+			if (ent.isDirectory()) walkKt(p, out);
+			else if (ent.name.endsWith('.kt')) out.push(p);
+		}
+	};
+
+	// Seed 1: app compiled Kotlin files + entry snippets.
+	const appKt: string[] = [];
+	walkKt(stagedSources, appKt);
+	for (const f of appKt) enqueueFromCode(readFileSync(f, 'utf8'));
+	if (extraCode) enqueueFromCode(extraCode);
+
+	// Seed 2: hand-written kit runtime & fromcore fast-path sources.
+	const kitSrcKt: string[] = [];
+	walkKt(join(KIT_ANDROID, 'src', 'main', 'kotlin'), kitSrcKt);
+	walkKt(join(KIT_ANDROID, 'src', 'fromcore', 'kotlin'), kitSrcKt);
+	for (const f of kitSrcKt) enqueueFromCode(readFileSync(f, 'utf8'));
+
+	// Seed 3: foreign-package generated classes (e.g. com.tns.NativeScriptActivity).
+	const foreignKt: string[] = [];
+	const genKotlinRoot = join(KIT_ANDROID, 'generated', 'kotlin');
+	for (const ent of readdirSync(genKotlinRoot, { withFileTypes: true })) {
+		if (ent.isDirectory() && ent.name !== 'org') walkKt(join(genKotlinRoot, ent.name), foreignKt);
+	}
+	for (const f of foreignKt) enqueueFromCode(readFileSync(f, 'utf8'));
+
+	// Seed 4: essential Android runtime bootstrap subsystems.
+	const essentialPrefixes = [
+		'Core_application_',
+		'Core_ui_frame_',
+		'Core_ui_page_',
+		'Core_ui_core_',
+		'Core_ui_styling_',
+		'Core_css_',
+		'Core_data_observable_',
+		'Core_utils_',
+		'Core_profiling_',
+		'Core_trace_',
+		'Core_color_',
+		'Core_platform_',
+		'Core_file_system_',
+		'Core_core_types_',
+		'Core_accessibility_',
+		'Core_text_',
+		'Core_native_window_',
+		'Core_ui_gestures_',
+		'Core_ui_animation_',
+		'Core_ui_transition_',
+		'Package_css_what_',
+	];
+	for (const initObj of orderedInits) {
+		if (essentialPrefixes.some((p) => initObj.startsWith(p))) {
+			enqueueFile(initToFile.get(initObj));
+		}
+	}
+
+	// BFS transitive closure over reachable kit files.
+	for (let i = 0; i < queue.length; i++) {
+		const text = fileText.get(queue[i]);
+		if (text) enqueueFromCode(text);
+	}
+
+	const kept = orderedInits.filter((initObj) => {
+		const f = initToFile.get(initObj);
+		return !f || reachable.has(f);
+	});
+	return kept.length < orderedInits.length ? kept : null;
 }

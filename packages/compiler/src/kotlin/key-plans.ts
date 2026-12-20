@@ -51,7 +51,7 @@ export const keyPlansMethods = {
 		const made = this.madeKeys(cls);
 		if (made?.declares) {
 			for (let k = 0; k < made.words; k++) lines.push(`    var jsMadeBits${k}: Long = 0L`, `    fun jsMadeNote${k}(bit: Long, key: String) { if ((jsMadeBits${k} and bit) == 0L) { jsMadeBits${k} = jsMadeBits${k} or bit; ${RT.jsMadeNote}(this, key) } }`);
-			lines.push('    override var jsMade: MutableList<String>? = null');
+			lines.push('    override var jsMade: MutableList<Any>? = null');
 			supertypes.push('JSKeysMade');
 		}
 		const p = this.keyPlan(cls);
@@ -94,10 +94,22 @@ export const keyPlansMethods = {
 	 * A library subclass's keys made as its level of the constructor starts (`MadeKeys.level`): an `init` before its fields,
 	 * whose initializers run before the constructor's body and may write a base's made field.
 	 */
-	madeLevelInit(this: Translator, cls: ts.ClassLikeDeclaration): string[] {
+	madeLevelInit(this: Translator, cls: ts.ClassLikeDeclaration, statics?: string[]): string[] {
 		const made = this.madeKeys(cls);
 		if (!made?.level.length) return [];
-		const notes = madeLevelRuns(made.level).map((run) => (run.at === undefined ? `        if (jsMade != null) ${RT.jsMadeLevel}(this, listOf(${run.names.map(kotlinString).join(', ')}))` : `        jsMadeNote${madeBit(run.at).word}(1L shl ${madeBit(run.at).bit}, ${kotlinString(run.names[0])})`));
+		const canHoist = !!statics && (ts.isSourceFile(cls.parent) || ts.isModuleBlock(cls.parent));
+		let levelIdx = 0;
+		const notes = madeLevelRuns(made.level).map((run) => {
+			if (run.at !== undefined) {
+				return `        jsMadeNote${madeBit(run.at).word}(1L shl ${madeBit(run.at).bit}, ${kotlinString(run.names[0])})`;
+			}
+			if (canHoist) {
+				const slot = `__jsMadeLevel_${levelIdx++}`;
+				statics.push(`        internal val ${slot}: Array<String> = arrayOf(${run.names.map(kotlinString).join(', ')})`);
+				return `        if (jsMade != null) ${RT.jsMadeLevel}(this, ${slot})`;
+			}
+			return `        if (jsMade != null) ${RT.jsMadeLevel}(this, listOf(${run.names.map(kotlinString).join(', ')}))`;
+		});
 		return ['    init {', ...notes, '    }'];
 	},
 
