@@ -166,7 +166,10 @@ export const android = {
 			'FlexboxLayout.createNativeView': 'AndroidFastPaths.flexboxCreateNativeView',
 			'FlexboxLayout._updateNativeLayoutParams': 'AndroidFastPaths.flexboxUpdateNativeLayoutParams',
 		},
-		'ui/core/view-base/index.ts': { 'ViewBase._inheritStyleScope': 'AndroidPropertyFastPaths.inheritStyleScope' },
+		'ui/core/view-base/index.ts': {
+			'ViewBase._inheritStyleScope': 'AndroidPropertyFastPaths.inheritStyleScope',
+			'ViewBase._setupUI': 'AndroidPropertyFastPaths.setupUI',
+		},
 		'ui/text-base/index.android.ts': { 'TextBase._setNativeText': 'AndroidTextFastPaths.textBaseSetNativeText' },
 		'ui/label/index.android.ts': { 'Label.initNativeView': 'AndroidTextFastPaths.labelInitNativeView' },
 		'ui/styling/font.android.ts': { createTypeface: 'AndroidTextFastPaths.fontCreateTypeface' },
