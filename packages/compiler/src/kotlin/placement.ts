@@ -993,6 +993,11 @@ export const placementMethods = {
 		const m = this.marks.markOf(code);
 		const raw = m?.op === 'undefinedAs' && m.to.kind === 'string' ? m.of.code : undefined;
 		if (raw && wrapsWhole(raw)) return `${RT.jsTruthy}(${raw})`;
-		return this.typedTruth(c.e, code) ?? `${RT.jsTruthy}(${code})`;
+		const typed = this.typedTruth(c.e, code);
+		if (typed) return typed;
+		if (ts.isElementAccessExpression(ts.skipOuterExpressions(c.e)) && code.startsWith(`${RT.jsGetSym}(`) && code.endsWith(')')) {
+			return `${RT.jsTruthySym}${code.slice(RT.jsGetSym.length)}`;
+		}
+		return `${RT.jsTruthy}(${code})`;
 	},
 };

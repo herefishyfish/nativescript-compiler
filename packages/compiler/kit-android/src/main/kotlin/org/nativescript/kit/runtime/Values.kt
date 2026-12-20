@@ -205,6 +205,8 @@ interface JSDynamic {
     fun jsHasMember(key: String): Boolean = false
     /** A symbol-keyed field or method the class itself declares (backed by `JSKeyIndex` where present), without allocating lists or closures. */
     fun jsHasDeclaredSymbol(key: String): Boolean = false
+    /** A symbol-keyed method the class itself declares (always a truthy function), without allocating a bound closure. */
+    fun jsHasSymbolMethod(key: String): Boolean = false
     /**
      * `obj[key](…args)` of a method the class declares, called without making a function to hold it; [jsNoMethod] where
      * the class has no method of that name (or holds the key otherwise), and the call reads `jsGet` as it would.
@@ -878,6 +880,29 @@ fun jsGetSym(target: Any?, symbol: JSSymbol): Any? {
         if (own.plainOnly) return own._storage?.get(symbol.key)
     } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) return target._storage?.get(symbol.key)
     return jsGet(target, symbol.key)
+}
+
+/** `Boolean(target[symbol])`: avoids allocating a bound `JSFunction` closure when testing whether a symbol method exists. */
+fun jsTruthySym(target: Any?, symbol: JSSymbol): Boolean {
+    if (target == null || target === JSNull) return false
+    if (target is JSExpando) {
+        val key = symbol.key
+        if (JSSymbolData.holds(target, symbol)) {
+            val own = target.jsExpando ?: return false
+            if (own.plainOnly) return jsTruthy(own._storage?.get(key))
+        } else {
+            val own = target.jsExpando
+            if (own == null || (own.instanceProto == null && (!own.hasSymbols || !own.has(key)))) {
+                if (target.jsHasSymbolMethod(key) || target.jsSymbolMethod(key) != null || ViewMixinHooks.nativeSetterMethod(key) != null) return true
+                val proto = JSPrototypes.holder(target.javaClass, key)
+                if (proto != null) return jsTruthy(proto.get(key, target))
+                if (!target.jsHasDeclaredSymbol(key)) return false
+            }
+        }
+    } else if (target is JSObject && !symbol.onPrototype && target.plainOnly) {
+        return jsTruthy(target._storage?.get(symbol.key))
+    }
+    return jsTruthy(jsGet(target, symbol.key))
 }
 
 /** `symbol in target ? target[symbol] : fallback()`: single lookup for `Property`/`CssProperty` reads. */

@@ -484,11 +484,12 @@ export const conversionMethods = {
 				),
 			})),
 			...accessors.filter((a) => a.readable || a.defined).map((a) => ({ name: accessorKey(a.name), line: withDefined({ name: accessorKey(a.name), defined: a.defined }, `        ${kotlinString(accessorKey(a.name))} -> ${a.readable ? `this.${ident(a.name)}` : 'null'}`, definedGet) })),
-			...symbols.map((f) => ({ key: f.key, fixed: !!f.fixed, either: !!f.either, maybeUndefined: !!f.maybeUndefined, optionalMember: f.optional ? f.member : undefined, line: `        ${f.key} -> this.${f.member}` })),
-			...methods.filter((m) => !fields.some((f) => f.name === m.name)).map((m) => (m.key ? { key: m.key, fixed: !!m.fixed, either: !!m.either, maybeUndefined: !!m.maybeUndefined, line: method(m) } : { name: m.name, line: method(m) })),
+			...symbols.map((f) => ({ key: f.key, fixed: !!f.fixed, either: !!f.either, maybeUndefined: !!f.maybeUndefined, optionalMember: f.optional ? f.member : undefined, isMethod: false, line: `        ${f.key} -> this.${f.member}` })),
+			...methods.filter((m) => !fields.some((f) => f.name === m.name)).map((m) => (m.key ? { key: m.key, fixed: !!m.fixed, either: !!m.either, maybeUndefined: !!m.maybeUndefined, isMethod: true, line: method(m) } : { name: m.name, line: method(m) })),
 		];
 		const superHasSymbol = inherits ? (superclass ? `super<${superclass}>.jsHasDeclaredSymbol(key)` : 'super.jsHasDeclaredSymbol(key)') : extra ? `(jsExtra?.let { ${RT.jsHasKey}(it, key) } == true)` : 'false';
-		const { lines: getLines, hasSymbolLine } = this.byNameGet(getEntries, inherits ? 'super.jsGet(key)' : fallbackGet, keyIndex, superHasSymbol, extra);
+		const superHasSymbolMethod = inherits ? (superclass ? `super<${superclass}>.jsHasSymbolMethod(key)` : 'super.jsHasSymbolMethod(key)') : 'false';
+		const { lines: getLines, hasSymbolLine, hasSymbolMethodLine } = this.byNameGet(getEntries, inherits ? 'super.jsGet(key)' : fallbackGet, keyIndex, superHasSymbol, extra, { superHasSymbolMethod });
 		// `obj[key](…)` of a method this class declares, called directly; a key it holds otherwise (a field, an accessor, a
 		// method an instance may own) is no method of its, so a superclass's of that name is not called in its place.
 		// A value, not a function: the runtime's sentinel for a key that names no method of the class.
@@ -533,6 +534,7 @@ export const conversionMethods = {
 			'        }',
 			'    }',
 			...(hasSymbolLine ? [hasSymbolLine] : []),
+			...(hasSymbolMethodLine ? [hasSymbolMethodLine] : []),
 			// `key in object` of a member its class declares (an accessor, a method), or an inherited key on `jsExtra`'s prototype.
 			...(hasMembers.length || extra
 				? [
@@ -555,16 +557,18 @@ export const conversionMethods = {
 	 */
 	byNameGet(
 		this: Translator,
-		entries: ({ name: string; line: string } | { key: string; fixed: boolean; either?: boolean; maybeUndefined?: boolean; optionalMember?: string; line: string })[],
+		entries: ({ name: string; line: string } | { key: string; fixed: boolean; either?: boolean; maybeUndefined?: boolean; optionalMember?: string; isMethod?: boolean; line: string })[],
 		fallback: string,
 		keyIndex: boolean,
 		superHasSymbol: string,
 		extra: boolean,
-		opts: { head?: string; indexName?: string } = {},
-	): { lines: string[]; hasSymbolLine: string | null } {
+		opts: { head?: string; indexName?: string; superHasSymbolMethod?: string } = {},
+	): { lines: string[]; hasSymbolLine: string | null; hasSymbolMethodLine: string | null } {
 		const head = opts.head ?? '    override fun jsGet(key: String): Any? = ';
 		const indexName = opts.indexName ?? 'JSSymbolKeys';
+		const superHasMethod = opts.superHasSymbolMethod;
 		const computed = entries.flatMap((e) => ('key' in e ? [e] : []));
+		const computedMethods = computed.filter((e) => e.isMethod);
 		const constant = entries.flatMap((e) => ('name' in e ? [e] : []));
 		const split = computed.length > 0 && computed.every((e) => !e.either && !e.key.startsWith(`${RT.jsPropertyKey}(`)) && constant.every((e) => !e.name.startsWith('\u0000') && e.name !== 'undefined');
 		const hasSymbolCheck = (e: { key: string; optionalMember?: string }) => (e.optionalMember ? `this.${e.optionalMember} != null` : 'true');
@@ -575,7 +579,11 @@ export const conversionMethods = {
 						? `    override fun jsHasDeclaredSymbol(key: String): Boolean = when (key) { ${computed.map((e) => `${e.key} -> ${hasSymbolCheck(e)}`).join('; ')}; else -> ${superHasSymbol} }`
 						: `    override fun jsHasDeclaredSymbol(key: String): Boolean = ${superHasSymbol}`
 					: null;
-			return { lines: [`${head}when (key) {`, ...entries.map((e) => e.line), `        else -> ${fallback}`, '    }'], hasSymbolLine };
+			const hasSymbolMethodLine =
+				superHasMethod && computedMethods.length
+					? `    override fun jsHasSymbolMethod(key: String): Boolean = when (key) { ${computedMethods.map((e) => `${e.key} -> true`).join('; ')}; else -> ${superHasMethod} }`
+					: null;
+			return { lines: [`${head}when (key) {`, ...entries.map((e) => e.line), `        else -> ${fallback}`, '    }'], hasSymbolLine, hasSymbolMethodLine };
 		}
 		const undefinedKey = computed.some((e) => e.maybeUndefined || e.key.includes('?: "undefined"')) ? ' && key != "undefined"' : '';
 		const fixedEntries = computed.filter((e) => e.fixed);
@@ -622,10 +630,23 @@ export const conversionMethods = {
 			}
 			return `    override fun jsHasDeclaredSymbol(key: String): Boolean = when (key) { ${computed.map((e) => `${e.key} -> ${hasSymbolCheck(e)}`).join('; ')}; else -> ${superHasSymbol} }`;
 		})();
+		const hasSymbolMethodLine = (() => {
+			if (!superHasMethod || !computedMethods.length) return null;
+			if (indexed) {
+				const nonMethodFixed = fixedEntries.map((e, i) => ({ i, isMethod: !!e.isMethod })).filter((x) => !x.isMethod);
+				const dynMethods = dynamicEntries.filter((e) => e.isMethod);
+				const dynTail = dynMethods.length ? `when (key) { ${dynMethods.map((e) => `${e.key} -> true`).join('; ')}; else -> ${superHasMethod} }` : superHasMethod;
+				if (!nonMethodFixed.length) {
+					return `    override fun jsHasSymbolMethod(key: String): Boolean = ${indexName}.index.of(key) >= 0 || ${dynTail}`;
+				}
+				return `    override fun jsHasSymbolMethod(key: String): Boolean = when (val __i = ${indexName}.index.of(key)) { ${nonMethodFixed.map((x) => `${x.i} -> false`).join('; ')}; else -> __i >= 0 || ${dynTail} }`;
+			}
+			return `    override fun jsHasSymbolMethod(key: String): Boolean = when (key) { ${computedMethods.map((e) => `${e.key} -> true`).join('; ')}; else -> ${superHasMethod} }`;
+		})();
 		const lines = !constant.length
 			? [...index, ...symbolic('    ').map((l, i) => (i ? l : head + l))]
 			: [...index, `${head}when (key) {`, ...constant.map((e) => e.line), ...symbolic('        ').map((l, i) => (i ? l : `        else -> ${l}`)), '    }'];
-		return { lines, hasSymbolLine };
+		return { lines, hasSymbolLine, hasSymbolMethodLine };
 	},
 
 	/** A dynamic setter's `value` (`obj[key] = v`, a binding's write) where Kotlin holds the field `f`. */
