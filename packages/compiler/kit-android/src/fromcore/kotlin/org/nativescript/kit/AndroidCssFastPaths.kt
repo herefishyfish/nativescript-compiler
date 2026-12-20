@@ -15,12 +15,26 @@ import java.util.WeakHashMap
 object AndroidCssFastPaths {
     private val UNCONVERTED = Any()
 
+    private class ExpandedCssEntry(
+        val propObj: Any,
+        val cssName: String,
+        val setter: ((Any?, Any?) -> Unit)?,
+        val value: Any?,
+    )
+
+    private class BgLonghandWrite(
+        val key: JSSymbol,
+        val sourceKey: JSSymbol,
+        val value: Any?,
+    )
+
     private class CssPlanEntry(
         val prop: String,
         val rawValue: Any?,
         val inStyle: Boolean,
         val styleSetter: ((Any?, Any?) -> Unit)?,
         val viewPropName: String?,
+        val expanded: Array<ExpandedCssEntry>?,
     ) {
         var convertedValue: Any? = UNCONVERTED
         val effectiveValue: Any?
@@ -31,7 +45,16 @@ object AndroidCssFastPaths {
         val match: SelectorsMatch,
         val entries: Array<CssPlanEntry>,
         val byProp: HashMap<String, CssPlanEntry>,
+        val canCoalesceBg: Boolean,
     ) {
+        var prebuiltBg: Background? = null
+        var bgWrites: Array<BgLonghandWrite>? = null
+        var nonBgEntries: Array<CssPlanEntry>? = null
+        var hasBorderTopW = false
+        var hasBorderRightW = false
+        var hasBorderBottomW = false
+        var hasBorderLeftW = false
+
         fun materializeRecord(): JSRecord<Any?> {
             val rec = JSRecord<Any?>()
             for (i in 0 until entries.size) {
@@ -42,7 +65,48 @@ object AndroidCssFastPaths {
         }
     }
 
-    private val NOT_CACHEABLE = CssPlan(SelectorsMatch(), emptyArray(), HashMap(0))
+    private val NOT_CACHEABLE = CssPlan(SelectorsMatch(), emptyArray(), HashMap(0), false)
+
+    // Lazily populated set of the 12 pure border CssProperty instances (border-*-color/width/radius).
+    private var borderPropsByObj: HashMap<CssProperty, Int>? = null
+    private var borderPropsByCssName: HashMap<String, CssProperty>? = null
+
+    private fun ensureBorderPropMaps() {
+        if (borderPropsByObj != null) return
+        val sp = Core_ui_styling_style_properties
+        val byObj = HashMap<CssProperty, Int>(24)
+        val byName = HashMap<String, CssProperty>(24)
+        fun reg(p: CssProperty, flag: Int) {
+            byObj[p] = flag
+            p.cssLocalName?.let { byName[it] = p }
+        }
+        reg(sp.borderTopColorProperty, 0)
+        reg(sp.borderRightColorProperty, 0)
+        reg(sp.borderBottomColorProperty, 0)
+        reg(sp.borderLeftColorProperty, 0)
+        reg(sp.borderTopWidthProperty, 1)
+        reg(sp.borderRightWidthProperty, 2)
+        reg(sp.borderBottomWidthProperty, 4)
+        reg(sp.borderLeftWidthProperty, 8)
+        reg(sp.borderTopLeftRadiusProperty, 0)
+        reg(sp.borderTopRightRadiusProperty, 0)
+        reg(sp.borderBottomRightRadiusProperty, 0)
+        reg(sp.borderBottomLeftRadiusProperty, 0)
+        borderPropsByObj = byObj
+        borderPropsByCssName = byName
+    }
+
+    private fun isOtherBackgroundProp(prop: String): Boolean = when (prop) {
+        "background", "background-image", "background-repeat", "background-position",
+        "background-size", "box-shadow", "clip-path", "corner-shape" -> true
+        else -> false
+    }
+
+    private fun hasNoStyleListeners(style: Style): Boolean {
+        val obs = style._observers ?: return true
+        val st = obs.obj._storage ?: return true
+        return st.isEmpty()
+    }
 
     private class CssPlanKey(
         var cssType: String,
@@ -284,12 +348,42 @@ object AndroidCssFastPaths {
 
     private fun isImmutableConverted(v: Any?): Boolean {
         if (v == null || v === JSNull) return false
-        if (v is Color || v is Double || v is Boolean) return true
+        if (v is Color || v is Double || v is Boolean || v is String || v is Font || v is LinearGradient) return true
+        if (v === Core_ui_core_properties_property_shared.unsetValue) return true
         if (v is JSObject && v.plainOnly) {
             val st = v._storage ?: return false
             if (st.size == 2 && st.containsKey("value") && st.containsKey("unit")) return true
         }
         return false
+    }
+
+    private fun tryExpandShorthand(prop: String, rawValue: Any?): Array<ExpandedCssEntry>? {
+        if (rawValue !is String) return null
+        val conv = Core_ui_core_properties_index.cssShorthandConverters.get(prop) ?: return null
+        val pairs = try {
+            conv(rawValue)
+        } catch (_: Throwable) {
+            return null
+        }
+        val st = pairs.storage
+        val n = st.size
+        if (n == 0) return null
+        val out = arrayOfNulls<ExpandedCssEntry>(n)
+        for (i in 0 until n) {
+            val pair = st[i]
+            val pObj = pair.first ?: return null
+            val v = pair.second
+            if (v != null && v !== JSNull && !isImmutableConverted(v)) return null
+            val cssName = when (pObj) {
+                is CssProperty -> pObj.cssName
+                is CssAnimationProperty -> pObj.cssName
+                else -> jsGet(pObj, "cssName") as? String
+            } ?: return null
+            val setter = JSPrototypes.setter(Style::class.java, cssName) ?: return null
+            out[i] = ExpandedCssEntry(pObj, cssName, setter, v)
+        }
+        @Suppress("UNCHECKED_CAST")
+        return out as Array<ExpandedCssEntry>
     }
 
     private fun viewIdFast(view: ViewBase): String {
@@ -398,7 +492,7 @@ object AndroidCssFastPaths {
         }
 
         if (selCount == 0) {
-            return CssPlan(match, emptyArray(), HashMap(0))
+            return CssPlan(match, emptyArray(), HashMap(0), false)
         }
 
         val bag = jsRecord<Any?>(jsNew(style.PropertyBag))
@@ -416,8 +510,14 @@ object AndroidCssFastPaths {
 
         val keys = bag.obj.keys
         if (keys.isEmpty()) {
-            return CssPlan(match, emptyArray(), HashMap(0))
+            return CssPlan(match, emptyArray(), HashMap(0), false)
         }
+
+        ensureBorderPropMaps()
+        val borderByObj = borderPropsByObj ?: return NOT_CACHEABLE
+        val borderByName = borderPropsByCssName ?: return NOT_CACHEABLE
+        var borderLonghandCount = 0
+        var hasOtherBg = false
 
         val entries = ArrayList<CssPlanEntry>(keys.size)
         val byProp = HashMap<String, CssPlanEntry>(keys.size * 2)
@@ -432,27 +532,115 @@ object AndroidCssFastPaths {
             val inStyle = jsHasKey(style, prop)
             val setter = if (inStyle) JSPrototypes.setter(Style::class.java, "css:$prop") else null
             val viewProp = if (inStyle) null else camelCase(prop)
-            val entry = CssPlanEntry(prop, value, inStyle, setter, viewProp)
+            val expanded = if (inStyle) tryExpandShorthand(prop, value) else null
+            if (inStyle) {
+                if (isOtherBackgroundProp(prop)) {
+                    hasOtherBg = true
+                } else if (expanded != null) {
+                    var allBorder = true
+                    for (k in 0 until expanded.size) {
+                        val p = expanded[k].propObj as? CssProperty
+                        if (p == null || !borderByObj.containsKey(p)) {
+                            allBorder = false
+                            break
+                        }
+                    }
+                    if (allBorder) borderLonghandCount += expanded.size
+                } else if (borderByName.containsKey(prop)) {
+                    borderLonghandCount++
+                }
+            }
+            val entry = CssPlanEntry(prop, value, inStyle, setter, viewProp, expanded)
             entries.add(entry)
             byProp[prop] = entry
         }
 
-        return CssPlan(match, entries.toTypedArray(), byProp)
+        return CssPlan(match, entries.toTypedArray(), byProp, !hasOtherBg && borderLonghandCount >= 2)
+    }
+
+    private fun tryFinalizePrebuiltBg(plan: CssPlan, style: Style) {
+        val bg = style.backgroundInternal ?: return
+        if (bg === Background.default || bg.clearFlags != BackgroundClearFlags.NONE) return
+        ensureBorderPropMaps()
+        val borderByObj = borderPropsByObj ?: return
+        val borderByName = borderPropsByCssName ?: return
+        val writes = ArrayList<BgLonghandWrite>(12)
+        val nonBg = ArrayList<CssPlanEntry>(plan.entries.size)
+        var borderFlags = 0
+        for (i in 0 until plan.entries.size) {
+            val e = plan.entries[i]
+            if (!e.inStyle) {
+                nonBg.add(e)
+                continue
+            }
+            val exp = e.expanded
+            if (exp != null) {
+                var allBorder = true
+                for (k in 0 until exp.size) {
+                    val p = exp[k].propObj as? CssProperty
+                    if (p == null || !borderByObj.containsKey(p)) {
+                        allBorder = false
+                        break
+                    }
+                }
+                if (allBorder) {
+                    for (k in 0 until exp.size) {
+                        val p = exp[k].propObj as CssProperty
+                        val pk = p.key ?: return
+                        val sk = p.sourceKey ?: return
+                        val v = exp[k].value
+                        if (v is String) return
+                        writes.add(BgLonghandWrite(pk, sk, v))
+                        borderFlags = borderFlags or (borderByObj[p] ?: 0)
+                    }
+                    continue
+                }
+            } else {
+                val p = borderByName[e.prop]
+                if (p != null) {
+                    val pk = p.key ?: return
+                    val sk = p.sourceKey ?: return
+                    val v = e.effectiveValue
+                    if (v is String) return
+                    writes.add(BgLonghandWrite(pk, sk, v))
+                    borderFlags = borderFlags or (borderByObj[p] ?: 0)
+                    continue
+                }
+            }
+            nonBg.add(e)
+        }
+        if (writes.size < 2) return
+        plan.bgWrites = writes.toTypedArray()
+        plan.nonBgEntries = nonBg.toTypedArray()
+        plan.hasBorderTopW = (borderFlags and 1) != 0
+        plan.hasBorderRightW = (borderFlags and 2) != 0
+        plan.hasBorderBottomW = (borderFlags and 4) != 0
+        plan.hasBorderLeftW = (borderFlags and 8) != 0
+        plan.prebuiltBg = bg
     }
 
     private fun applyEntry(view: ViewBase, style: Style, e: CssPlanEntry, captureConverted: Boolean): Boolean {
         return try {
             if (e.inStyle) {
-                val setter = e.styleSetter
-                if (setter != null) {
-                    setter(style, e.effectiveValue)
+                val exp = e.expanded
+                if (exp != null) {
+                    for (i in 0 until exp.size) {
+                        val sub = exp[i]
+                        val s = sub.setter
+                        if (s != null) s(style, sub.value) else jsSet(style, sub.cssName, sub.value)
+                    }
                 } else {
-                    jsSet(style, "css:${e.prop}", e.effectiveValue)
-                }
-                if (captureConverted && e.convertedValue === UNCONVERTED && e.rawValue is String) {
-                    val parsed = jsGet(style, e.prop)
-                    if (isImmutableConverted(parsed)) {
-                        e.convertedValue = parsed
+                    val setter = e.styleSetter
+                    if (setter != null) {
+                        setter(style, e.effectiveValue)
+                    } else {
+                        jsSet(style, "css:${e.prop}", e.effectiveValue)
+                    }
+                    if (captureConverted && e.convertedValue === UNCONVERTED && e.rawValue is String) {
+                        val parsed = jsGet(style, e.prop)
+                        if (isImmutableConverted(parsed)) {
+                            e.convertedValue = parsed
+                        }
                     }
                 }
             } else {
@@ -572,10 +760,38 @@ object AndroidCssFastPaths {
                 style.resetScopedCssVariables()
             }
             if (oldPlan == null && oldAppliedRecord == null) {
-                // Fresh initial mount: apply all entries in order.
-                val entries = plan.entries
-                for (i in 0 until entries.size) {
-                    applyEntry(view, style, entries[i], canCaptureConverted)
+                // Fresh initial mount: use coalesced prebuilt Background when safe, else apply all entries.
+                val preBg = plan.prebuiltBg
+                val bgWrites = plan.bgWrites
+                val nonBg = plan.nonBgEntries
+                if (preBg != null && bgWrites != null && nonBg != null &&
+                    localVer == 0.0 && style.backgroundInternal === Background.default && hasNoStyleListeners(style)
+                ) {
+                    for (i in 0 until nonBg.size) {
+                        applyEntry(view, style, nonBg[i], false)
+                    }
+                    for (i in 0 until bgWrites.size) {
+                        val w = bgWrites[i]
+                        jsSetSym(style, w.sourceKey, ValueSource.Css)
+                        jsSetSym(style, w.key, w.value)
+                    }
+                    if (plan.hasBorderTopW) view.effectiveBorderTopWidth = preBg.borderTopWidth
+                    if (plan.hasBorderRightW) view.effectiveBorderRightWidth = preBg.borderRightWidth
+                    if (plan.hasBorderBottomW) view.effectiveBorderBottomWidth = preBg.borderBottomWidth
+                    if (plan.hasBorderLeftW) view.effectiveBorderLeftWidth = preBg.borderLeftWidth
+                    style.backgroundInternal = preBg
+                } else {
+                    val entries = plan.entries
+                    var allOk = true
+                    val hadDefaultBg = plan.canCoalesceBg && preBg == null && localVer == 0.0 && style.backgroundInternal === Background.default
+                    for (i in 0 until entries.size) {
+                        if (!applyEntry(view, style, entries[i], canCaptureConverted || hadDefaultBg)) {
+                            allOk = false
+                        }
+                    }
+                    if (hadDefaultBg && allOk) {
+                        tryFinalizePrebuiltBg(plan, style)
+                    }
                 }
             } else if (oldPlan != null && oldAppliedRecord == null) {
                 // Fast O(K) diff between cached oldPlan and cached newPlan.
