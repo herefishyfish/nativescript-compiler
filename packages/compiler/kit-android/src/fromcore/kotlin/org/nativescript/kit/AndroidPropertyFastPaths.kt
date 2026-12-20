@@ -665,7 +665,7 @@ object AndroidPropertyFastPaths {
     fun applyPendingNativeSetters(view: ViewBase?) {
         if (view == null) return
         val suspended = view._suspendedUpdates ?: return
-        val obj = suspended.obj
+        val obj = suspended._obj ?: return
         val st = obj._storage ?: return
         if (st.isEmpty()) return
         ensureKeys()

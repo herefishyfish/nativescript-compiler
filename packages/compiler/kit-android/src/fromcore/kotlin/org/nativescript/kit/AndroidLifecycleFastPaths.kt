@@ -132,7 +132,7 @@ object AndroidLifecycleFastPaths {
         }
         val key = eventName ?: "undefined"
         if (Core_data_observable_index._globalEventHandlersCount == 0.0) {
-            val st = obs._observers?.obj?._storage
+            val st = obs._observers?._obj?._storage
             if (st == null || st[key] == null) return
         }
         obs.notify(EventData(jsConvertedString(eventName, "eventName"), obs))
@@ -143,7 +143,7 @@ object AndroidLifecycleFastPaths {
             val patch = JSPatches.replacement(obs, jsPatchClass<Observable>(), "hasListeners")
             if (patch != null) return jsConvertedBoolean(JSPatches.call(patch, obs, eventName))
         }
-        val st = obs._observers?.obj?._storage ?: return false
+        val st = obs._observers?._obj?._storage ?: return false
         return st[eventName ?: "undefined"] != null
     }
 
@@ -212,7 +212,7 @@ object AndroidLifecycleFastPaths {
     private fun gestureStorage(view: ViewCommon): HashMap<String, Any?>? {
         return when (val g = view._gestureObservers) {
             is JSObject -> g._storage
-            is JSRecord<*> -> g.obj._storage
+            is JSRecord<*> -> g._obj?._storage
             else -> null
         }
     }

@@ -558,46 +558,80 @@ open class JSSet<T>() : Iterable<T>, JSReactiveConvertible {
  * An object used as a dictionary (`Record<string, V>`, `{ [key: string]: V }`): JavaScript's
  * key order (integer-like keys ascending, then insertion order) and reference semantics.
  */
-class JSRecord<V>(val obj: JSObject) : JSDynamic, JSReactiveConvertible {
+class JSRecord<V>(internal var _obj: JSObject? = null) : JSDynamic, JSReactiveConvertible {
     internal var backing: JSDynamic? = null
 
-    constructor() : this(JSObject())
+    val obj: JSObject get() = _obj ?: JSObject().also { _obj = it }
 
-    constructor(entries: List<Pair<String, V>>) : this() {
-        for (i in 0 until entries.size) {
-            val e = entries[i]
-            obj.defineParsed(e.first, e.second)
+    constructor(entries: List<Pair<String, V>>) : this(if (entries.isEmpty()) null else JSObject.ofSized((entries.size * 4) / 3 + 2)) {
+        if (entries.isNotEmpty()) {
+            val o = obj
+            for (i in 0 until entries.size) {
+                val e = entries[i]
+                o.defineParsed(e.first, e.second)
+            }
         }
     }
 
     @Suppress("UNCHECKED_CAST")
-    operator fun get(key: String): V? = if (obj.has(key) || backing == null) obj.jsGet(key) as V? else backing?.jsGet(key) as V?
+    operator fun get(key: String): V? {
+        val o = _obj
+        if (o != null && (o.has(key) || backing == null)) return o.jsGet(key) as V?
+        return backing?.jsGet(key) as V?
+    }
 
     operator fun set(key: String, value: V?) {
         obj[key] = value
         backing?.jsSet(key, value)
     }
 
-    fun delete(key: String): Boolean = obj.delete(key)
-    fun has(key: String): Boolean = obj.has(key)
+    fun delete(key: String): Boolean = _obj?.delete(key) ?: true
+    fun has(key: String): Boolean = _obj?.has(key) ?: false
 
-    val keys: JSArray<String> get() = JSArray(obj.jsKeys)
+    val keys: JSArray<String> get() {
+        val o = _obj ?: return JSArray(ArrayList(0))
+        return JSArray(o.jsKeys)
+    }
     @Suppress("UNCHECKED_CAST")
-    val values: JSArray<V> get() = JSArray(obj.jsKeys.map { obj[it] as V })
+    val values: JSArray<V> get() {
+        val o = _obj ?: return JSArray(ArrayList(0))
+        return JSArray(o.jsKeys.map { o[it] as V })
+    }
     @Suppress("UNCHECKED_CAST")
-    val entries: JSArray<Pair<String, V>> get() = JSArray(obj.jsKeys.map { Pair(it, obj[it] as V) })
+    val entries: JSArray<Pair<String, V>> get() {
+        val o = _obj ?: return JSArray(ArrayList(0))
+        return JSArray(o.jsKeys.map { Pair(it, o[it] as V) })
+    }
 
-    override fun jsGet(key: String): Any? = if (obj.has(key) || backing == null) obj.jsGet(key) else backing?.jsGet(key)
+    override fun jsGet(key: String): Any? {
+        val o = _obj
+        if (o != null && (o.has(key) || backing == null)) return o.jsGet(key)
+        return backing?.jsGet(key)
+    }
     override fun jsSet(key: String, value: Any?) {
         obj.jsSet(key, value)
         backing?.jsSet(key, value)
     }
-    override val jsKeys: List<String> get() = obj.jsKeys
+    override val jsKeys: List<String> get() = _obj?.jsKeys ?: emptyList()
     override val jsClassName: String? get() = null
 
     override fun jsMakeReactive() = obj.jsMakeReactive()
 
     override fun toString(): String = jsInspect(this)
+
+    companion object {
+        fun <V> of(k0: String, v0: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(4).apply { defineParsed(k0, v0) })
+
+        fun <V> of(k0: String, v0: V, k1: String, v1: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(4).apply { defineParsed(k0, v0); defineParsed(k1, v1) })
+
+        fun <V> of(k0: String, v0: V, k1: String, v1: V, k2: String, v2: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(8).apply { defineParsed(k0, v0); defineParsed(k1, v1); defineParsed(k2, v2) })
+
+        fun <V> of(k0: String, v0: V, k1: String, v1: V, k2: String, v2: V, k3: String, v3: V): JSRecord<V> =
+            JSRecord(JSObject.ofSized(8).apply { defineParsed(k0, v0); defineParsed(k1, v1); defineParsed(k2, v2); defineParsed(k3, v3) })
+    }
 }
 
 /**

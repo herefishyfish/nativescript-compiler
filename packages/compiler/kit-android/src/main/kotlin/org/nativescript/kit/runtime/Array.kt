@@ -1382,8 +1382,17 @@ inline fun JSArray<Double>.sortDouble(compare: (Double, Double) -> Double): JSAr
     return this
 }
 
-/** `[a, b, c]`. */
-fun <T> jsArrayOf(vararg items: T): JSArray<T> = JSArray(items.toList())
+/** `[a, b, c]`: non-vararg 0..4-arg overloads avoid vararg Object[] + intermediate List copy. */
+fun <T> jsArrayOf(): JSArray<T> = JSArray(ArrayList(0))
+fun <T> jsArrayOf(a0: T): JSArray<T> = JSArray(ArrayList<T>(1).apply { add(a0) })
+fun <T> jsArrayOf(a0: T, a1: T): JSArray<T> = JSArray(ArrayList<T>(2).apply { add(a0); add(a1) })
+fun <T> jsArrayOf(a0: T, a1: T, a2: T): JSArray<T> = JSArray(ArrayList<T>(3).apply { add(a0); add(a1); add(a2) })
+fun <T> jsArrayOf(a0: T, a1: T, a2: T, a3: T): JSArray<T> = JSArray(ArrayList<T>(4).apply { add(a0); add(a1); add(a2); add(a3) })
+fun <T> jsArrayOf(vararg items: T): JSArray<T> {
+    val list = ArrayList<T>(items.size)
+    for (i in 0 until items.size) list.add(items[i])
+    return JSArray(list)
+}
 
 /** `[[1, 2], [3]].flat()`. */
 fun <U> JSArray<JSArray<U>>.flat(): JSArray<U> {

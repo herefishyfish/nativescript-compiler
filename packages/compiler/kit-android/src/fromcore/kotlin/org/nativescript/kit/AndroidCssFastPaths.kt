@@ -228,7 +228,7 @@ object AndroidCssFastPaths {
 
     private fun hasNoStyleListeners(style: Style): Boolean {
         val obs = style._observers ?: return true
-        val st = obs.obj._storage ?: return true
+        val st = obs._obj?._storage ?: return true
         return st.isEmpty()
     }
 
