@@ -32,7 +32,7 @@ class JSRegExp(source: String, flags: String = "") : JSDynamic, JSStringConverti
      * The literal text an expression anchored at the start must begin with (`/^--[^,\s]+?$/` → `--`), or null: a string
      * not starting with it fails without running the program, as core's per-property `isCssVariable` mostly does.
      */
-    private val anchoredPrefix: String? = anchoredLiteralPrefix(source, flags)
+    private val anchoredPrefix: String? get() = compiled.anchoredPrefix
 
     /**
      * RegExpBuiltinExec without the result array: the capture slots (start and end per group, -1 when unset) of a match
@@ -123,6 +123,7 @@ class JSRegExp(source: String, flags: String = "") : JSDynamic, JSStringConverti
      */
     private class CompiledRegExp(val source: String, val flags: String, val program: RegexProgram, val givenFlags: String, val next: CompiledRegExp?) {
         val hasIndices = 'd' in flags
+        val anchoredPrefix: String? = anchoredLiteralPrefix(source, flags)
         val global = 'g' in flags
         val ignoreCase = 'i' in flags
         val multiline = 'm' in flags
@@ -463,13 +464,68 @@ private fun substitute(template: String, m: JSMatch, s: String): String {
     return out.toString()
 }
 
+private fun isAsciiJsSpace(c: Char): Boolean =
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000B' || c == '\u000C'
+
+private fun jsSplitFastSep(s: String, lim: Long, whitespace: Boolean): JSArray<String>? {
+    val len = s.length
+    if (len == 0) return JSArray(ArrayList<String>(1).also { it.add("") })
+    var i = 0
+    while (i < len) {
+        val c = s[i]
+        if (whitespace) {
+            if (c.code >= 0x80) return null
+            if (isAsciiJsSpace(c)) break
+        } else {
+            if (c == ' ' || c == ',') break
+        }
+        i++
+    }
+    if (i == len) return JSArray(ArrayList<String>(1).also { it.add(s) })
+    val out = ArrayList<String>(4)
+    out.add(s.substring(0, i))
+    if (out.size.toLong() == lim) return JSArray(out)
+    while (i < len) {
+        while (i < len) {
+            val c = s[i]
+            if (whitespace) {
+                if (c.code >= 0x80) return null
+                if (!isAsciiJsSpace(c)) break
+            } else {
+                if (c != ' ' && c != ',') break
+            }
+            i++
+        }
+        val start = i
+        while (i < len) {
+            val c = s[i]
+            if (whitespace) {
+                if (c.code >= 0x80) return null
+                if (isAsciiJsSpace(c)) break
+            } else {
+                if (c == ' ' || c == ',') break
+            }
+            i++
+        }
+        out.add(s.substring(start, i))
+        if (out.size.toLong() == lim) return JSArray(out)
+    }
+    return JSArray(out)
+}
+
 /** `s.split(re, limit)` (RegExp.prototype[@@split]): captures are spliced in, an unmatched one as undefined. */
 @Suppress("UNCHECKED_CAST")
 fun jsSplit(s: String, re: JSRegExp, limit: Double? = null): JSArray<String> {
-    val out = ArrayList<String?>()
     val lim = if (limit == null) 4294967295L else jsToUint32(limit)
-    if (lim == 0L) return JSArray(out as ArrayList<String>)
-    val splitter = JSRegExp(re.source, if (re.sticky) re.flags else re.flags + "y")
+    if (lim == 0L) return JSArray(ArrayList())
+    val src = re.source
+    if (src == "\\s+") {
+        jsSplitFastSep(s, lim, whitespace = true)?.let { return it }
+    } else if (src == "[ ,]+") {
+        jsSplitFastSep(s, lim, whitespace = false)?.let { return it }
+    }
+    val out = ArrayList<String?>()
+    val splitter = JSRegExp(src, if (re.sticky) re.flags else re.flags + "y")
     val unicode = re.unicode || re.unicodeSets
     if (s.isEmpty()) {
         if (splitter.execCaptures(s) == null) out.add(s)
