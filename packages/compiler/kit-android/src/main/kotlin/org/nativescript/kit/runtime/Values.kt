@@ -155,34 +155,68 @@ fun JSKeyOrdered.jsKeyMade(key: String, early: Boolean = false) {
  * constructor level's keys, a key script adds).
  */
 interface JSKeysMade {
-    var jsMade: MutableList<String>?
+    var jsMade: MutableList<Any>?
     /** Its declared fields' keys present, in the order its constructor makes them. */
     val jsDeclaredKeys: List<String>
 }
 
+/** Marker for a key moved to the end after deletion/re-addition (`jsMadeAgain`). */
+private class JSRemadeKey(val key: String)
+
 /** A key made now, last in the record (the class's `jsMadeNote<k>` tells a field's first write). */
 fun jsMadeNote(o: JSKeysMade, key: String) {
     val made = o.jsMade
-    if (made == null) o.jsMade = ArrayList<String>(4).also { it.add(key) } else made.add(key)
+    if (made == null) o.jsMade = ArrayList<Any>(8).also { it.add(key) } else made.add(key)
 }
 
 /** A key made anew once the record began (a key script adds, maybe again after a delete): last. */
 fun jsMadeAgain(o: JSKeysMade, key: String) {
     val made = o.jsMade ?: return
-    made.remove(key)
-    made.add(key)
+    made.add(JSRemadeKey(key))
 }
 
-/** A constructor level's keys, made as it starts: last, where a base level began the record; a key made already keeps its place. */
+/** A constructor level's keys, made as it starts: O(1) reference append, flattened lazily only if `Object.keys` is read. */
+fun jsMadeLevel(o: JSKeysMade, keys: Array<String>) {
+    val made = o.jsMade ?: return
+    made.add(keys)
+}
+
 fun jsMadeLevel(o: JSKeysMade, keys: List<String>) {
     val made = o.jsMade ?: return
-    for (k in keys) if (k !in made) made.add(k)
+    made.add(keys)
 }
 
 /** An object's present keys `keys` (in their static order) with those its record `made` notes last, in the record's order. */
-fun jsMadeKeys(made: List<String>?, keys: List<String>): List<String> {
+fun jsMadeKeys(made: List<Any>?, keys: List<String>): List<String> {
     if (made == null) return keys
-    return keys.filter { it !in made } + made.filter { it in keys }
+    val ordered = LinkedHashSet<String>(made.size * 2)
+    for (i in 0 until made.size) {
+        when (val entry = made[i]) {
+            is String -> ordered.add(entry)
+            is Array<*> -> for (j in 0 until entry.size) {
+                val k = entry[j] as? String ?: continue
+                ordered.add(k)
+            }
+            is List<*> -> for (j in 0 until entry.size) {
+                val k = entry[j] as? String ?: continue
+                ordered.add(k)
+            }
+            is JSRemadeKey -> {
+                ordered.remove(entry.key)
+                ordered.add(entry.key)
+            }
+        }
+    }
+    val present = HashSet(keys)
+    val out = ArrayList<String>(keys.size)
+    for (i in 0 until keys.size) {
+        val k = keys[i]
+        if (k !in ordered) out.add(k)
+    }
+    for (k in ordered) {
+        if (k in present) out.add(k)
+    }
+    return out
 }
 
 /** An object's present field keys `keys` in the order `order` notes, any it lacks after. */

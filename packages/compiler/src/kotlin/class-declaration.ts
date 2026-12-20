@@ -235,7 +235,7 @@ export const classDeclMethods = {
 
 	keyStateCode(this: Translator, k: ClassParts): void {
 		if (!k.isError) this.keyedMembers(k.cls, !!k.appBase, k.lines, k.supertypes);
-		if (!k.isError) k.lines.push(...this.madeLevelInit(k.cls));
+		if (!k.isError) k.lines.push(...this.madeLevelInit(k.cls, k.statics));
 	},
 
 	cssTypeMemberCode(this: Translator, k: ClassParts): void {
