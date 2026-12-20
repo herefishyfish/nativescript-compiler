@@ -161,12 +161,34 @@ export const android = {
 	/** As `ios.counterparts`, to the kit's Kotlin. */
 	counterparts: {
 		'color/color-utils.ts': { argbFromColorMix: 'ColorMix.argbFromColorMix' },
+		'data/observable/index.ts': {
+			'Observable._emit': 'AndroidLifecycleFastPaths.observableEmit',
+			'Observable.hasListeners': 'AndroidLifecycleFastPaths.observableHasListeners',
+		},
+		'ui/core/view/view-common.ts': {
+			'ViewCommon.onLoaded': 'AndroidLifecycleFastPaths.viewCommonOnLoaded',
+		},
 		'ui/core/view/index.android.ts': {
 			'View.onBackgroundOrBorderPropertyChanged': 'AndroidFastPaths.onBackgroundOrBorderPropertyChanged',
+			'View.onLoaded': 'AndroidLifecycleFastPaths.viewOnLoaded',
+			'View.hasGestureObservers': 'AndroidLifecycleFastPaths.viewHasGestureObservers',
 		},
 		'ui/layouts/flexbox-layout/index.android.ts': {
 			'FlexboxLayout.createNativeView': 'AndroidFastPaths.flexboxCreateNativeView',
 			'FlexboxLayout._updateNativeLayoutParams': 'AndroidFastPaths.flexboxUpdateNativeLayoutParams',
+		},
+		'ui/layouts/grid-layout/index.android.ts': {
+			'GridLayout.initNativeView': 'AndroidLifecycleFastPaths.gridLayoutInitNativeView',
+			'GridLayout._onRowAdded': 'AndroidLifecycleFastPaths.gridLayoutOnRowAdded',
+			'GridLayout._onColumnAdded': 'AndroidLifecycleFastPaths.gridLayoutOnColumnAdded',
+			'GridLayout.addRows': 'AndroidLifecycleFastPaths.gridLayoutAddRows',
+			'GridLayout.addColumns': 'AndroidLifecycleFastPaths.gridLayoutAddColumns',
+		},
+		'ui/core/view-base/index.ts': {
+			'ViewBase._inheritStyleScope': 'AndroidPropertyFastPaths.inheritStyleScope',
+			'ViewBase._setupUI': 'AndroidPropertyFastPaths.setupUI',
+			'ViewBase.callLoaded': 'AndroidLifecycleFastPaths.viewBaseCallLoaded',
+			'ViewBase.onLoaded': 'AndroidLifecycleFastPaths.viewBaseOnLoaded',
 		},
 		'ui/text-base/index.android.ts': {
 			'TextBase._setNativeText': 'AndroidTextFastPaths.textBaseSetNativeText',
@@ -177,7 +199,18 @@ export const android = {
 			'Label.initNativeView': 'AndroidTextFastPaths.labelInitNativeView',
 		},
 		'ui/styling/font.android.ts': { createTypeface: 'AndroidTextFastPaths.fontCreateTypeface' },
-		'ui/styling/style-scope.ts': { 'CssState.onUnloaded': 'CoreLifetimes.cssStateUnloaded' },
+		'ui/core/properties/index.ts': {
+			applyAllNativeSetters: 'AndroidPropertyFastPaths.applyAllNativeSetters',
+			applyPendingNativeSetters: 'AndroidPropertyFastPaths.applyPendingNativeSetters',
+			propagateInheritableProperties: 'AndroidPropertyFastPaths.propagateInheritableProperties',
+			propagateInheritableCssProperties: 'AndroidPropertyFastPaths.propagateInheritableCssProperties',
+		},
+		'ui/styling/style-scope.ts': {
+			'CssState.onLoaded': 'AndroidCssFastPaths.onLoaded',
+			'CssState.onChange': 'AndroidCssFastPaths.onChange',
+			'CssState.playKeyframeAnimations': 'AndroidCssFastPaths.playKeyframeAnimations',
+			'CssState._getAppliedPropertyValue': 'AndroidCssFastPaths.getAppliedPropertyValue',
+		},
 		'ui/core/bindable/bindable-expressions.ts': { parseExpression: 'Core_ui_core_bindable_expression_parser.parseExpressionNode' },
 		'npm:@csstools/css-calc': { calc: 'CorePackages.calc' },
 		'npm:emoji-regex': { '*': 'CorePackages.emojiRegex' },
