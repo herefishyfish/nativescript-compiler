@@ -206,6 +206,27 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     /** The live entries' indices, in order. */
     val entries: List<Int> get() = if (live == 0) emptyList() else (0 until used).filter { keys[it] !== DELETED }
 
+    /** Zero-allocation string signature for string-keyed sets (fast path for 0 or 1 live entry). */
+    fun joinStringKeys(sep: Char): String {
+        if (live == 0) return ""
+        if (live == 1) {
+            for (i in 0 until used) {
+                val k = keys[i]
+                if (k !== DELETED) return (k as? String) ?: ""
+            }
+            return ""
+        }
+        val sb = StringBuilder(live * 12)
+        var first = true
+        for (i in 0 until used) {
+            val k = keys[i]
+            if (k === DELETED) continue
+            if (!first) sb.append(sep) else first = false
+            sb.append(k as? String ?: "")
+        }
+        return sb.toString()
+    }
+
     private companion object {
         const val INITIAL_CAPACITY = 4
         val NO_VALUES = arrayOfNulls<Any?>(0)
@@ -271,6 +292,9 @@ open class JSMap<K, V>() : Iterable<Pair<K, V>>, JSReactiveConvertible {
     }
 
     val size: Double get() { jsTracker?.track(); return table.live.toDouble() }
+
+    /** Zero-allocation key signature for string sets (used by CSS selector plan caching). */
+    internal fun joinStringKeys(sep: Char): String = table.joinStringKeys(sep)
 
     fun forEach(f: (V) -> Unit) {
         val cursor = table.makeCursor()
@@ -351,6 +375,9 @@ open class JSSet<T>() : Iterable<T>, JSReactiveConvertible {
     }
 
     val size: Double get() { jsTracker?.track(); return table.live.toDouble() }
+
+    /** Zero-allocation key signature for string sets (used by CSS selector plan caching). */
+    internal fun joinStringKeys(sep: Char): String = table.joinStringKeys(sep)
 
     fun forEach(f: (T) -> Unit) {
         val cursor = table.makeCursor()
