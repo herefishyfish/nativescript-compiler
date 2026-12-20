@@ -23,12 +23,16 @@ object JSPrototypes {
     private val builtins = ConcurrentHashMap<String, JSObject>()
     /** A class's static members by name, each read when script reads it (`Handler.initWithOwner`). */
     private val statics = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, () -> Any?>>()
+    @Volatile internal var hasStaticName = false
     private val prototypeVersion = java.util.concurrent.atomic.AtomicInteger()
 
     /** The static methods and properties a class declares, for script that holds the class as a value. */
     fun declareStatics(cls: Class<*>, members: List<Pair<String, () -> Any?>>) {
         val own = statics.computeIfAbsent(cls) { ConcurrentHashMap() }
-        for ((key, read) in members) own[key] = read
+        for ((key, read) in members) {
+            if (key == "name") hasStaticName = true
+            own[key] = read
+        }
     }
 
     /** A static member of a class or of a class it extends, as JavaScript's classes inherit statics; null where none has it. */
@@ -240,13 +244,31 @@ object JSPrototypes {
 
 // `Class.getSimpleName` is a native call building the name each time; core reads a class's name per view (`getClass`).
 private val simpleNames = java.util.concurrent.ConcurrentHashMap<Class<*>, String>()
+private class SimpleNameEntry(val cls: Class<*>, val name: String)
+private val recentNames = arrayOfNulls<SimpleNameEntry>(16)
+private var recentNameNext = 0
 private val classToString = java.util.concurrent.ConcurrentHashMap<Class<*>, JSMethod>()
 
-internal fun jsClassName(cls: Class<*>): String = simpleNames.computeIfAbsent(cls) { it.simpleName }
+internal fun jsClassName(cls: Class<*>): String {
+    val recent = recentNames
+    for (i in recent.indices) {
+        val e = recent[i] ?: break
+        if (e.cls === cls) return e.name
+    }
+    val name = simpleNames.computeIfAbsent(cls) { it.simpleName }
+    val entry = SimpleNameEntry(cls, name)
+    for (i in recent.indices) {
+        val e = recent[i]
+        if (e == null || e.cls === cls) { recent[i] = entry; return name }
+    }
+    recent[recentNameNext++ and 15] = entry
+    return name
+}
 
 /** `Cls.prototype` and `Cls.member` of a class held as a value; else the Java class's own statics. */
 internal fun jsClassGet(cls: Class<*>, key: String): Any? {
     if (key == "prototype") return jsTypedArrayClassPrototype(cls) ?: JSPrototypes.of(cls)
+    if (key == "name" && !JSPrototypes.hasStaticName) return jsClassName(cls)
     JSPrototypes.staticMember(cls, key)?.let { return it.value }
     runCatching { cls.getDeclaredField("Companion").get(null) }
     JSPrototypes.staticMember(cls, key)?.let { return it.value }

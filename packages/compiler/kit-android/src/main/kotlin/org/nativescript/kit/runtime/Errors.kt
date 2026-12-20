@@ -210,12 +210,29 @@ fun jsThrow(value: Any?): Nothing = throw JSException(value)
 /** Whether a reported error also prints the JVM stack it was thrown from (`adb shell setprop log.tag.NSCompiled DEBUG`). */
 var jsTraceErrors = false
 
+@PublishedApi
+internal fun jsReportEnter(): JSMicrotasks? {
+    val realm = JSRealm.current()
+    if (realm.offThread()) return null
+    val m = realm.microtasks
+    m.enterCallback()
+    return m
+}
+
+@PublishedApi
+internal fun jsReportExit(m: JSMicrotasks?) {
+    m?.exitCallback()
+}
+
 /** Runs `body`; an error it throws is reported as uncaught, as a JavaScript host reports an exception escaping a callback. */
 inline fun jsReport(body: () -> Unit) {
+    val m = jsReportEnter()
     try {
         body()
     } catch (e: Throwable) {
         jsReportThrown(e)
+    } finally {
+        jsReportExit(m)
     }
 }
 
@@ -226,13 +243,17 @@ fun jsReportThrown(e: Throwable) {
 }
 
 /** Runs `body`, a method Java calls; what it throws is reported as uncaught, and Java gets `fallback`. */
-inline fun <T> jsReportedOr(fallback: T, body: () -> T): T =
-    try {
+inline fun <T> jsReportedOr(fallback: T, body: () -> T): T {
+    val m = jsReportEnter()
+    return try {
         body()
     } catch (e: Throwable) {
         jsReportThrown(e)
         fallback
+    } finally {
+        jsReportExit(m)
     }
+}
 
 /**
  * What `body` reads, or where it throws its type's neutral value (undefined, zero, false, empty), the error left to
