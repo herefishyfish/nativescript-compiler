@@ -70,6 +70,26 @@ object JSPrototypes {
     private fun arg0(a: Array<out Any?>): Any? = if (a.isEmpty()) null else a[0]
 
     private val writeLock = Any()
+    private var batchDepth = 0
+    private var batchDirty = false
+
+    fun beginBatch() {
+        synchronized(writeLock) { batchDepth++ }
+    }
+
+    fun endBatch() {
+        synchronized(writeLock) {
+            if (batchDepth > 0) batchDepth--
+            if (batchDepth == 0 && batchDirty) {
+                batchDirty = false
+                prototypeVersion.incrementAndGet()
+            }
+        }
+    }
+
+    private fun bumpPrototypeVersion() {
+        if (batchDepth > 0) batchDirty = true else prototypeVersion.incrementAndGet()
+    }
 
     fun of(cls: Class<*>): JSObject = table[cls] ?: synchronized(writeLock) {
         table[cls] ?: JSObject().also { p ->
@@ -83,7 +103,7 @@ object JSPrototypes {
             for (k in p.jsSymbolKeys) JSSymbol.of(k)?.onPrototype = true
             table[cls] = p
             prototypesMade.incrementAndGet()
-            prototypeVersion.incrementAndGet()
+            bumpPrototypeVersion()
         }
     }
 
@@ -97,7 +117,7 @@ object JSPrototypes {
             if (at >= 0) list[at] = Pair(key, d) else list.add(Pair(key, d))
             table[cls]?.let { try { it.defineProperty(key, d) } catch (_: JSException) {} }
             if (existing == null) prototypesMade.incrementAndGet()
-            prototypeVersion.incrementAndGet()
+            bumpPrototypeVersion()
         }
     }
 
