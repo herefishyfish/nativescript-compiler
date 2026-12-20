@@ -198,8 +198,15 @@ class JSWeakRef<T : Any>(target: T?) : JSDynamic {
     // Read untyped (`view.nsView?.get()` on a native view): by name, as release builds rename members reflection would find.
     override fun jsGet(key: String): Any? = when (key) {
         "get", "deref" -> jsFunction { ref?.get() }
+        "toString" -> jsFunction { "[object WeakRef]" }
         else -> null
     }
+    override fun jsInvoke(key: String, __a: Array<out Any?>): Any? = when (key) {
+        "get", "deref" -> ref?.get()
+        "toString" -> "[object WeakRef]"
+        else -> jsNoMethod
+    }
+    override fun toString(): String = "[object WeakRef]"
     override fun jsSet(key: String, value: Any?) {}
     override val jsKeys: List<String> get() = emptyList()
     override val jsClassName: String? get() = "WeakRef"
@@ -461,6 +468,7 @@ internal var jsCallMethod2Host: ((Any?, String, Any?, Any?) -> Any?)? = null
 /** Zero-vararg exact-arity fast paths for `jsCallMethod` (0–3 arguments). */
 fun jsCallMethod(target: Any?, key: String): Any? {
     if (key == "toString" && target is Class<*>) {
+        if (target === JSWeakRef::class.java) return "function WeakRef() { [native code] }"
         return if (target.name.startsWith("org.nativescript.kit.JS")) "function ${jsClassName(target).removePrefix("JS")}() { [native code] }" else "class ${jsClassName(target)} {}"
     }
     jsCallMethod0Host?.let { host ->

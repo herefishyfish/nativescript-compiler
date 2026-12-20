@@ -264,6 +264,12 @@ fun jsArrayIndex(key: String): Long? {
 /** An object literal `{ k: v, … }`: its keys defined in the order given. */
 fun jsObjectOf(vararg entries: Pair<String, Any?>): JSObject = JSObject(*entries)
 
+/** Zero-boxing object literal helpers for 1..4 entries (avoids Pair and vararg Array allocations). */
+fun jsObjectOf(k1: String, v1: Any?): JSObject = JSObject.ofSized(2).also { it.plainPut(k1, v1) }
+fun jsObjectOf(k1: String, v1: Any?, k2: String, v2: Any?): JSObject = JSObject.ofSized(4).also { it.plainPut(k1, v1); it.plainPut(k2, v2) }
+fun jsObjectOf(k1: String, v1: Any?, k2: String, v2: Any?, k3: String, v3: Any?): JSObject = JSObject.ofSized(4).also { it.plainPut(k1, v1); it.plainPut(k2, v2); it.plainPut(k3, v3) }
+fun jsObjectOf(k1: String, v1: Any?, k2: String, v2: Any?, k3: String, v3: Any?, k4: String, v4: Any?): JSObject = JSObject.ofSized(8).also { it.plainPut(k1, v1); it.plainPut(k2, v2); it.plainPut(k3, v3); it.plainPut(k4, v4) }
+
 /**
  * A plain JavaScript object. Own keys enumerate in JavaScript order: array-index keys
  * ascending, then the other keys in insertion order.
@@ -584,8 +590,9 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
     override fun toString(): String = jsInspect(this)
 
     companion object {
-        /** The storage of the properties a kit object gathers beyond its fields: sized for the dozens a style or view takes. */
-        fun expando(): JSObject = JSObject(32)
+        internal fun ofSized(capacity: Int): JSObject = JSObject(capacity)
+        /** The storage of the properties a kit object gathers beyond its fields: compact initial capacity avoids 384B HashMap bloat on views/styles with only a few properties. */
+        fun expando(): JSObject = JSObject(8)
     }
 }
 
