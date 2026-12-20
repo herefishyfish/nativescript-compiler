@@ -16,7 +16,17 @@ class JSMicrotasks internal constructor() {
     private var head = 0
     private var jobs = 0
     private var draining = false
+    private var callbackDepth = 0
     internal val pendingRejections = ArrayList<JSRejection>()
+
+    internal fun enterCallback() {
+        callbackDepth++
+    }
+
+    internal fun exitCallback() {
+        if (callbackDepth > 0) callbackDepth--
+        if (callbackDepth == 0 && !draining && (jobs > 0 || pendingRejections.isNotEmpty())) checkpoint()
+    }
 
     /**
      * Receives the reason of every promise still rejected without a handler when a checkpoint
