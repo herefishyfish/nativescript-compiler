@@ -1,14 +1,37 @@
 package org.nativescript.kit
 
+import android.content.Context
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View as AndroidView
+import android.view.ViewGroup
 import androidx.annotation.UiThread
 import org.nativescript.widgets.BorderDrawable
+import org.nativescript.widgets.FlexboxLayout as NativeFlexboxLayout
 
 private const val CACHED_DRAWABLE_TAG = 0x6e730002
 private val NO_ORIGINAL_DRAWABLE = Any()
+
+/**
+ * FlexboxLayout subclass that defers child order sorting to onMeasure instead of
+ * re-allocating and sorting all N children on every addView() call (O(N^2 log N) -> O(N log N)).
+ * NativeFlexboxLayout.onMeasure already checks isOrderChangedFromLastMeasurement() and rebuilds
+ * mReorderedIndices once before measuring.
+ */
+private class FastFlexboxLayout(context: Context?) : NativeFlexboxLayout(context) {
+    override fun addView(child: AndroidView?, index: Int, params: ViewGroup.LayoutParams?) {
+        if (child == null) throw IllegalArgumentException("Cannot add a null child view to a ViewGroup")
+        val lp = params ?: generateDefaultLayoutParams()
+        val checked = if (checkLayoutParams(lp)) lp else generateLayoutParams(lp)
+        addViewInLayout(child, index, checked, true)
+        invalidateOrdersCache()
+        if (!isLayoutRequested) {
+            requestLayout()
+        }
+        invalidate()
+    }
+}
 
 @UiThread
 object AndroidFastPaths {
@@ -144,5 +167,56 @@ object AndroidFastPaths {
             }
         }
         background.clearFlags = BackgroundClearFlags.NONE
+    }
+
+    fun flexboxCreateNativeView(layout: FlexboxLayout): Any {
+        return FastFlexboxLayout(layout._context as? Context)
+    }
+
+    private fun alignSelfToInt(alignSelf: String?): Int = when (alignSelf) {
+        "flex-start" -> NativeFlexboxLayout.LayoutParams.ALIGN_SELF_FLEX_START
+        "flex-end" -> NativeFlexboxLayout.LayoutParams.ALIGN_SELF_FLEX_END
+        "center" -> NativeFlexboxLayout.LayoutParams.ALIGN_SELF_CENTER
+        "baseline" -> NativeFlexboxLayout.LayoutParams.ALIGN_SELF_BASELINE
+        "stretch" -> NativeFlexboxLayout.LayoutParams.ALIGN_SELF_STRETCH
+        else -> NativeFlexboxLayout.LayoutParams.ALIGN_SELF_AUTO
+    }
+
+    /** Single-pass FlexboxLayout child LayoutParams update (fuses 3 setLayoutParams calls into at most 1). */
+    fun flexboxUpdateNativeLayoutParams(layout: FlexboxLayout, child: View?) {
+        if (JSPatches.any) {
+            val patch = JSPatches.replacement(layout, jsPatchClass<FlexboxLayout>(), "_updateNativeLayoutParams")
+            if (patch != null) {
+                JSPatches.call(patch, layout, child)
+                return
+            }
+        }
+        if (child == null) return
+        val nativeView = (child.nativeViewProtected as? AndroidView) ?: return
+        if (child._ignoreFlexMinWidthHeightReset != true) {
+            if (nativeView.minimumWidth != 0) nativeView.minimumWidth = 0
+            if (nativeView.minimumHeight != 0) nativeView.minimumHeight = 0
+        }
+        val lp = nativeView.layoutParams as? NativeFlexboxLayout.LayoutParams ?: return
+        val style = child.style ?: return
+        val minW = Length.toDevicePixels(child.minWidth, 0.0).toLong().toInt()
+        val minH = Length.toDevicePixels(child.minHeight, 0.0).toLong().toInt()
+        val order = style.order.toLong().toInt()
+        val flexGrow = style.flexGrow.toFloat()
+        val flexShrink = style.flexShrink.toFloat()
+        val wrapBefore = style.flexWrapBefore
+        val alignSelf = alignSelfToInt(style.alignSelf)
+
+        var changed = false
+        if (lp.minWidth != minW) { lp.minWidth = minW; changed = true }
+        if (lp.minHeight != minH) { lp.minHeight = minH; changed = true }
+        if (lp.order != order) { lp.order = order; changed = true }
+        if (lp.flexGrow != flexGrow) { lp.flexGrow = flexGrow; changed = true }
+        if (lp.flexShrink != flexShrink) { lp.flexShrink = flexShrink; changed = true }
+        if (lp.wrapBefore != wrapBefore) { lp.wrapBefore = wrapBefore; changed = true }
+        if (lp.alignSelf != alignSelf) { lp.alignSelf = alignSelf; changed = true }
+        if (changed) {
+            nativeView.layoutParams = lp
+        }
     }
 }
