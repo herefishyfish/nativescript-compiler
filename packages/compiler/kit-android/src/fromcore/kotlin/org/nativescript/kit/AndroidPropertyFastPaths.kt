@@ -81,7 +81,7 @@ object AndroidPropertyFastPaths {
     }
 
     private fun invokeSymbol1(view: ViewBase, symKey: String, value: Any?) {
-        val r = view.jsInvoke(symKey, arrayOf(value))
+        val r = view.jsInvoke1(symKey, value)
         if (r !== jsNoMethod) return
         jsCallMethod(view, symKey, value)
     }

@@ -408,8 +408,9 @@ export const conversionMethods = {
 			return `${line.slice(0, at + 4)}if (${present}) ${line.slice(at + 4)} else null`;
 		};
 		const ownNames = new Set([...this.instanceKeys()].map((d) => d.name.getText()));
-		// What `jsInvoke` calls for a method (`obj[key](…)`): the method on this object, with no function made to hold it.
+		// What `jsInvoke` / `jsInvoke1` call for a method (`obj[key](…)`): the method on this object, with no function made to hold it.
 		const invokeCalls = new Map<object, string>();
+		const invoke1Calls = new Map<object, string>();
 		// A method read by name is a script function calling it with the arguments it is given.
 		const method = (m: { name: string; key?: string; params: string[]; rest?: boolean; readsArguments?: boolean; defaults?: (string | undefined)[]; unread?: boolean[]; ret: string }) => {
 			const args = m.readsArguments
@@ -426,6 +427,17 @@ export const conversionMethods = {
 			// An app class's method sees the object it is called on as `this` when that is one of the class's (`obj[k].call(other)`).
 			const call = `${receiver && !m.key ? `${RT.jsMethodReceiver}(__s, this, ${receiver}::class.java)` : 'this'}.${this.methodIdent(m.name)}(${args.join(', ')})`;
 			invokeCalls.set(m, `this.${this.methodIdent(m.name)}(${args.join(', ')})`);
+			if (!m.readsArguments && !m.rest) {
+				const args1 = m.params.map((t, k) => {
+					if (m.unread?.[k] && this.zero(t)) return this.zero(t)!;
+					if (k === 0) {
+						const read = this.fromAnyCode(this.marks.pureCode('__a0'), t, true);
+						return m.defaults?.[0] ? `(if (__a0 == null) ${m.defaults[0]} else ${read})` : read;
+					}
+					return m.defaults?.[k] ?? this.fromAnyCode('null', t, true);
+				});
+				invoke1Calls.set(m, `this.${this.methodIdent(m.name)}(${args1.join(', ')})`);
+			}
 			const fn =
 				receiver && !m.key
 					? !m.readsArguments && !m.rest && m.params.length === 0
@@ -506,8 +518,27 @@ export const conversionMethods = {
 					return m.key ? { key: m.key, fixed: !!m.fixed, either: !!m.either, maybeUndefined: !!m.maybeUndefined, line: `        ${m.key} -> ${body}` } : { name: m.name, line: `        ${kotlinString(m.name)} -> ${body}` };
 				}),
 		];
+		const invoke1Entries = [
+			...fields.map((f) => ({ name: f.name, line: `        ${kotlinString(f.name)} -> ${noMethod}` })),
+			...accessors.filter((a) => a.readable || a.defined).map((a) => ({ name: accessorKey(a.name), line: `        ${kotlinString(accessorKey(a.name))} -> ${noMethod}` })),
+			...symbols.map((f) => ({ key: f.key, fixed: !!f.fixed, either: !!f.either, maybeUndefined: !!f.maybeUndefined, line: `        ${f.key} -> ${noMethod}` })),
+			...methods
+				.filter((m) => !fields.some((f) => f.name === m.name))
+				.map((m) => {
+					const c = invokeCalls.get(m);
+					if (!c || (!m.key && ownNames.has(m.name))) {
+						return m.key ? { key: m.key, fixed: !!m.fixed, either: !!m.either, maybeUndefined: !!m.maybeUndefined, line: `        ${m.key} -> ${noMethod}` } : { name: m.name, line: `        ${kotlinString(m.name)} -> ${noMethod}` };
+					}
+					const c1 = invoke1Calls.get(m);
+					const body = c1 ? (m.ret === 'Unit' ? `{ ${c1}; null }` : c1) : 'this.jsInvoke(key, arrayOf(__a0))';
+					return m.key ? { key: m.key, fixed: !!m.fixed, either: !!m.either, maybeUndefined: !!m.maybeUndefined, line: `        ${m.key} -> ${body}` } : { name: m.name, line: `        ${kotlinString(m.name)} -> ${body}` };
+				}),
+		];
 		const invokeLines = methods.length
-			? this.byNameGet(invokeEntries, inherits ? 'super.jsInvoke(key, __a)' : noMethod, keyIndex, 'false', false, { head: '    override fun jsInvoke(key: String, __a: Array<out Any?>): Any? = ', indexName: 'JSInvokeKeys' }).lines
+			? [
+					...this.byNameGet(invokeEntries, inherits ? 'super.jsInvoke(key, __a)' : noMethod, keyIndex, 'false', false, { head: '    override fun jsInvoke(key: String, __a: Array<out Any?>): Any? = ', indexName: 'JSInvokeKeys' }).lines,
+					...this.byNameGet(invoke1Entries, inherits ? 'super.jsInvoke1(key, __a0)' : noMethod, keyIndex, 'false', false, { head: '    override fun jsInvoke1(key: String, __a0: Any?): Any? = ', indexName: 'JSInvokeKeys', skipIndex: true }).lines,
+				]
 			: [];
 		return [
 			...keyLines,
@@ -562,7 +593,7 @@ export const conversionMethods = {
 		keyIndex: boolean,
 		superHasSymbol: string,
 		extra: boolean,
-		opts: { head?: string; indexName?: string; superHasSymbolMethod?: string } = {},
+		opts: { head?: string; indexName?: string; superHasSymbolMethod?: string; skipIndex?: boolean } = {},
 	): { lines: string[]; hasSymbolLine: string | null; hasSymbolMethodLine: string | null } {
 		const head = opts.head ?? '    override fun jsGet(key: String): Any? = ';
 		const indexName = opts.indexName ?? 'JSSymbolKeys';
@@ -589,7 +620,7 @@ export const conversionMethods = {
 		const fixedEntries = computed.filter((e) => e.fixed);
 		const dynamicEntries = computed.filter((e) => !e.fixed);
 		const indexed = keyIndex && fixedEntries.length > 2;
-		const index = indexed ? [`    private object ${indexName} { val index = JSKeyIndex(${fixedEntries.length}) { when (it) { ${fixedEntries.map((e, i) => `${i} -> ${e.key}`).join('; ')}; else -> "" } } }`] : [];
+		const index = indexed && !opts.skipIndex ? [`    private object ${indexName} { val index = JSKeyIndex(${fixedEntries.length}) { when (it) { ${fixedEntries.map((e, i) => `${i} -> ${e.key}`).join('; ')}; else -> "" } } }`] : [];
 		const branchBody = (e: { key: string; line: string }) => {
 			const at = `        ${e.key} -> `;
 			if (!e.line.startsWith(at)) throw new Error(`byNameGet: a branch not keyed by ${e.key}`);

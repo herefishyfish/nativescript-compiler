@@ -246,6 +246,8 @@ interface JSDynamic {
      * the class has no method of that name (or holds the key otherwise), and the call reads `jsGet` as it would.
      */
     fun jsInvoke(key: String, __a: Array<out Any?>): Any? = jsNoMethod
+    /** Zero-vararg specialization of [jsInvoke] for single-argument calls (avoids `arrayOf(__a0)` allocation). */
+    fun jsInvoke1(key: String, __a0: Any?): Any? = jsInvoke(key, arrayOf(__a0))
 }
 
 /** [JSDynamic.jsInvoke]'s answer for a key it does not call: read the member and call what it holds. */

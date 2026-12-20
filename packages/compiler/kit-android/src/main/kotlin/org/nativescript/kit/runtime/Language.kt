@@ -490,7 +490,7 @@ fun jsCallMethod(target: Any?, key: String, a0: Any?): Any? {
         if (hit !== JS_HOST_UNHANDLED) return hit
     }
     if ((key == "bind" || key == "call" || key == "apply") && jsIsFunction(target)) return jsCallMethod(target, key, *arrayOf(a0))
-    if (target is JSDynamic) { val r = target.jsInvoke(key, arrayOf(a0)); if (r !== jsNoMethod) return jsBox(r) }
+    if (target is JSDynamic) { val r = target.jsInvoke1(key, a0); if (r !== jsNoMethod) return jsBox(r) }
     var f = jsGet(target, key)
     if (jsBox(f) == null && jsInheritsObjectProto(target) && JSPrototypes.objectPrototype.has(key)) f = JSPrototypes.objectPrototype[key]
     if (f is JSMethod) return jsBox(f.invoke1(target, a0))
