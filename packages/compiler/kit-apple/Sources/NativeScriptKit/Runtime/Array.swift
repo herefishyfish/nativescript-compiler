@@ -972,6 +972,20 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     public final func indexOf(any value: Any?, _ fromIndex: Double? = nil) -> Double {
         let fromIndex = fromIndex ?? 0
         track()
+        if let total = sparseLength {
+            var k = jsRelativeIndex(fromIndex, total)
+            if k >= total { return -1 }
+            while k < held.count {
+                if !JSArray.isHole(held[k]) && jsHoles?.contains(k) != true && jsStrictEquals(held[k], value) { return Double(k) }
+                k += 1
+            }
+            if let sp = sparseElements {
+                for key in sp.keys.sorted() where key >= k && key < total {
+                    if let elem = sp[key], jsStrictEquals(elem, value) { return Double(key) }
+                }
+            }
+            return -1
+        }
         let elements = storage
         var k = jsRelativeIndex(fromIndex, elements.count)
         while k < elements.count {
@@ -984,6 +998,24 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     /// `array.lastIndexOf(value, fromIndex)` with an untyped/differently-typed search value (`["true"].lastIndexOf(true)`).
     public final func lastIndexOf(any value: Any?, _ fromIndex: Double? = nil) -> Double {
         track()
+        if let total = sparseLength {
+            guard total > 0 else { return -1 }
+            let n = fromIndex.map(jsToIntegerOrInfinity) ?? Double(total - 1)
+            if n == -.infinity { return -1 }
+            let from = n >= 0 ? Int(Swift.min(n, Double(total - 1))) : jsClampedInt(Double(total) + n)
+            guard from >= 0 else { return -1 }
+            if let sp = sparseElements {
+                for key in sp.keys.sorted(by: >) where key <= from {
+                    if let elem = sp[key], jsStrictEquals(elem, value) { return Double(key) }
+                }
+            }
+            var k = Swift.min(from, held.count - 1)
+            while k >= 0 {
+                if !JSArray.isHole(held[k]) && jsHoles?.contains(k) != true && jsStrictEquals(held[k], value) { return Double(k) }
+                k -= 1
+            }
+            return -1
+        }
         let elements = storage
         let length = elements.count
         guard length > 0 else { return -1 }
@@ -1001,6 +1033,25 @@ open class JSArray<Element>: JSArrayProtocol, JSStandIn, JSReactiveConvertible, 
     public final func includes(any value: Any?, _ fromIndex: Double? = nil) -> Bool {
         let fromIndex = fromIndex ?? 0
         track()
+        if let total = sparseLength {
+            var k = jsRelativeIndex(fromIndex, total)
+            if k >= total { return false }
+            let searchingUndefined = jsFlat(value) == nil
+            while k < held.count {
+                let isHole = JSArray.isHole(held[k]) || jsHoles?.contains(k) == true
+                if isHole ? searchingUndefined : jsSameValueZero(held[k], value) { return true }
+                k += 1
+            }
+            if let sp = sparseElements {
+                if searchingUndefined && (total - Swift.max(k, held.count)) > sp.count { return true }
+                for key in sp.keys.sorted() where key >= k && key < total {
+                    if let elem = sp[key], jsSameValueZero(elem, value) { return true }
+                }
+            } else if searchingUndefined && k < total {
+                return true
+            }
+            return false
+        }
         let elements = storage
         var k = jsRelativeIndex(fromIndex, elements.count)
         while k < elements.count {
