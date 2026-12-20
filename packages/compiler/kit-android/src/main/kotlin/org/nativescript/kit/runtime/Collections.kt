@@ -207,7 +207,7 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     val entries: List<Int> get() = if (live == 0) emptyList() else (0 until used).filter { keys[it] !== DELETED }
 
     /** Zero-allocation string signature for string-keyed sets (fast path for 0 or 1 live entry). */
-    fun joinStringKeys(sep: Char): String {
+    fun joinStringKeys(sep: Char, reusableSb: StringBuilder? = null): String {
         if (live == 0) return ""
         if (live == 1) {
             for (i in 0 until used) {
@@ -216,7 +216,12 @@ internal class JSOrderedTable(private val withValues: Boolean) {
             }
             return ""
         }
-        val sb = StringBuilder(live * 12)
+        val sb = if (reusableSb != null) {
+            reusableSb.setLength(0)
+            reusableSb
+        } else {
+            StringBuilder(live * 12)
+        }
         var first = true
         for (i in 0 until used) {
             val k = keys[i]
@@ -225,6 +230,28 @@ internal class JSOrderedTable(private val withValues: Boolean) {
             sb.append(k as? String ?: "")
         }
         return sb.toString()
+    }
+
+    fun anyStringKeyIn(set: HashSet<String>): Boolean {
+        if (live == 0) return false
+        for (i in 0 until used) {
+            val k = keys[i]
+            if (k !== DELETED && k is String && set.contains(k)) return true
+        }
+        return false
+    }
+
+    fun stringKeyBitmask(bits: HashMap<String, Int>): Int {
+        if (live == 0) return 0
+        var mask = 0
+        for (i in 0 until used) {
+            val k = keys[i]
+            if (k !== DELETED && k is String) {
+                val b = bits[k]
+                if (b != null) mask = mask or b
+            }
+        }
+        return mask
     }
 
     private companion object {
@@ -451,10 +478,25 @@ open class JSSet<T>() : Iterable<T>, JSReactiveConvertible {
     }
 
     /** Zero-allocation key signature for string sets (used by CSS selector plan caching). */
-    internal fun joinStringKeys(sep: Char): String {
+    internal fun joinStringKeys(sep: Char, reusableSb: StringBuilder? = null): String {
         val t = _table
         if (t == null) return if (hasSingle) (singleElem as? String) ?: "" else ""
-        return t.joinStringKeys(sep)
+        return t.joinStringKeys(sep, reusableSb)
+    }
+
+    internal fun anyStringIn(set: HashSet<String>): Boolean {
+        val t = _table
+        if (t == null) return hasSingle && singleElem is String && set.contains(singleElem as String)
+        return t.anyStringKeyIn(set)
+    }
+
+    internal fun stringBitmask(bits: HashMap<String, Int>): Int {
+        val t = _table
+        if (t == null) {
+            if (!hasSingle || singleElem !is String) return 0
+            return bits[singleElem as String] ?: 0
+        }
+        return t.stringKeyBitmask(bits)
     }
 
     fun forEach(f: (T) -> Unit) {

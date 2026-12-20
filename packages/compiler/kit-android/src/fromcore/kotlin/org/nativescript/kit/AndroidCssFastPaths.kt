@@ -44,13 +44,190 @@ object AndroidCssFastPaths {
 
     private val NOT_CACHEABLE = CssPlan(SelectorsMatch(), emptyArray(), HashMap(0))
 
-    private data class CssPlanKey(
-        val cssType: String,
-        val classes: String,
-        val ancestorSig: String,
-    )
+    private class CssPlanKey(
+        var cssType: String,
+        var classes: String,
+        var ancestorMask: Int,
+        var ancestorSig: String,
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CssPlanKey) return false
+            return ancestorMask == other.ancestorMask &&
+                cssType == other.cssType &&
+                classes == other.classes &&
+                ancestorSig == other.ancestorSig
+        }
 
-    private class ScopeCache(var version: Double) {
+        override fun hashCode(): Int {
+            var h = cssType.hashCode()
+            h = 31 * h + classes.hashCode()
+            h = 31 * h + ancestorMask
+            h = 31 * h + ancestorSig.hashCode()
+            return h
+        }
+    }
+
+    /**
+     * Stylesheet-wide combinator dependency summary built once per StyleScope version.
+     * Lets applyWithCache skip ancestor traversal completely for views whose type/classes
+     * cannot match any combinator subject, and reduces single-level descendant class
+     * combinators (e.g. `.theme .card-title`, `.restyled .tn`) to a zero-alloc Int bitmask.
+     */
+    private class CombinatorIndex {
+        var hasCombinators = false
+        var allViewsNeedAncestors = false
+        var useFullAncestorSig = false
+        val targetClasses = HashSet<String>(8)
+        val targetTypes = HashSet<String>(4)
+        val watchedClassBits = HashMap<String, Int>(8)
+        private var nextBit = 0
+
+        fun indexScope(scope: SelectorScope?) {
+            if (scope == null) return
+            indexBucketMap(scope.id)
+            indexBucketMap(scope.`class`)
+            indexBucketMap(scope.type)
+            indexSelectorList(scope.universal)
+            if (scope is StyleSheetSelectorScope) {
+                val mq = scope.mediaQuerySelectorScopes?.storage
+                if (mq != null) {
+                    for (i in 0 until mq.size) {
+                        indexScope(mq[i])
+                    }
+                }
+            }
+        }
+
+        private fun indexBucketMap(rec: JSRecord<JSArray<SelectorCore>>?) {
+            val st = rec?.obj?._storage ?: return
+            for (v in st.values) {
+                val list = v as? JSArray<SelectorCore> ?: continue
+                indexSelectorList(list)
+            }
+        }
+
+        private fun indexSelectorList(list: JSArray<SelectorCore>?) {
+            val st = list?.storage ?: return
+            for (i in 0 until st.size) {
+                val sel = st[i] ?: continue
+                when (sel) {
+                    is ComplexSelector -> indexComplex(sel)
+                    is FunctionalPseudoClassSelector -> {
+                        hasCombinators = true
+                        allViewsNeedAncestors = true
+                        useFullAncestorSig = true
+                    }
+                    is SimpleSelectorSequence -> {
+                        val sub = sel.selectors?.storage
+                        if (sub != null) {
+                            for (j in 0 until sub.size) {
+                                if (sub[j] is FunctionalPseudoClassSelector) {
+                                    hasCombinators = true
+                                    allViewsNeedAncestors = true
+                                    useFullAncestorSig = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun indexComplex(sel: ComplexSelector) {
+            hasCombinators = true
+            val parts = sel.selectors?.storage
+            if (parts == null || parts.size < 2) {
+                allViewsNeedAncestors = true
+                useFullAncestorSig = true
+                return
+            }
+            // Subject (rightmost selector): extract a sound necessary condition for matching.
+            indexSubject(parts[parts.size - 1])
+            // Ancestor chain: fast zero-alloc bitmask when depth==1, plain descendant combinator,
+            // and single ClassSelector ancestor (with <= 30 distinct watched ancestor classes).
+            if (useFullAncestorSig) return
+            if (parts.size != 2) {
+                useFullAncestorSig = true
+                return
+            }
+            val anc = parts[0]
+            val subj = parts[1]
+            val ancComb = anc?.combinator
+            val subjComb = subj?.combinator
+            if ((ancComb != null && ancComb != Combinator.descendant) ||
+                (subjComb != null && subjComb != Combinator.descendant)
+            ) {
+                useFullAncestorSig = true
+                return
+            }
+            if (anc is ClassSelector) {
+                val cls = anc.cssClass
+                if (cls == null) {
+                    useFullAncestorSig = true
+                    return
+                }
+                if (!watchedClassBits.containsKey(cls)) {
+                    if (nextBit >= 30) {
+                        useFullAncestorSig = true
+                        return
+                    }
+                    watchedClassBits[cls] = 1 shl nextBit
+                    nextBit++
+                }
+            } else {
+                useFullAncestorSig = true
+            }
+        }
+
+        private fun indexSubject(subj: SimpleSelector?) {
+            if (allViewsNeedAncestors) return
+            when (subj) {
+                is ClassSelector -> {
+                    val cls = subj.cssClass
+                    if (cls != null) targetClasses.add(cls) else allViewsNeedAncestors = true
+                }
+                is TypeSelector -> {
+                    val t = subj.cssType
+                    if (t != null) targetTypes.add(t) else allViewsNeedAncestors = true
+                }
+                is IdSelector -> {
+                    // applyWithCache already bails when view.id is non-empty, so an IdSelector subject cannot match.
+                }
+                is SimpleSelectorSequence -> {
+                    val sub = subj.selectors?.storage
+                    if (sub == null) {
+                        allViewsNeedAncestors = true
+                        return
+                    }
+                    var foundClass: String? = null
+                    var foundType: String? = null
+                    var foundId = false
+                    for (i in 0 until sub.size) {
+                        val s = sub[i]
+                        if (s is ClassSelector && s.cssClass != null) {
+                            foundClass = s.cssClass
+                            break
+                        } else if (s is TypeSelector && s.cssType != null && foundType == null) {
+                            foundType = s.cssType
+                        } else if (s is IdSelector) {
+                            foundId = true
+                        }
+                    }
+                    when {
+                        foundClass != null -> targetClasses.add(foundClass)
+                        foundId -> {} // unreachable when view.id is empty
+                        foundType != null -> targetTypes.add(foundType)
+                        else -> allViewsNeedAncestors = true
+                    }
+                }
+                else -> allViewsNeedAncestors = true
+            }
+        }
+    }
+
+    private class ScopeCache(var version: Double, var combinators: CombinatorIndex) {
         val plans = HashMap<CssPlanKey, CssPlan>(32)
     }
 
@@ -58,6 +235,28 @@ object AndroidCssFastPaths {
     private val appliedPlanOf = WeakHashMap<CssState, CssPlan>()
     private val camelCache = HashMap<String, String>(32)
     private val ancestorSb = StringBuilder(128)
+    private val classSb = StringBuilder(64)
+    private val probeKey = CssPlanKey("", "", 0, "")
+
+    private fun buildCombinatorIndex(scope: StyleScope): CombinatorIndex {
+        val idx = CombinatorIndex()
+        idx.indexScope(Core_ui_styling_style_scope.applicationSelectorScope)
+        idx.indexScope(scope._localSelectorScope)
+        return idx
+    }
+
+    private fun ancestorClassMask(view: ViewBase, bits: HashMap<String, Int>): Int {
+        var mask = 0
+        var anc = view.parent
+        while (anc != null) {
+            val cls = anc.cssClasses
+            if (cls != null) {
+                mask = mask or cls.stringBitmask(bits)
+            }
+            anc = anc.parent
+        }
+        return mask
+    }
 
     private fun camelCase(kebab: String): String {
         camelCache[kebab]?.let { return it }
@@ -298,23 +497,41 @@ object AndroidCssFastPaths {
         val version = scope.getSelectorsVersion()
         var scopeCache = scopeCaches[scope]
         if (scopeCache == null) {
-            scopeCache = ScopeCache(version)
+            scopeCache = ScopeCache(version, buildCombinatorIndex(scope))
             scopeCaches[scope] = scopeCache
         } else if (scopeCache.version != version) {
             scopeCache.plans.clear()
             scopeCache.version = version
+            scopeCache.combinators = buildCombinatorIndex(scope)
         }
 
-        val key = CssPlanKey(
-            cssType = view.cssType,
-            classes = view.cssClasses?.joinStringKeys(' ') ?: "",
-            ancestorSig = ancestorSignature(view),
-        )
-        var plan = scopeCache.plans[key]
+        val cssType = view.cssType
+        val classesSet = view.cssClasses
+        val classes = classesSet?.joinStringKeys(' ', classSb) ?: ""
+        val comb = scopeCache.combinators
+        val needsAncestors = comb.hasCombinators && (
+            comb.allViewsNeedAncestors ||
+                comb.targetTypes.contains(cssType) ||
+                (classesSet != null && classesSet.anyStringIn(comb.targetClasses))
+            )
+        var ancestorMask = 0
+        var ancestorSig = ""
+        if (needsAncestors) {
+            if (!comb.useFullAncestorSig) {
+                ancestorMask = ancestorClassMask(view, comb.watchedClassBits)
+            } else {
+                ancestorSig = ancestorSignature(view)
+            }
+        }
+        probeKey.cssType = cssType
+        probeKey.classes = classes
+        probeKey.ancestorMask = ancestorMask
+        probeKey.ancestorSig = ancestorSig
+        var plan = scopeCache.plans[probeKey]
         val wasMiss = plan == null
         if (plan == null) {
             plan = buildPlan(scope, view, style)
-            scopeCache.plans[key] = plan
+            scopeCache.plans[CssPlanKey(cssType, classes, ancestorMask, ancestorSig)] = plan
         }
         if (plan === NOT_CACHEABLE) {
             if (isOnChange) runStandardOnChange(cssState, view) else runStandardOnLoaded(cssState)
