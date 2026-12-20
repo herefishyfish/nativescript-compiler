@@ -701,7 +701,9 @@ private class JavaMembers(private val cls: Class<*>) {
     private val declaredMethodCache = ConcurrentHashMap<Any, Any>()
 
     fun field(name: String): Field? = fields.getOrPut(name) {
-        try { cls.getField(name) } catch (_: NoSuchFieldException) { Unit }
+        try {
+            cls.getField(name).also { try { it.isAccessible = true } catch (_: SecurityException) {} }
+        } catch (_: NoSuchFieldException) { Unit }
     } as? Field
 
     fun resolveMethod(name: String, static: Boolean, candidates: List<Method>, args: List<Any?>): CachedMethod? {
@@ -724,6 +726,7 @@ private class JavaMembers(private val cls: Class<*>) {
             }
             if (ok && total < bestScore) {
                 bestScore = total
+                try { m.isAccessible = true } catch (_: SecurityException) {}
                 best = CachedMethod(m, types)
             }
         }
@@ -792,7 +795,9 @@ private class JavaMembers(private val cls: Class<*>) {
                     best = CachedCtor(k, types)
                 }
             }
-            if (best != null && makeAccessible) best.ctor.isAccessible = true
+            if (best != null) {
+                if (makeAccessible) best.ctor.isAccessible = true else try { best.ctor.isAccessible = true } catch (_: SecurityException) {}
+            }
             return best
         }
         pickExact(constructors, false)?.let { return it }
@@ -916,6 +921,18 @@ fun jsCallDeclared(target: Any?, name: String, vararg args: Any?): Any? {
     }
 }
 
+/** Sentinel returned by host fast-path hooks when a target/key is not specialized. */
+@JvmField internal val JS_HOST_UNHANDLED: Any = Any()
+
+/** Zero-arg constructor fast path registered by the Android kit (bypasses reflection for core view classes). */
+internal var jsNewZeroArgHost: ((Class<*>) -> Any?)? = null
+
+/** Direct typed Java field getter fast path registered by the Android kit (e.g. CommonLayoutParams). */
+internal var jsJavaGetHost: ((Any, String) -> Any?)? = null
+
+/** Direct typed Java field setter fast path registered by the Android kit (e.g. CommonLayoutParams). */
+internal var jsJavaSetHost: ((Any, String, Any?) -> Boolean)? = null
+
 /** `new C(args)` where `C` is a class held as a value: the constructor the arguments fit best, cached by arg types. */
 fun jsNew(cls: Any?, vararg args: Any?): Any? {
     if (cls is JSConstructible) return cls.jsConstruct(args)
@@ -928,6 +945,10 @@ fun jsNew(cls: Any?, vararg args: Any?): Any? {
         return if (result != null && result !== JSNull && (jsTypeof(result) == "object" || jsIsFunction(result))) result else obj
     }
     val c = cls as? Class<*> ?: throw JSException(JSTypeError("${jsTypeof(cls)} is not a constructor"))
+    if (args.isEmpty()) {
+        if (c === JSObject::class.java) return JSObject()
+        jsNewZeroArgHost?.invoke(c)?.let { return it }
+    }
     if (JSTypedArray::class.java.isAssignableFrom(c)) {
         val a0 = args.getOrNull(0)
         val a1 = args.getOrNull(1)?.let { if (it === JSNull) 0.0 else jsToNumberThrowing(it) }
@@ -1075,6 +1096,10 @@ fun fromJavaValue(value: Any?): Any? = when (value) {
 
 /** `object.key` on a Java object script holds untyped: its public field, a method by name, or an expando. A Java array has a length and its elements. */
 fun jsJavaGet(target: Any, key: String): Any? {
+    jsJavaGetHost?.let { host ->
+        val hit = host(target, key)
+        if (hit !== JS_HOST_UNHANDLED) return hit
+    }
     if (target.javaClass.isArray) {
         val length = JavaArray.getLength(target)
         return if (key == "length") length.toDouble() else jsArrayIndex(key)?.let { if (it < length) fromJavaValue(JavaArray.get(target, it.toInt())) else null }
@@ -1104,6 +1129,7 @@ fun jsJavaGet(target: Any, key: String): Any? {
 
 /** `object.key = value` on a Java object script holds untyped: its public field, else an expando. */
 fun jsJavaSet(target: Any, key: String, value: Any?) {
+    if (jsJavaSetHost?.invoke(target, key, value) == true) return
     if (target.javaClass.isArray) {
         val index = jsArrayIndex(key) ?: return
         if (index >= JavaArray.getLength(target)) throw JSException(JSRangeError("Index $index out of a Java array of ${JavaArray.getLength(target)}"))

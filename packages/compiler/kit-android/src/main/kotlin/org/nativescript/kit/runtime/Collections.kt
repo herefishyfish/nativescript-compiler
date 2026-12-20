@@ -77,13 +77,13 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     private var used = 0
     var live = 0
         private set
-    private val cursors = ArrayList<WeakReference<JSCollectionCursor>>()
+    private var cursors: ArrayList<WeakReference<JSCollectionCursor>>? = null
 
     private fun bucket(hash: Int): Int = (hash * -0x61c88647) ushr shift
 
     /** The entry holding `key`, or -1. */
     fun find(key: Any?): Int {
-        if (used == 0) return -1
+        if (live == 0) return -1
         val hash = jsKeyHash(key)
         var e = buckets[bucket(hash)]
         while (e >= 0) {
@@ -99,7 +99,9 @@ internal class JSOrderedTable(private val withValues: Boolean) {
 
     /** Adds `key`, which the table does not hold. */
     fun append(key: Any?, value: Any?) {
-        if (used == keys.size) rebuild()
+        if (used == keys.size) {
+            if (keys.isEmpty()) allocateInitial() else rebuild()
+        }
         val hash = jsKeyHash(key)
         val e = used++
         keys[e] = key
@@ -109,6 +111,15 @@ internal class JSOrderedTable(private val withValues: Boolean) {
         chain[e] = buckets[b]
         buckets[b] = e
         live++
+    }
+
+    private fun allocateInitial() {
+        keys = arrayOfNulls(INITIAL_CAPACITY)
+        if (withValues) values = arrayOfNulls(INITIAL_CAPACITY)
+        hashes = IntArray(INITIAL_CAPACITY)
+        chain = IntArray(INITIAL_CAPACITY)
+        buckets = IntArray(INITIAL_CAPACITY).also { it.fill(-1) }
+        shift = 32 - Integer.numberOfTrailingZeros(INITIAL_CAPACITY)
     }
 
     fun remove(key: Any?): Boolean {
@@ -122,21 +133,23 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     }
 
     fun removeAll() {
+        if (used == 0) return
         keys = NO_VALUES
-        values = NO_VALUES
+        if (withValues) values = NO_VALUES
         hashes = NO_INTS
         chain = NO_INTS
         buckets = NO_INTS
         shift = 32
         used = 0
         live = 0
-        for (weak in cursors) weak.get()?.position = 0
+        cursors?.let { for (weak in it) weak.get()?.position = 0 }
     }
 
     fun makeCursor(): JSCollectionCursor {
         val cursor = JSCollectionCursor()
-        if (cursors.size >= 8) cursors.removeAll { it.get() == null }
-        cursors.add(WeakReference(cursor))
+        val list = cursors ?: ArrayList<WeakReference<JSCollectionCursor>>(2).also { cursors = it }
+        if (list.size >= 8) list.removeAll { it.get() == null }
+        list.add(WeakReference(cursor))
         return cursor
     }
 
@@ -149,13 +162,15 @@ internal class JSOrderedTable(private val withValues: Boolean) {
         }
         cursor.done = true
         // A finished iteration needs no repositioning: dropped now, not at the next GC.
-        for (i in cursors.indices.reversed()) if (cursors[i].get().let { it == null || it === cursor }) cursors.removeAt(i)
+        cursors?.let { list ->
+            for (i in list.indices.reversed()) if (list[i].get().let { it == null || it === cursor }) list.removeAt(i)
+        }
         return -1
     }
 
     /** Full: twice the room, or the same room without tombstones when they are most of it. Cursors keep their place. */
     private fun rebuild() {
-        val capacity = if (keys.isEmpty()) INITIAL_CAPACITY else if (live * 2 <= keys.size && keys.size >= 16) keys.size else keys.size * 2
+        val capacity = if (live * 2 <= keys.size && keys.size >= 16) keys.size else keys.size * 2
         val newKeys = arrayOfNulls<Any?>(capacity)
         val newValues: Array<Any?> = if (withValues) arrayOfNulls(capacity) else NO_VALUES
         val newHashes = IntArray(capacity)
@@ -170,8 +185,10 @@ internal class JSOrderedTable(private val withValues: Boolean) {
             n++
         }
         remap[used] = n
-        cursors.removeAll { it.get() == null }
-        for (weak in cursors) weak.get()?.let { it.position = remap[minOf(it.position, used)] }
+        cursors?.let { list ->
+            list.removeAll { it.get() == null }
+            for (weak in list) weak.get()?.let { it.position = remap[minOf(it.position, used)] }
+        }
         keys = newKeys
         values = newValues
         hashes = newHashes
@@ -187,10 +204,10 @@ internal class JSOrderedTable(private val withValues: Boolean) {
     }
 
     /** The live entries' indices, in order. */
-    val entries: List<Int> get() = (0 until used).filter { keys[it] !== DELETED }
+    val entries: List<Int> get() = if (live == 0) emptyList() else (0 until used).filter { keys[it] !== DELETED }
 
     private companion object {
-        const val INITIAL_CAPACITY = 8
+        const val INITIAL_CAPACITY = 4
         val NO_VALUES = arrayOfNulls<Any?>(0)
         val NO_INTS = IntArray(0)
         /** A deleted entry's key: no key is it. */
@@ -385,7 +402,10 @@ class JSRecord<V>(val obj: JSObject) : JSDynamic, JSReactiveConvertible {
     constructor() : this(JSObject())
 
     constructor(entries: List<Pair<String, V>>) : this() {
-        for ((k, v) in entries) obj[k] = v
+        for (i in 0 until entries.size) {
+            val e = entries[i]
+            obj.defineParsed(e.first, e.second)
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
