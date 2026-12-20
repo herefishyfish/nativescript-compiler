@@ -244,26 +244,9 @@ object JSPrototypes {
 
 // `Class.getSimpleName` is a native call building the name each time; core reads a class's name per view (`getClass`).
 private val simpleNames = java.util.concurrent.ConcurrentHashMap<Class<*>, String>()
-private class SimpleNameEntry(val cls: Class<*>, val name: String)
-private val recentNames = arrayOfNulls<SimpleNameEntry>(16)
-private var recentNameNext = 0
 private val classToString = java.util.concurrent.ConcurrentHashMap<Class<*>, JSMethod>()
 
-internal fun jsClassName(cls: Class<*>): String {
-    val recent = recentNames
-    for (i in recent.indices) {
-        val e = recent[i] ?: break
-        if (e.cls === cls) return e.name
-    }
-    val name = simpleNames.computeIfAbsent(cls) { it.simpleName }
-    val entry = SimpleNameEntry(cls, name)
-    for (i in recent.indices) {
-        val e = recent[i]
-        if (e == null || e.cls === cls) { recent[i] = entry; return name }
-    }
-    recent[recentNameNext++ and 15] = entry
-    return name
-}
+internal fun jsClassName(cls: Class<*>): String = simpleNames.computeIfAbsent(cls) { it.simpleName }
 
 /** `Cls.prototype` and `Cls.member` of a class held as a value; else the Java class's own statics. */
 internal fun jsClassGet(cls: Class<*>, key: String): Any? {
