@@ -629,6 +629,35 @@ class JSObject private constructor(capacity: Int) : JSDynamic, JSSymbolKeyed, JS
 
     companion object {
         internal fun ofSized(capacity: Int): JSObject = JSObject(capacity)
+        /** Bulk-creates a symbol-keyed expando from pre-captured (key, value) arrays with exact capacity (zero resizes). */
+        internal fun fromSymbolSnapshot(keys: Array<String>, vals: Array<Any?>): JSObject {
+            val n = keys.size
+            val cap = (n * 4) / 3 + 2
+            val obj = JSObject(cap)
+            val map = obj._storage ?: HashMap<String, Any?>(cap).also { obj._storage = it }
+            val nk = ArrayList<String>(n)
+            for (i in 0 until n) {
+                val k = keys[i]
+                map[k] = vals[i]
+                nk.add(k)
+            }
+            obj._namedKeys = nk
+            obj.hasSymbols = true
+            return obj
+        }
+
+        /** Bulk-merges pre-captured symbol (key, value) pairs into an existing expando (e.g. preserving inherited style symbols). */
+        internal fun mergeSymbolSnapshot(target: JSObject, keys: Array<String>, vals: Array<Any?>) {
+            val n = keys.size
+            val map = target._storage ?: HashMap<String, Any?>((n * 4) / 3 + 2).also { target._storage = it }
+            val nk = target._namedKeys ?: ArrayList<String>(n).also { target._namedKeys = it }
+            for (i in 0 until n) {
+                val k = keys[i]
+                if (!map.containsKey(k)) nk.add(k)
+                map[k] = vals[i]
+            }
+            target.hasSymbols = true
+        }
         /** The storage of the properties a kit object gathers beyond its fields: compact initial capacity avoids 384B HashMap bloat on views/styles with only a few properties. */
         fun expando(): JSObject = JSObject(8)
     }

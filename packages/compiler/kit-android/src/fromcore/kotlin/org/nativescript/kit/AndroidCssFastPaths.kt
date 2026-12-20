@@ -41,11 +41,49 @@ object AndroidCssFastPaths {
             get() = if (convertedValue !== UNCONVERTED) convertedValue else rawValue
     }
 
+    /**
+     * Pre-computed Style expando + effective padding/border snapshot for fresh initial mounts
+     * running under SuspendType.Loaded (before native setters flush). Replays all CSS declarations
+     * into a single pre-sized JSObject expando with zero CssProperty closures, zero equality/parser
+     * calls, zero getEffectivePaddingShorthand() string allocs, and zero Background/Font clones.
+     */
+    private class StyleSnapshot(
+        val expKeys: Array<String>,
+        val expVals: Array<Any?>,
+        val finalLocalVer: Double,
+        val hasEffPadT: Boolean,
+        val effPadT: Double,
+        val hasEffPadR: Boolean,
+        val effPadR: Double,
+        val hasEffPadB: Boolean,
+        val effPadB: Double,
+        val hasEffPadL: Boolean,
+        val effPadL: Double,
+        val hasEffBorderT: Boolean,
+        val effBorderT: Double,
+        val hasEffBorderR: Boolean,
+        val effBorderR: Double,
+        val hasEffBorderB: Boolean,
+        val effBorderB: Double,
+        val hasEffBorderL: Boolean,
+        val effBorderL: Double,
+        val writesFontInternal: Boolean,
+        val writesBgInternal: Boolean,
+    )
+
+    private val NOT_SNAPSHOTABLE = StyleSnapshot(
+        emptyArray(), emptyArray(), 0.0,
+        false, 0.0, false, 0.0, false, 0.0, false, 0.0,
+        false, 0.0, false, 0.0, false, 0.0, false, 0.0,
+        false, false,
+    )
+
     private class CssPlan(
         val match: SelectorsMatch,
         val entries: Array<CssPlanEntry>,
         val byProp: HashMap<String, CssPlanEntry>,
         val canCoalesceBg: Boolean,
+        val allInStyle: Boolean,
     ) {
         var prebuiltBg: Background? = null
         var bgWrites: Array<BgLonghandWrite>? = null
@@ -54,6 +92,7 @@ object AndroidCssFastPaths {
         var hasBorderRightW = false
         var hasBorderBottomW = false
         var hasBorderLeftW = false
+        var styleSnapshot: StyleSnapshot? = null
 
         fun materializeRecord(): JSRecord<Any?> {
             val rec = JSRecord<Any?>()
@@ -65,7 +104,92 @@ object AndroidCssFastPaths {
         }
     }
 
-    private val NOT_CACHEABLE = CssPlan(SelectorsMatch(), emptyArray(), HashMap(0), false)
+    private val NOT_CACHEABLE = CssPlan(SelectorsMatch(), emptyArray(), HashMap(0), false, false)
+
+    private fun isSnapshotSafeValue(v: Any?): Boolean {
+        if (v == null || v === JSNull) return true
+        if (v is Double || v is Boolean || v is String || v is Color || v is Background ||
+            v is Font || v is LinearGradient
+        ) return true
+        if (v === Core_ui_core_properties_property_shared.unsetValue) return true
+        if (v is JSObject && v.plainOnly) {
+            val st = v._storage ?: return false
+            if (st.size == 2 && st.containsKey("value") && st.containsKey("unit")) return true
+        }
+        return false
+    }
+
+    private fun captureStyleSnapshot(
+        view: ViewBase,
+        style: Style,
+        preMap: HashMap<String, Any?>?,
+    ): StyleSnapshot {
+        val exp = style.jsExpando ?: return NOT_SNAPSHOTABLE
+        val st = exp._storage ?: return NOT_SNAPSHOTABLE
+        val nk = exp.namedKeys
+        val n = nk.size
+        if (n == 0) return NOT_SNAPSHOTABLE
+        val outKeys = ArrayList<String>(n)
+        val outVals = ArrayList<Any?>(n)
+        val fontIntKey = Core_ui_styling_style_properties.fontInternalProperty.key?.key
+        val bgIntKey = Core_ui_styling_style_properties.backgroundInternalProperty.key?.key
+        var writesFontInternal = false
+        var writesBgInternal = false
+        for (i in 0 until n) {
+            val k = nk[i]
+            val v = st[k]
+            if (preMap != null && preMap.containsKey(k) && preMap[k] === v) continue
+            if (!isSnapshotSafeValue(v)) return NOT_SNAPSHOTABLE
+            outKeys.add(k)
+            outVals.add(v)
+            if (k == fontIntKey) writesFontInternal = true
+            if (k == bgIntKey) writesBgInternal = true
+        }
+        if (outKeys.isEmpty()) return NOT_SNAPSHOTABLE
+        val effPadT = view._effectivePaddingTop
+        val effPadR = view._effectivePaddingRight
+        val effPadB = view._effectivePaddingBottom
+        val effPadL = view._effectivePaddingLeft
+        val effBorderT = view.effectiveBorderTopWidth
+        val effBorderR = view.effectiveBorderRightWidth
+        val effBorderB = view.effectiveBorderBottomWidth
+        val effBorderL = view.effectiveBorderLeftWidth
+        return StyleSnapshot(
+            expKeys = outKeys.toTypedArray(),
+            expVals = outVals.toArray(),
+            finalLocalVer = style._localValueVersion ?: 0.0,
+            hasEffPadT = effPadT != null, effPadT = effPadT ?: 0.0,
+            hasEffPadR = effPadR != null, effPadR = effPadR ?: 0.0,
+            hasEffPadB = effPadB != null, effPadB = effPadB ?: 0.0,
+            hasEffPadL = effPadL != null, effPadL = effPadL ?: 0.0,
+            hasEffBorderT = effBorderT != null, effBorderT = effBorderT ?: 0.0,
+            hasEffBorderR = effBorderR != null, effBorderR = effBorderR ?: 0.0,
+            hasEffBorderB = effBorderB != null, effBorderB = effBorderB ?: 0.0,
+            hasEffBorderL = effBorderL != null, effBorderL = effBorderL ?: 0.0,
+            writesFontInternal = writesFontInternal,
+            writesBgInternal = writesBgInternal,
+        )
+    }
+
+    private fun replayStyleSnapshot(view: ViewBase, style: Style, snap: StyleSnapshot) {
+        val existing = style.jsExpando
+        if (existing == null || existing._storage?.isEmpty() != false) {
+            style.jsExpando = JSObject.fromSymbolSnapshot(snap.expKeys, snap.expVals)
+        } else {
+            JSObject.mergeSymbolSnapshot(existing, snap.expKeys, snap.expVals)
+        }
+        if (snap.finalLocalVer != 0.0) {
+            style._localValueVersion = snap.finalLocalVer
+        }
+        if (snap.hasEffPadT) view._effectivePaddingTop = snap.effPadT
+        if (snap.hasEffPadR) view._effectivePaddingRight = snap.effPadR
+        if (snap.hasEffPadB) view._effectivePaddingBottom = snap.effPadB
+        if (snap.hasEffPadL) view._effectivePaddingLeft = snap.effPadL
+        if (snap.hasEffBorderT) view.effectiveBorderTopWidth = snap.effBorderT
+        if (snap.hasEffBorderR) view.effectiveBorderRightWidth = snap.effBorderR
+        if (snap.hasEffBorderB) view.effectiveBorderBottomWidth = snap.effBorderB
+        if (snap.hasEffBorderL) view.effectiveBorderLeftWidth = snap.effBorderL
+    }
 
     // Lazily populated set of the 12 pure border CssProperty instances (border-*-color/width/radius).
     private var borderPropsByObj: HashMap<CssProperty, Int>? = null
@@ -492,7 +616,7 @@ object AndroidCssFastPaths {
         }
 
         if (selCount == 0) {
-            return CssPlan(match, emptyArray(), HashMap(0), false)
+            return CssPlan(match, emptyArray(), HashMap(0), false, true)
         }
 
         val bag = jsRecord<Any?>(jsNew(style.PropertyBag))
@@ -510,7 +634,7 @@ object AndroidCssFastPaths {
 
         val keys = bag.obj.keys
         if (keys.isEmpty()) {
-            return CssPlan(match, emptyArray(), HashMap(0), false)
+            return CssPlan(match, emptyArray(), HashMap(0), false, true)
         }
 
         ensureBorderPropMaps()
@@ -518,6 +642,7 @@ object AndroidCssFastPaths {
         val borderByName = borderPropsByCssName ?: return NOT_CACHEABLE
         var borderLonghandCount = 0
         var hasOtherBg = false
+        var allInStyle = true
 
         val entries = ArrayList<CssPlanEntry>(keys.size)
         val byProp = HashMap<String, CssPlanEntry>(keys.size * 2)
@@ -530,6 +655,7 @@ object AndroidCssFastPaths {
                 return NOT_CACHEABLE
             }
             val inStyle = jsHasKey(style, prop)
+            if (!inStyle) allInStyle = false
             val setter = if (inStyle) JSPrototypes.setter(Style::class.java, "css:$prop") else null
             val viewProp = if (inStyle) null else camelCase(prop)
             val expanded = if (inStyle) tryExpandShorthand(prop, value) else null
@@ -555,7 +681,7 @@ object AndroidCssFastPaths {
             byProp[prop] = entry
         }
 
-        return CssPlan(match, entries.toTypedArray(), byProp, !hasOtherBg && borderLonghandCount >= 2)
+        return CssPlan(match, entries.toTypedArray(), byProp, !hasOtherBg && borderLonghandCount >= 2, allInStyle)
     }
 
     private fun tryFinalizePrebuiltBg(plan: CssPlan, style: Style) {
@@ -750,8 +876,41 @@ object AndroidCssFastPaths {
             return
         }
 
+        // Single-pass StyleSnapshot fast path for fresh initial mounts under SuspendType.Loaded:
+        // bulk-populates pre-sized style.jsExpando + effective padding/border with zero CssProperty
+        // closures, zero equality/parser calls, zero padding string allocs, and zero Background/Font clones.
+        val eligibleForSnap = !isOnChange && oldPlan == null && oldAppliedRecord == null && !JSPatches.any &&
+            plan.allInStyle && localVer == 0.0 && cssState._playsKeyframeAnimations != true &&
+            view._suspendNativeUpdatesCount == SuspendType.Loaded && view._suspendedUpdates == null &&
+            (style.scopedCssVariables == null || style.scopedCssVariables?.size == 0.0) &&
+            hasNoStyleListeners(style)
+
+        val existingSnap = if (eligibleForSnap) plan.styleSnapshot else null
+        if (eligibleForSnap && existingSnap != null && existingSnap !== NOT_SNAPSHOTABLE) {
+            val stNow = style.jsExpando?._storage
+            val fontOk = !existingSnap.writesFontInternal || stNow == null ||
+                Core_ui_styling_style_properties.fontInternalProperty.key?.let { !stNow.containsKey(it.key) } != false
+            val bgOk = !existingSnap.writesBgInternal || style.backgroundInternal === Background.default
+            if (fontOk && bgOk) {
+                replayStyleSnapshot(view, style, existingSnap)
+                appliedPlanOf[cssState] = plan
+                cssState._appliedLocalValueVersion = localVer
+                return
+            }
+        }
+
+        val shouldCaptureSnap = eligibleForSnap && existingSnap == null &&
+            style.backgroundInternal === Background.default &&
+            (style.jsExpando?._storage?.let { stNow ->
+                Core_ui_styling_style_properties.fontInternalProperty.key?.let { !stNow.containsKey(it.key) } != false
+            } != false)
+        val preExpMap = if (shouldCaptureSnap) {
+            style.jsExpando?._storage?.let { if (it.isNotEmpty()) HashMap(it) else null }
+        } else null
+
         val canCaptureConverted = wasMiss && localVer == 0.0
         view._suspendNativeUpdates(SuspendType.Incremental)
+        var allEntriesOk = true
         try {
             if (cssState._playsKeyframeAnimations == true) {
                 cssState.stopKeyframeAnimations()
@@ -768,7 +927,7 @@ object AndroidCssFastPaths {
                     localVer == 0.0 && style.backgroundInternal === Background.default && hasNoStyleListeners(style)
                 ) {
                     for (i in 0 until nonBg.size) {
-                        applyEntry(view, style, nonBg[i], false)
+                        if (!applyEntry(view, style, nonBg[i], false)) allEntriesOk = false
                     }
                     for (i in 0 until bgWrites.size) {
                         val w = bgWrites[i]
@@ -782,14 +941,13 @@ object AndroidCssFastPaths {
                     style.backgroundInternal = preBg
                 } else {
                     val entries = plan.entries
-                    var allOk = true
                     val hadDefaultBg = plan.canCoalesceBg && preBg == null && localVer == 0.0 && style.backgroundInternal === Background.default
                     for (i in 0 until entries.size) {
                         if (!applyEntry(view, style, entries[i], canCaptureConverted || hadDefaultBg)) {
-                            allOk = false
+                            allEntriesOk = false
                         }
                     }
-                    if (hadDefaultBg && allOk) {
+                    if (hadDefaultBg && allEntriesOk) {
                         tryFinalizePrebuiltBg(plan, style)
                     }
                 }
@@ -845,6 +1003,9 @@ object AndroidCssFastPaths {
             cssState._appliedLocalValueVersion = localVer
         } finally {
             view._resumeNativeUpdates(SuspendType.Incremental)
+        }
+        if (shouldCaptureSnap && allEntriesOk) {
+            plan.styleSnapshot = captureStyleSnapshot(view, style, preExpMap)
         }
     }
 
